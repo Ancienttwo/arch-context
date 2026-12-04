@@ -1,10 +1,11 @@
 import { productVersionManifest } from "@archcontext/contracts";
-import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { CodeGraph } from "@colbymchenry/codegraph";
 import { disableCodeGraphTelemetryByDefault } from "./child-env";
+import { createOwnedScratchDir } from "./scratch-dir";
 
 /**
  * ADR-0058: every CodeGraph read goes through one in-process, read-only handle. A read starts no
@@ -254,7 +255,8 @@ export function openCodeGraphReadSession(root: string, options: { provider?: Cod
 /**
  * Opens an isolated scratch copy of `<root>/.codegraph/codegraph.db` (and any regular `-wal`) in
  * `tmpdir()` so SQLite WAL/SHM creation never touches the workspace. Removing the scratch folder
- * runs idempotently inside `session.close()`.
+ * runs idempotently inside `session.close()`; the next open removes the folder of a process that a
+ * signal ended before it closed.
  */
 export function openScratchReadOnlyCodeGraph(root: string, readProvider?: CodeGraphReadProvider): CodeGraphReadSessionOpenV1 {
   const indexDir = join(root, ".codegraph");
@@ -294,7 +296,7 @@ export function openScratchReadOnlyCodeGraph(root: string, readProvider?: CodeGr
     const fromRoot = relative(realpathSync(root), parent);
     if (fromRoot === "" || (fromRoot !== ".." && !fromRoot.startsWith(`..${sep}`) && !isAbsolute(fromRoot))) return unreadable;
 
-    scratch = mkdtempSync(join(parent, "archctx-verify-"));
+    scratch = createOwnedScratchDir(parent, "archctx-verify-");
     const copy = sdk.getDatabasePath(scratch);
     if (copy !== join(scratch, ".codegraph", "codegraph.db")) throw new Error("CodeGraph resolved an unexpected snapshot path");
     mkdirSync(dirname(copy));
