@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { closeSync, constants as fsConstants, copyFileSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, constants as fsConstants, copyFileSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CodeGraphBaseRefreshV1, CodeGraphKeptPathV1 } from "@archcontext/contracts";
 import { localGitEnv, stripGitLineTerminator } from "@archcontext/local-runtime/git-adapter";
 import { codeGraphChildEnv } from "./child-env";
+import { createOwnedScratchDir } from "./scratch-dir";
 import { CODEGRAPH_OUTPUT_MAX_BYTES, CODEGRAPH_SYNC_TIMEOUT_MS, DEFAULT_CODEGRAPH_BINARY, disableCodeGraphTelemetryByDefault, packagedCodeGraphCliInvocation } from "./cli-invocation";
 import { REQUIRED_CODEGRAPH_VERSION, codeGraphBundle, codeGraphChangeCounts, codeGraphIndexIdentity, openCodeGraphReadSession, pidLockLive, type CodeGraphBundle, type CodeGraphReadProvider } from "./read-session";
 
@@ -629,7 +630,7 @@ export function snapshotCodeGraphIndex(source: string, target: string): void {
     throw new Error("CodeGraph snapshot WAL entry is not a regular file");
   }
   const beforeWalId = walStat ? formatFileIdentity(walStat) : undefined;
-  const scratch = mkdtempSync(join(realpathSync(tmpdir()), "archctx-snapshot-"));
+  const scratch = createOwnedScratchDir(realpathSync(tmpdir()), "archctx-snapshot-");
   const scratchDb = join(scratch, "codegraph.db");
   try {
     copyFileSync(source, scratchDb, fsConstants.COPYFILE_FICLONE);
