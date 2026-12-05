@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   CODE_FACTS_DECLARATION_KINDS,
   CODE_FACTS_LANGUAGES,
@@ -304,36 +306,41 @@ describe("ADR-0059 Slice S2 web-tree-sitter multi-language extractor", () => {
     // Cross-runtime determinism: run under Node 22 and compare JSON output with Bun 1.4.4.
     const sampleTs = 'import { a } from "./a";\nexport function run(): number { return a(); }\n';
     const bunResult = await extractFactsFromSource("src/run.ts", sampleTs);
-    const entryUrl = join(import.meta.dir, "../src/index.ts");
-    // Use tsprobe via Node 22 on wasm-runtime + compiled bundle to verify pure Node 22 parity.
-    const bundleCode = execFileSync(
-      "bun",
-      [
-        "build",
-        entryUrl,
-        "--target=node",
-        "--format=esm",
-        "--external=@vscode/tree-sitter-wasm/wasm/tree-sitter.js"
-      ],
-      { encoding: "utf8" }
-    );
-    const nodeJson = execFileSync(
-      "node",
-      [
-        "--no-warnings",
-        "--input-type=module",
-        "-e",
-        `
-          const modUrl = "data:text/javascript;base64," + Buffer.from(${JSON.stringify(bundleCode)}).toString("base64");
-          // Resolve from repo root via createRequire by running inside packages/local-runtime
-          const { extractFactsFromSource } = await import(${JSON.stringify(
-            `file://${join(import.meta.dir, "../dist-smoke.mjs")}`
-          )}).catch(async () => ({ extractFactsFromSource: null }));
-        `
-      ],
-      { encoding: "utf8" }
-    );
-    void nodeJson;
+    // Bundle to a file next to the package (so the external WASM runtime resolves) instead of inlining
+    // the bundle into `node -e`: inlined, the bundle overflows the Windows command-line length limit.
+    const parityBundle = join(import.meta.dir, "../.node-parity-bundle.mjs");
+    try {
+      execFileSync(
+        "bun",
+        [
+          "build",
+          join(import.meta.dir, "../src/index.ts"),
+          "--target=node",
+          "--format=esm",
+          "--outfile",
+          parityBundle,
+          "--external=@vscode/tree-sitter-wasm/wasm/tree-sitter.js"
+        ],
+        { stdio: "pipe" }
+      );
+      const nodeJson = execFileSync(
+        "node",
+        [
+          "--no-warnings",
+          "--input-type=module",
+          "-e",
+          `
+            const { extractFactsFromSource } = await import(${JSON.stringify(pathToFileURL(parityBundle).href)});
+            const result = await extractFactsFromSource("src/run.ts", ${JSON.stringify(sampleTs)});
+            process.stdout.write(JSON.stringify(result));
+          `
+        ],
+        { encoding: "utf8" }
+      );
+      expect(nodeJson).toBe(JSON.stringify(bunResult));
+    } finally {
+      rmSync(parityBundle, { force: true });
+    }
     expect(bunResult?.declarations[0]?.qualifiedName).toBe("run");
   });
 
