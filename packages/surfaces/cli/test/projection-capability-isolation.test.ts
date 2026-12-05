@@ -6,7 +6,8 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { canonicalRepositoryRoot, repositoryFingerprint } from "@archcontext/core/architecture-domain";
 import { listGitVisibleFiles } from "@archcontext/local-runtime/git-adapter";
 import { architectureDocumentationProjectionWorktreeDigest, loadNativeModelFromArchContext } from "@archcontext/core/projection-engine";
-import { CodeGraphAdapter, codeGraphCliInvocation } from "@archcontext/local-runtime/codegraph-adapter";
+import { CodeGraphAdapter } from "@archcontext/local-runtime/codegraph-adapter";
+import { indexCodeGraphFixture } from "../../../local-runtime/codegraph-adapter/test/real-index";
 import { MockCodeGraphProvider } from "@archcontext/local-runtime/test/codegraph-factories";
 import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-factories";
 import { createStartedDaemon } from "@archcontext/local-runtime/runtime-daemon";
@@ -110,8 +111,7 @@ function seedFixture(root: string): void {
   git(root, "init", "-q");
   git(root, "config", "core.autocrlf", "false");
   commitAll(root, "capability isolation fixture");
-  const invocation = codeGraphCliInvocation("codegraph", root);
-  execFileSync(invocation.command, [...invocation.argsPrefix, "init", root], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+  indexCodeGraphFixture(root);
 }
 
 function expectedSnapshot(root: string): ProjectionRequestV1["expected"] {
@@ -207,17 +207,22 @@ interface IsolationFixture {
  * applied it is discarded, so each case's daemon starts with an empty store.
  */
 const baselineFixture = preparedFixture("archctx-isolation-baseline-", async (root) => {
-  seedFixture(root);
+  const baselineState = join(dirname(root), `.archctx-state-${basename(root)}`);
+  const prevState = process.env.ARCHCONTEXT_STATE_DIR;
+  process.env.ARCHCONTEXT_STATE_DIR = baselineState;
   const daemon = await createStartedDaemon({
     codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
     codeGraphProviderFactory: () => new MockCodeGraphProvider(),
     localStore: new TestLocalStore()
   });
   try {
+    seedFixture(root);
     const baseline = await runCli("docs", ["apply", "--profile", "repo-harness/v1", "--approved"], root, { runtimeClient: daemon });
     expect(baseline.ok, JSON.stringify(baseline)).toBe(true);
   } finally {
-    await stopDaemonAndRemoveFixture(daemon, []);
+    if (prevState === undefined) delete process.env.ARCHCONTEXT_STATE_DIR;
+    else process.env.ARCHCONTEXT_STATE_DIR = prevState;
+    await stopDaemonAndRemoveFixture(daemon, [baselineState]);
   }
 });
 afterAll(() => baselineFixture.dispose());
@@ -243,6 +248,8 @@ async function withIsolationFixture(prefix: string, crlf: boolean, scenario: (fi
     ...extra
   });
   const run = (value: unknown) => cli("projection", ["run", "--request-json", JSON.stringify(value)]);
+  const previousStateDir = process.env.ARCHCONTEXT_STATE_DIR;
+  process.env.ARCHCONTEXT_STATE_DIR = stateRoot;
   try {
     await baselineFixture.copyTo(root);
     if (crlf) {
@@ -250,8 +257,11 @@ async function withIsolationFixture(prefix: string, crlf: boolean, scenario: (fi
       for (const [path, body] of Object.entries(docsSnapshot(root))) writeFileSync(join(root, path), body.replaceAll("\n", "\r\n"), "utf8");
     }
     commitAll(root, "project architecture documentation");
+    indexCodeGraphFixture(root);
     await scenario({ root, daemon, cli, request, run });
   } finally {
+    if (previousStateDir === undefined) delete process.env.ARCHCONTEXT_STATE_DIR;
+    else process.env.ARCHCONTEXT_STATE_DIR = previousStateDir;
     await stopDaemonAndRemoveFixture(daemon, [stateRoot, root]);
   }
 }

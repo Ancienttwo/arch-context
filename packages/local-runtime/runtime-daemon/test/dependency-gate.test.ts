@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { stableYaml, type Json } from "@archcontext/contracts";
-import { CodeGraphAdapter, codeGraphCliInvocation } from "@archcontext/local-runtime/codegraph-adapter";
+import { CodeGraphAdapter } from "@archcontext/local-runtime/codegraph-adapter";
+import { indexCodeGraphFixture } from "../../codegraph-adapter/test/real-index";
 import { MockCodeGraphProvider } from "@archcontext/local-runtime/test/codegraph-factories";
 import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-factories";
 import { createStartedDaemon } from "../src/index";
@@ -101,8 +102,7 @@ async function fixture(options: {
     write(root, LEAK_FILE, `import { runtime } from ${JSON.stringify(options.leakSpecifier ?? "../../runtime/src/index")};\nexport const leak = runtime;\n`);
   }
   if (options.index) {
-    const invocation = codeGraphCliInvocation("codegraph", root);
-    execFileSync(invocation.command, [...invocation.argsPrefix, "init", root], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+    indexCodeGraphFixture(root);
   }
   return { root, daemon };
 }

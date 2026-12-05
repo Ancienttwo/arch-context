@@ -17,6 +17,7 @@ import {
   preloadCodeFactsGrammars,
   readBuiltinRefImpactFacts,
   readBuiltinRepositoryStructuralFacts,
+  retiredCodeFactsProviderWarnings,
   syncBuiltinTreeFacts,
   verifyBuiltinSymbolKillList
 } from "../src/index";
@@ -480,6 +481,53 @@ describe("ADR-0059 Slice S3 builtin code-facts overlay, L2 graph & CodeFactsPort
       if (prevProvider === undefined) delete process.env[ARCHCONTEXT_CODE_FACTS_PROVIDER_ENV];
       else process.env[ARCHCONTEXT_CODE_FACTS_PROVIDER_ENV] = prevProvider;
       rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("each linked worktree reads the symbols of its own last sync from the shared store", async () => {
+    await preloadCodeFactsGrammars();
+    const scratch = mkdtempSync(join(tmpdir(), "builtin-wt-manifest-"));
+    const primary = join(scratch, "primary");
+    const linked = join(scratch, "linked");
+    const dbPath = join(scratch, "code-facts.sqlite");
+    try {
+      mkdirSync(primary);
+      git(primary, "init", "-q", "-b", "main");
+      writeFiles(primary, { "src/a.ts": "export function alphaOnlyInMain(): number { return 1; }\n" });
+      git(primary, "add", ".");
+      git(primary, "commit", "-q", "-m", "init");
+      git(primary, "worktree", "add", "-q", "-b", "side", linked);
+      writeFiles(linked, { "src/a.ts": "export function betaOnlyInLinked(): number { return 2; }\n" });
+      git(linked, "commit", "-q", "-am", "side");
+
+      await syncBuiltinTreeFacts(primary, { databasePath: dbPath });
+      await syncBuiltinTreeFacts(linked, { databasePath: dbPath });
+
+      const fromPrimary = openBuiltinSymbolReader(primary, { databasePath: dbPath });
+      const fromLinked = openBuiltinSymbolReader(linked, { databasePath: dbPath });
+      if (fromPrimary.availability !== "ready" || fromLinked.availability !== "ready") throw new Error("reader unavailable");
+      expect(fromPrimary.reader.declarationsNamed("alphaOnlyInMain").map((d) => d.name)).toEqual(["alphaOnlyInMain"]);
+      expect(fromPrimary.reader.declarationsNamed("betaOnlyInLinked")).toEqual([]);
+      expect(fromLinked.reader.declarationsNamed("betaOnlyInLinked").map((d) => d.name)).toEqual(["betaOnlyInLinked"]);
+      expect(fromLinked.reader.declarationsNamed("alphaOnlyInMain")).toEqual([]);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("doctor warns that retired CodeGraph provider settings are ignored", () => {
+    const root = mkdtempSync(join(tmpdir(), "builtin-retired-provider-"));
+    try {
+      expect(retiredCodeFactsProviderWarnings(root, {})).toEqual([]);
+      writeFiles(root, { ".archcontext/manifest.yaml": "codeFacts:\n  provider: codegraph\n" });
+      const warnings = retiredCodeFactsProviderWarnings(root, { [ARCHCONTEXT_CODE_FACTS_PROVIDER_ENV]: "CodeGraph" });
+      expect(warnings).toHaveLength(2);
+      expect(warnings[0]).toContain(`${ARCHCONTEXT_CODE_FACTS_PROVIDER_ENV}=codegraph is ignored`);
+      expect(warnings[1]).toContain("codeFacts.provider: codegraph is ignored");
+      writeFiles(root, { ".archcontext/manifest.yaml": "codeFacts:\n  provider: builtin\n" });
+      expect(retiredCodeFactsProviderWarnings(root, { [ARCHCONTEXT_CODE_FACTS_PROVIDER_ENV]: "builtin" })).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

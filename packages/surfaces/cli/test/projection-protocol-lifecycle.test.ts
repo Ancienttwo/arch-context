@@ -7,6 +7,7 @@ import { canonicalRepositoryRoot, repositoryFingerprint } from "@archcontext/cor
 import { listGitVisibleFiles } from "@archcontext/local-runtime/git-adapter";
 import { architectureDocumentationProjectionWorktreeDigest, loadNativeModelFromArchContext } from "@archcontext/core/projection-engine";
 import { CodeGraphAdapter } from "@archcontext/local-runtime/codegraph-adapter";
+import { indexCodeGraphFixture } from "../../../local-runtime/codegraph-adapter/test/real-index";
 import { MockCodeGraphProvider, declareOptionalCodeFacts } from "@archcontext/local-runtime/test/codegraph-factories";
 import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-factories";
 import { createStartedDaemon } from "@archcontext/local-runtime/runtime-daemon";
@@ -17,7 +18,7 @@ import { preparedFixture } from "./prepared-fixture";
 
 const REPOSITORY_ROOT = resolve(import.meta.dir, "../../../..");
 const RESULT_SCHEMA = JSON.parse(readFileSync(join(REPOSITORY_ROOT, "schemas/runtime/projection-result.schema.json"), "utf8"));
-// Accepted applies re-prove the snapshot, which requires a ready CodeGraph index (`codegraph init`).
+// Accepted applies re-prove the snapshot, which requires a ready built-in code-facts store.
 const TEST_TIMEOUT_MS = process.platform === "win32" ? 240_000 : 120_000;
 const KEPT = "capability.runtime-harness.hook-adapters";
 const REMOVED = "capability.runtime-harness.automation-budget";
@@ -88,7 +89,7 @@ function seedTwoCapabilityFixture(root: string): void {
   // byte-exact.
   git(root, "config", "core.autocrlf", "false");
   commitAll(root, "projection lifecycle fixture");
-  execFileSync("codegraph", ["init", root], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+  indexCodeGraphFixture(root);
 }
 
 /**
@@ -96,17 +97,23 @@ function seedTwoCapabilityFixture(root: string): void {
  * applied it is discarded, so each case's daemon starts with an empty store.
  */
 const baselineFixture = preparedFixture("archctx-projection-baseline-", async (root) => {
-  seedTwoCapabilityFixture(root);
+  const baselineState = join(dirname(root), `.archctx-state-${basename(root)}`);
+  const previousStateDir = process.env.ARCHCONTEXT_STATE_DIR;
+  process.env.ARCHCONTEXT_STATE_DIR = baselineState;
   const daemon = await createStartedDaemon({
     codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
     codeGraphProviderFactory: () => new MockCodeGraphProvider(),
     localStore: new TestLocalStore()
   });
   try {
+    seedTwoCapabilityFixture(root);
     const baseline = await runCli("docs", ["apply", "--profile", "repo-harness/v1", "--approved"], root, { runtimeClient: daemon });
     expect(baseline.ok, JSON.stringify(baseline)).toBe(true);
   } finally {
+    if (previousStateDir === undefined) delete process.env.ARCHCONTEXT_STATE_DIR;
+    else process.env.ARCHCONTEXT_STATE_DIR = previousStateDir;
     await daemon.stop();
+    rmSync(baselineState, { recursive: true, force: true });
   }
   commitAll(root, "project architecture documentation");
 });
@@ -175,8 +182,11 @@ test("check, plan and apply agree on orphaned module documents after a node is r
       expected: expectedSnapshot(root),
       ...extra
     } satisfies ProjectionRequestV1)]);
+  const previousStateDir = process.env.ARCHCONTEXT_STATE_DIR;
+  process.env.ARCHCONTEXT_STATE_DIR = stateRoot;
   try {
     await baselineFixture.copyTo(root);
+    indexCodeGraphFixture(root);
     const modulePath = manifestTargetPath(root, REMOVED);
     const generatedPath = manifestTargetPath(root, REMOVED_GENERATED);
     // One module document carries one line of human text in its §3 skeleton section; the other is
@@ -252,6 +262,8 @@ test("check, plan and apply agree on orphaned module documents after a node is r
     expect(drift.ok, JSON.stringify(drift)).toBe(true);
     expect(drift.data).toMatchObject({ ok: true, majorChange: { mode: "none" } });
   } finally {
+    if (previousStateDir === undefined) delete process.env.ARCHCONTEXT_STATE_DIR;
+    else process.env.ARCHCONTEXT_STATE_DIR = previousStateDir;
     await daemon.stop();
     rmSync(stateRoot, { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });
@@ -286,10 +298,15 @@ async function withProtocolFixture(prefix: string, run: (context: {
     ...extra
   });
   const projectionRun = (value: unknown) => cli("projection", ["run", "--request-json", JSON.stringify(value)]);
+  const previousStateDir = process.env.ARCHCONTEXT_STATE_DIR;
+  process.env.ARCHCONTEXT_STATE_DIR = stateRoot;
   try {
     await baselineFixture.copyTo(root);
+    indexCodeGraphFixture(root);
     await run({ root, daemon, localStore, cli, request, projectionRun });
   } finally {
+    if (previousStateDir === undefined) delete process.env.ARCHCONTEXT_STATE_DIR;
+    else process.env.ARCHCONTEXT_STATE_DIR = previousStateDir;
     await daemon.stop();
     rmSync(stateRoot, { recursive: true, force: true });
     // This process holds no file under root after stop(); a transient Windows hold outside it is retried.

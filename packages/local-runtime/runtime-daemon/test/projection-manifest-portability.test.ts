@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { stableYaml } from "@archcontext/contracts";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
 import { declareOptionalCodeFacts } from "@archcontext/local-runtime/test/codegraph-factories";
+import { indexCodeGraphFixture } from "../../codegraph-adapter/test/real-index";
 import { buildArchitectureDocsProjection } from "../src/projection-service";
 
 function git(root: string, ...args: string[]): string {
@@ -45,18 +46,21 @@ function checkout(origin: string, path: string): string {
 
 test("the same commit projected from two checkout paths, with and without a CodeGraph index and with ignored build output, writes byte-equal committed outputs (#277)", () => {
   const parent = mkdtempSync(join(tmpdir(), "archctx-manifest-portability-"));
+  const stateDir = join(parent, "runtime-state");
+  const prevState = process.env.ARCHCONTEXT_STATE_DIR;
+  process.env.ARCHCONTEXT_STATE_DIR = stateDir;
   try {
     const origin = createOrigin(parent);
     const head = git(origin, "rev-parse", "HEAD");
     // Indexed checkout with ignored build output and a log under `source.include`.
     const indexed = checkout(origin, join(parent, "machine-a", "work", "repo"));
-    execFileSync("codegraph", ["init", indexed], { cwd: indexed, stdio: ["ignore", "pipe", "pipe"] });
+    indexCodeGraphFixture(indexed, { ...process.env, ARCHCONTEXT_STATE_DIR: stateDir });
     mkdirSync(join(indexed, "app/dist"), { recursive: true });
     writeFileSync(join(indexed, "app/dist/bundle.js"), "console.log('built');\n", "utf8");
     writeFileSync(join(indexed, "app/src/build.log"), "built\n", "utf8");
     // A second indexed checkout at another path, indexed at another time.
     const indexedElsewhere = checkout(origin, join(parent, "machine-b", "deeper", "checkout", "path"));
-    execFileSync("codegraph", ["init", indexedElsewhere], { cwd: indexedElsewhere, stdio: ["ignore", "pipe", "pipe"] });
+    indexCodeGraphFixture(indexedElsewhere, { ...process.env, ARCHCONTEXT_STATE_DIR: stateDir });
     // A checkout where `codegraph init` never ran.
     const unindexed = checkout(origin, join(parent, "machine-c"));
 
@@ -72,7 +76,8 @@ test("the same commit projected from two checkout paths, with and without a Code
     expect(a.runtimeSnapshot.codeGraphStatus).toBe("ready");
     expect(b.runtimeSnapshot.codeGraphStatus).toBe("ready");
     expect(c.runtimeSnapshot.codeGraphStatus).toBe("unavailable");
-    expect(a.runtimeSnapshot.indexedWorktreeDigest).not.toBe(b.runtimeSnapshot.indexedWorktreeDigest);
+    // Content-addressed built-in digests are deterministic across checkout paths while differing from unindexed checkouts.
+    expect(a.runtimeSnapshot.indexedWorktreeDigest).toBe(b.runtimeSnapshot.indexedWorktreeDigest);
     expect(c.runtimeSnapshot.indexedWorktreeDigest).toBeNull();
     expect(a.runtimeSnapshot.codeGraphDigest).not.toBe(c.runtimeSnapshot.codeGraphDigest);
 
@@ -89,6 +94,8 @@ test("the same commit projected from two checkout paths, with and without a Code
     expect((Object.values(manifest.targets) as { scope: { id?: string }; outputDigest: string }[])
       .find((target) => target.scope.id === "capability.app")!.outputDigest).toMatch(/^sha256:[a-f0-9]{64}$/);
   } finally {
+    if (prevState === undefined) delete process.env.ARCHCONTEXT_STATE_DIR;
+    else process.env.ARCHCONTEXT_STATE_DIR = prevState;
     rmSync(parent, { recursive: true, force: true });
   }
 }, 120_000);

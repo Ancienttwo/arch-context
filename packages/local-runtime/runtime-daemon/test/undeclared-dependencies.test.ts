@@ -7,7 +7,8 @@ import { okEnvelope, stableYaml, type JsonEnvelope, type ProjectionArchitectureD
 import { repositoryFingerprint } from "@archcontext/core/architecture-domain";
 import { architectureDocumentationProjectionWorktreeDigest, loadNativeModelFromArchContext } from "@archcontext/core/projection-engine";
 import { dependencyDebtFromMeasurement, evaluateArchitectureDebt } from "@archcontext/core/review-engine";
-import { codeGraphCliInvocation } from "@archcontext/local-runtime/codegraph-adapter";
+import { defaultCodeFactsStorePath } from "@archcontext/local-runtime/code-facts-store";
+import { indexCodeGraphFixture } from "../../codegraph-adapter/test/real-index";
 import { listGitVisibleFiles, readHeadSha } from "@archcontext/local-runtime/git-adapter";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
 import { declareOptionalCodeFacts } from "@archcontext/local-runtime/test/codegraph-factories";
@@ -36,10 +37,7 @@ function git(...args: string[]): string {
   });
 }
 
-function codegraph(...args: string[]): void {
-  const invocation = codeGraphCliInvocation("codegraph", root);
-  execFileSync(invocation.command, [...invocation.argsPrefix, ...args], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
-}
+
 
 /** A capability the repo-harness profile can lay out: it names its contract files. */
 function capability(id: string, directory: string): string {
@@ -111,7 +109,7 @@ beforeAll(() => {
   git("init", "-q");
   git("add", "-A");
   git("commit", "-q", "-m", "fixture");
-  codegraph("init", root);
+  indexCodeGraphFixture(root);
 }, TIMEOUT_MS);
 
 afterAll(() => {
@@ -173,7 +171,7 @@ describe("undeclared cross-capability dependencies (#326)", () => {
     appendFileSync(join(root, "src/checkout/pay.ts"), "export const later = pay;\n", "utf8");
     expect(depsCode(() => readCapabilityDependencies(root))).toEqual({ code: "AC_CODE_FACTS_UNAVAILABLE", reasonCode: "code-facts-unavailable" });
     git("commit", "-q", "-am", "edit without sync");
-    rmSync(join(root, ".codegraph"), { recursive: true, force: true });
+    rmSync(defaultCodeFactsStorePath(root), { force: true });
     expect(depsCode(() => readCapabilityDependencies(root))).toEqual({ code: "AC_CODE_FACTS_UNAVAILABLE", reasonCode: "code-facts-unavailable" });
 
     // With code facts optional the run continues, and its debt says it observed nothing.

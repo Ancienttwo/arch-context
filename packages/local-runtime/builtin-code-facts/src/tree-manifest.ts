@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, lstatSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -30,7 +29,6 @@ import {
 } from "../../code-facts-store/src/index";
 import {
   decodeUtf8,
-  localGitEnv,
   readGitBlobTree,
   readGitBlobs,
   readHeadSha,
@@ -58,10 +56,8 @@ const STREAM_BLOB_LIMITS: GitBlobDecodeLimits = {
 };
 
 export function resolveCodeFactsProviderId(
-  env: Record<string, string | undefined> = process.env
+  _env: Record<string, string | undefined> = process.env
 ): CodeFactsProviderIdV1 {
-  const raw = env[ARCHCONTEXT_CODE_FACTS_PROVIDER_ENV]?.trim().toLowerCase();
-  if (raw === "codegraph") return "codegraph";
   return "builtin";
 }
 
@@ -354,44 +350,18 @@ function readGitStageEntries(root: string): StagedIndexRecord[] {
 }
 
 function readWorktreeStatusPaths(root: string): Set<string> {
-  const res = spawnSync(
-    "git",
-    [
-      "--no-pager",
-      "--no-replace-objects",
-      "--no-optional-locks",
-      "-c",
-      "core.fsmonitor=false",
-      "status",
-      "--porcelain=v1",
-      "-z",
-      "--untracked-files=all",
-      "--"
-    ],
-    {
-      cwd: root,
-      env: localGitEnv(),
-      maxBuffer: TREE_LISTING_MAX_BYTES,
-      stdio: ["ignore", "pipe", "pipe"]
-    }
+  const raw = decodeUtf8(
+    readOnlyGit(
+      root,
+      "ls-files",
+      ["--modified", "--deleted", "--others", "--exclude-standard", "-z", "--"],
+      { maxBytes: TREE_LISTING_MAX_BYTES }
+    )
   );
-  if (res.error || res.status !== 0) {
-    throw new Error("git-worktree-status-failed");
-  }
-  const text = res.stdout.toString("utf8");
-  const tokens = text.split("\0");
-  if (tokens.at(-1) === "") tokens.pop();
   const dirty = new Set<string>();
-  for (let i = 0; i < tokens.length; i += 1) {
-    const entry = tokens[i]!;
-    if (entry.length < 4) continue;
-    const xy = entry.slice(0, 2);
-    const path = entry.slice(3);
-    if (isRepoRelativePosixPath(path)) dirty.add(path);
-    if (xy[0] === "R" || xy[0] === "C") {
-      const origPath = tokens[i + 1];
-      i += 1;
-      if (origPath && isRepoRelativePosixPath(origPath)) dirty.add(origPath);
+  for (const path of raw.split("\0")) {
+    if (path && isRepoRelativePosixPath(path)) {
+      dirty.add(path);
     }
   }
   return dirty;
@@ -425,6 +395,14 @@ function readBoundedDiskFile(absPath: string, size: number): Buffer {
  * - Modified and non-ignored untracked regular files read bounded bytes from the worktree.
  * - Never writes or refreshes `.git/index` (`GIT_OPTIONAL_LOCKS=0`).
  */
+/**
+ * Engine-meta key of the manifest the last worktree sync of `root` indexed. The store is shared by
+ * every linked worktree of a repository, so each worktree keeps its own row.
+ */
+export function lastSyncedManifestKey(root: string): string {
+  return `last_synced_manifest:${createHash("sha256").update(resolve(root)).digest("hex")}`;
+}
+
 export function buildWorktreeTreeManifest(
   root: string,
   store?: CodeFactsBlobStore
@@ -492,18 +470,21 @@ export function buildWorktreeTreeManifest(
     diskRecords,
     readTextFile: (repoPath: string) => {
       if (!sortedVisible.has(repoPath)) return undefined;
+      try {
+        const abs = join(resolvedRoot, repoPath);
+        const st = lstatSync(abs);
+        if (st.isFile()) {
+          if (st.size > CONFIG_FILE_MAX_BYTES) return undefined;
+          return readFileSync(abs, "utf8");
+        }
+      } catch {
+        // Fall through to Git blob read when sparse-checkout omits the file from the worktree.
+      }
       const cleanOid = cleanOidByPath.get(repoPath);
       if (cleanOid) {
         return readSingleGitTextBlob(resolvedRoot, cleanOid, null);
       }
-      try {
-        const abs = join(resolvedRoot, repoPath);
-        const st = lstatSync(abs);
-        if (!st.isFile() || st.size > CONFIG_FILE_MAX_BYTES) return undefined;
-        return readFileSync(abs, "utf8");
-      } catch {
-        return undefined;
-      }
+      return undefined;
     },
     store
   });
@@ -774,6 +755,21 @@ export async function syncBuiltinTreeFacts(
     const upsertRes = store.upsertBlobFactsBatch(extractedBatch, nowMs);
     const presentKeys = allKeys.filter((k) => !missingSet.has(`${k.blobSha256}|${k.language}`));
     const touchedExisting = store.touchBlobs(presentKeys, nowMs);
+    store.writeEngineMeta("built_with_version", "1.6.4");
+    store.writeEngineMeta("extractor_version", String(EXTRACTION_VERSION));
+    store.writeEngineMeta("index_state", "complete");
+    store.writeEngineMeta("pending_refs", "0");
+    if (options.ref === undefined) {
+      store.writeEngineMeta(lastSyncedManifestKey(built.manifest.root), JSON.stringify({
+        source: built.manifest.source,
+        commitSha: built.manifest.commitSha,
+        treeOid: built.manifest.treeOid,
+        visiblePaths: [...built.manifest.visiblePaths],
+        entries: built.manifest.entries,
+        unindexedSupportedPaths: [...built.manifest.unindexedSupportedPaths],
+        treeFactsDigest: built.manifest.treeFactsDigest
+      }));
+    }
 
     let prunedBlobs = 0;
     const shouldPrune = options.prune === true || (() => {
@@ -881,6 +877,21 @@ export function syncBuiltinTreeFactsSync(
     const upsertRes = store.upsertBlobFactsBatch(extractedBatch, nowMs);
     const presentKeys = allKeys.filter((k) => !missingSet.has(`${k.blobSha256}|${k.language}`));
     const touchedExisting = store.touchBlobs(presentKeys, nowMs);
+    store.writeEngineMeta("built_with_version", "1.6.4");
+    store.writeEngineMeta("extractor_version", String(EXTRACTION_VERSION));
+    store.writeEngineMeta("index_state", "complete");
+    store.writeEngineMeta("pending_refs", "0");
+    if (options.ref === undefined) {
+      store.writeEngineMeta(lastSyncedManifestKey(built.manifest.root), JSON.stringify({
+        source: built.manifest.source,
+        commitSha: built.manifest.commitSha,
+        treeOid: built.manifest.treeOid,
+        visiblePaths: [...built.manifest.visiblePaths],
+        entries: built.manifest.entries,
+        unindexedSupportedPaths: [...built.manifest.unindexedSupportedPaths],
+        treeFactsDigest: built.manifest.treeFactsDigest
+      }));
+    }
 
     let prunedBlobs = 0;
     const shouldPrune = options.prune === true || (() => {

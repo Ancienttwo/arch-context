@@ -26,13 +26,13 @@ export const CLI_PROJECTION_FRESHNESS_HELP = {
 
 export const CLI_INDEX_SEED_HELP = {
   usage: "archctx index seed [--timeout-ms <ms>] [--json]",
-  description: "Explicitly seeds or refreshes the workspace CodeGraph index (.codegraph) decoupled from archctx sync. In the primary worktree, initializes or syncs .codegraph; in a linked worktree, reuses an existing .codegraph non-destructively (already-present) or hardlink-copies the primary worktree's .codegraph (worktree-seed).",
+  description: "Explicitly seeds or refreshes the repository's built-in code-facts store (code-facts.sqlite under the runtime state directory) decoupled from archctx sync. Linked worktrees share the repository's store; a legacy .codegraph directory is no longer read.",
   options: {
-    "--timeout-ms <ms>": "Maximum time in milliseconds to wait if the primary worktree .codegraph build is active.",
+    "--timeout-ms <ms>": "Maximum time in milliseconds to wait if another process holds the code-facts store writer lock.",
     "--json": "Accepted for symmetry; output is always JSON.",
-    "--help, -h": "Show help without touching .codegraph."
+    "--help, -h": "Show help without touching the code-facts store."
   },
-  writes: ".codegraph/ only; touches no YAML model, no docs, and no SQLite lock.",
+  writes: "the repository code-facts.sqlite store only; touches no worktree file, YAML model or docs.",
   capability: "index-seed-v1"
 };
 
@@ -53,7 +53,7 @@ export const CLI_PROJECTION_PUBLISH_HELP = {
     "--help, -h": "Show help without fetching, pushing or starting a daemon."
   },
   results: "published, up-to-date, already-processed, human-action-required, busy (ok) or failed (ok: false with the run as data).",
-  writes: "the writer state, lock and owned worktree under the repository runtime state directory; one commit on the owned worktree; a push to refs/heads/<--branch> only. Outbound: the projection-publishing egress channel (git fetch/ls-remote/push, gh, the publisher command); ARCHCONTEXT_EGRESS_MODE=local-only refuses it with AC_POLICY_VIOLATION. archctx stores no credentials. It never runs codegraph init; when code facts are required, run codegraph init <worktreePath> once (see projection publish-status).",
+  writes: "the writer state, lock and owned worktree under the repository runtime state directory; one commit on the owned worktree; a push to refs/heads/<--branch> only. Outbound: the projection-publishing egress channel (git fetch/ls-remote/push, gh, the publisher command); ARCHCONTEXT_EGRESS_MODE=local-only refuses it with AC_POLICY_VIOLATION. archctx stores no credentials. It never seeds code facts; when they are required, run archctx index seed in <worktreePath> once (see projection publish-status).",
   capability: "projection-publish-v1"
 };
 

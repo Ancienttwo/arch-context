@@ -35,7 +35,7 @@ import type {
   PreparedProjectionCodeFacts,
   RepositoryCodeFactsIssueV1,
   RepositoryCodeFactsV1
-} from "../../codegraph-adapter/src/index";
+} from "./shared-contracts";
 import {
   decodeUtf8,
   findRepositoryRoot,
@@ -84,6 +84,24 @@ function makeIssue(code: RepositoryCodeFactsIssueV1["code"]): RepositoryCodeFact
 }
 
 /**
+ * Doctor warnings for CodeGraph settings that ADR-0059 S5 retired: they are ignored, and the
+ * repository always reads the builtin store.
+ */
+export function retiredCodeFactsProviderWarnings(
+  root: string,
+  env: Record<string, string | undefined> = process.env
+): string[] {
+  const warnings: string[] = [];
+  if (env[ARCHCONTEXT_CODE_FACTS_PROVIDER_ENV]?.trim().toLowerCase() === "codegraph") {
+    warnings.push(`${ARCHCONTEXT_CODE_FACTS_PROVIDER_ENV}=codegraph is ignored: CodeGraph was retired (ADR-0059); code facts always come from the builtin store. Unset it and run archctx index seed.`);
+  }
+  if (readManifestCodeFactsProvider(root) === "codegraph") {
+    warnings.push(".archcontext/manifest.yaml codeFacts.provider: codegraph is ignored: CodeGraph was retired (ADR-0059); code facts always come from the builtin store. Remove it and run archctx index seed.");
+  }
+  return warnings;
+}
+
+/**
  * Reads explicit `codeFacts.provider` declared in `.archcontext/manifest.yaml`, if present.
  */
 export function readManifestCodeFactsProvider(root: string): CodeFactsProviderIdV1 | undefined {
@@ -121,20 +139,6 @@ export function legacyCodeGraphDirPresent(root: string): boolean {
   }
 }
 
-function legacyCodeGraphBasePresent(repositoryRoot: string): boolean {
-  try {
-    const rawCommonDir = stripGitLineTerminator(
-      decodeUtf8(readOnlyGit(repositoryRoot, "rev-parse", ["--git-common-dir"]))
-    );
-    const resolvedCommonDir = isAbsolute(rawCommonDir)
-      ? rawCommonDir
-      : resolve(repositoryRoot, rawCommonDir);
-    return pathExistsNoFollow(join(resolvedCommonDir, "archcontext", "codegraph", COMPAT_CODEGRAPH_VERSION, "current.json"));
-  } catch {
-    return false;
-  }
-}
-
 function safeRepositoryRoot(root: string): string {
   try {
     return findRepositoryRoot(root);
@@ -165,29 +169,9 @@ export interface EffectiveRepositoryProviderOptions {
  * 5. Default -> `"builtin"`
  */
 export function resolveEffectiveRepositoryProvider(
-  root: string,
-  options: EffectiveRepositoryProviderOptions = {}
+  _root: string,
+  _options: EffectiveRepositoryProviderOptions = {}
 ): CodeFactsProviderIdV1 {
-  if (options.forceCodeGraph) return "codegraph";
-  const env = options.env ?? process.env;
-  const rawEnv = env[ARCHCONTEXT_CODE_FACTS_PROVIDER_ENV]?.trim().toLowerCase();
-  if (rawEnv === "builtin") return "builtin";
-  if (rawEnv === "codegraph") return "codegraph";
-
-  const repositoryRoot = safeRepositoryRoot(root);
-  const manifestProvider = readManifestCodeFactsProvider(repositoryRoot);
-  if (manifestProvider === "codegraph") return "codegraph";
-
-  if (options.allowLegacyCodeGraphFallback !== false) {
-    const dbPath = options.databasePath ?? defaultCodeFactsStorePath(repositoryRoot);
-    if (
-      !pathExistsNoFollow(dbPath) &&
-      (legacyCodeGraphDirPresent(repositoryRoot) || legacyCodeGraphBasePresent(repositoryRoot))
-    ) {
-      return "codegraph";
-    }
-  }
-
   return "builtin";
 }
 
@@ -298,22 +282,40 @@ export function inspectBuiltinRepositoryCodeFactsReadiness(
       };
     }
 
+    const builtWithVersion = store.readEngineMeta("built_with_version") ?? COMPAT_CODEGRAPH_VERSION;
+    const rawExtractor = store.readEngineMeta("extractor_version");
+    const builtWithExtractor = rawExtractor !== undefined ? Number(rawExtractor) : EXTRACTION_VERSION;
+    const indexState = store.readEngineMeta("index_state") === "indexing" ? "indexing" as const : "complete" as const;
+    const pendingRefs = Math.max(0, Number(store.readEngineMeta("pending_refs") ?? 0) || 0);
+
+    const compatIssues: RepositoryCodeFactsIssueV1[] = [];
+    if (builtWithVersion !== COMPAT_CODEGRAPH_VERSION) {
+      compatIssues.push(makeIssue("version-mismatch"));
+    }
+    if (!Number.isSafeInteger(builtWithExtractor) || builtWithExtractor !== EXTRACTION_VERSION) {
+      compatIssues.push(makeIssue("extraction-version-mismatch"));
+    }
+    if (indexState !== "complete" || pendingRefs > 0) {
+      compatIssues.push(makeIssue("index-incomplete"));
+    }
+    const reindexRecommended = compatIssues.length > 0;
+
     if (tier === "compatibility") {
       return {
         facts: {
           schemaVersion: REPOSITORY_CODE_FACTS_SCHEMA,
           provider: "builtin",
-          state: "ready",
+          state: compatIssues.length === 0 ? "ready" : "not-ready",
           indexPresent: true,
           requiredVersion: COMPAT_CODEGRAPH_VERSION,
           codeGraphVersion: COMPAT_CODEGRAPH_VERSION,
-          indexBuiltWithVersion: COMPAT_CODEGRAPH_VERSION,
-          extractionVersion: { builtWith: EXTRACTION_VERSION, current: EXTRACTION_VERSION },
-          indexState: "complete",
-          reindexRecommended: false,
-          pendingRefs: 0,
+          indexBuiltWithVersion: builtWithVersion,
+          extractionVersion: { builtWith: Number.isSafeInteger(builtWithExtractor) ? builtWithExtractor : 0, current: EXTRACTION_VERSION },
+          indexState,
+          reindexRecommended,
+          pendingRefs,
           pendingChanges: null,
-          issues: []
+          issues: compatIssues
         },
         retryable: false
       };
@@ -326,7 +328,10 @@ export function inspectBuiltinRepositoryCodeFactsReadiness(
       extractorVersion: EXTRACTION_VERSION
     }));
     const missingCount = store.missingBlobKeys(keys).length;
-    const issues: RepositoryCodeFactsIssueV1[] = missingCount > 0 ? [makeIssue("pending-source-changes")] : [];
+    const issues: RepositoryCodeFactsIssueV1[] = [
+      ...compatIssues,
+      ...(missingCount > 0 ? [makeIssue("pending-source-changes")] : [])
+    ];
 
     return {
       facts: {
@@ -336,15 +341,15 @@ export function inspectBuiltinRepositoryCodeFactsReadiness(
         indexPresent: true,
         requiredVersion: COMPAT_CODEGRAPH_VERSION,
         codeGraphVersion: COMPAT_CODEGRAPH_VERSION,
-        indexBuiltWithVersion: COMPAT_CODEGRAPH_VERSION,
-        extractionVersion: { builtWith: EXTRACTION_VERSION, current: EXTRACTION_VERSION },
-        indexState: "complete",
-        reindexRecommended: false,
-        pendingRefs: 0,
+        indexBuiltWithVersion: builtWithVersion,
+        extractionVersion: { builtWith: Number.isSafeInteger(builtWithExtractor) ? builtWithExtractor : 0, current: EXTRACTION_VERSION },
+        indexState,
+        reindexRecommended,
+        pendingRefs,
         pendingChanges: { added: 0, modified: missingCount, removed: 0 },
         issues
       },
-      retryable: false
+      retryable: compatIssues.length === 0
     };
   } catch {
     return {

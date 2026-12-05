@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import {
   CAPABILITY_DEPENDENCIES_CALL_EDGE_LIMIT,
@@ -42,10 +42,11 @@ import {
   type RepositoryImportPairsV1,
   type RepositoryStructuralFactsV1,
   type SymbolKillListCheckV1
-} from "../../codegraph-adapter/src/index";
+} from "./shared-contracts";
 import { listGitVisibleFiles, normalizePackageExports, type WorkspacePackageV1 } from "../../git-adapter/src/index";
 import {
   buildWorktreeTreeManifest,
+  lastSyncedManifestKey,
   resolveManifestBlobFactsSync,
   type BuiltinTreeManifestV1
 } from "./tree-manifest";
@@ -79,8 +80,13 @@ export function buildModuleResolutionIndex(manifest: BuiltinTreeManifestV1): Mod
   if (rootPkgRaw) {
     try {
       const parsed = JSON.parse(rootPkgRaw) as { workspaces?: unknown };
-      const patterns = Array.isArray(parsed.workspaces)
-        ? parsed.workspaces.filter((item): item is string => typeof item === "string")
+      const rawWorkspaces = Array.isArray(parsed.workspaces)
+        ? parsed.workspaces
+        : parsed.workspaces && typeof parsed.workspaces === "object" && !Array.isArray(parsed.workspaces)
+          ? (parsed.workspaces as { packages?: unknown }).packages
+          : undefined;
+      const patterns = Array.isArray(rawWorkspaces)
+        ? rawWorkspaces.filter((item): item is string => typeof item === "string")
         : [];
       const candidateDirs = new Set<string>();
       for (const entry of patterns) {
@@ -1244,9 +1250,48 @@ export function openBuiltinSymbolReader(
 
   let graph: ResolvedL2GraphV1;
   try {
-    const built = buildWorktreeTreeManifest(workspaceRoot, store);
+    let manifest: BuiltinTreeManifestV1 | undefined;
+    const rawSynced = store.readEngineMeta(lastSyncedManifestKey(workspaceRoot));
+    if (rawSynced) {
+      try {
+        const parsed = JSON.parse(rawSynced) as {
+          source: "ref" | "worktree";
+          commitSha: string;
+          treeOid: string | null;
+          visiblePaths: string[];
+          entries: BuiltinTreeManifestV1["entries"];
+          unindexedSupportedPaths: string[];
+          treeFactsDigest: string;
+        };
+        if (parsed && Array.isArray(parsed.entries) && Array.isArray(parsed.visiblePaths)) {
+          const manifestVisiblePaths = new Set(parsed.visiblePaths);
+          manifest = {
+            source: parsed.source,
+            root: workspaceRoot,
+            commitSha: parsed.commitSha,
+            treeOid: parsed.treeOid,
+            visiblePaths: manifestVisiblePaths,
+            entries: parsed.entries,
+            unindexedSupportedPaths: new Set(parsed.unindexedSupportedPaths ?? []),
+            treeFactsDigest: parsed.treeFactsDigest,
+            readTextFile: (repoPath: string) => {
+              if (!manifestVisiblePaths.has(repoPath)) return undefined;
+              try {
+                const abs = join(workspaceRoot, repoPath);
+                return lstatSync(abs).isFile() ? readFileSync(abs, "utf8") : undefined;
+              } catch { return undefined; }
+            }
+          };
+        }
+      } catch {
+        manifest = undefined;
+      }
+    }
+    if (!manifest) {
+      manifest = buildWorktreeTreeManifest(workspaceRoot, store).manifest;
+    }
     const blobsByPath = new Map<string, ExtractedBlobFactsV1>();
-    for (const entry of built.manifest.entries) {
+    for (const entry of manifest.entries) {
       const facts = store.readBlobFacts({
         blobSha256: entry.blobSha256,
         language: entry.language,
@@ -1254,10 +1299,11 @@ export function openBuiltinSymbolReader(
       });
       if (facts) blobsByPath.set(entry.path, facts);
     }
-    graph = buildResolvedL2Graph(built.manifest, blobsByPath);
+    graph = buildResolvedL2Graph(manifest, blobsByPath);
   } catch {
-    store.close();
     return { availability: "unavailable", reasonCode: "index-open-failed" };
+  } finally {
+    store.close();
   }
 
   const toSymbolDecl = (d: Pick<ExtractedDeclarationFactV1, "name" | "qualifiedName" | "startLine" | "endLine">): CodeGraphSymbolDeclaration => ({

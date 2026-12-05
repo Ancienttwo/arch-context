@@ -3,8 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { StateMachineAnchor, StateMachineCodeSource, StateMachineV1 } from "@archcontext/contracts";
 import { matchingDeclarations, sourceContentDigest, splitSymbol } from "@archcontext/core/projection-engine";
-import { openCodeGraphSymbolReader, type CodeGraphCallee, type CodeGraphIndexedDeclaration, type CodeGraphSymbolReaderResult } from "@archcontext/local-runtime/codegraph-adapter";
-import { openBuiltinSymbolReader, resolveEffectiveRepositoryProvider } from "@archcontext/local-runtime/builtin-code-facts";
+import { openBuiltinSymbolReader, type CodeGraphCallee, type CodeGraphIndexedDeclaration, type CodeGraphSymbolReaderResult } from "@archcontext/local-runtime/builtin-code-facts";
 
 export interface StateMachineAnchorScope {
   /** The Git-visible files of this invocation. */
@@ -50,9 +49,7 @@ export function stateMachineAnchors(root: string, machines: readonly StateMachin
   try {
     if (symbolAnchors.length > 0) {
       opened = scope.symbols ?? (
-        resolveEffectiveRepositoryProvider(root) === "builtin"
-          ? openBuiltinSymbolReader(root)
-          : openCodeGraphSymbolReader(root)
+        openBuiltinSymbolReader(root)
       );
     }
     const reader = opened?.availability === "ready" ? opened.reader : undefined;

@@ -8,7 +8,7 @@ import { architectureDebtReportIssues, digestJson, type Json } from "@archcontex
 import { repositoryFingerprint } from "@archcontext/core/architecture-domain";
 import { loadNativeModelFromArchContext } from "@archcontext/core/projection-engine";
 import { listGitVisibleFiles } from "@archcontext/local-runtime/git-adapter";
-import { inspectRepositoryCodeFacts, openCodeGraphSymbolReader } from "@archcontext/local-runtime/codegraph-adapter";
+import { inspectBuiltinRepositoryCodeFacts as inspectRepositoryCodeFacts, openBuiltinSymbolReader as openCodeGraphSymbolReader } from "@archcontext/local-runtime/builtin-code-facts";
 import { readArchitectureDebt, readCompleteTaskArchitectureDebt } from "../packages/local-runtime/runtime-daemon/src/architecture-debt";
 import { benchmarkByteWitness, FIXTURE_VOLATILE_CONTENT } from "./architecture-debt-benchmark-inputs";
 

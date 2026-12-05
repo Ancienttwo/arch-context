@@ -8,11 +8,11 @@ import { ancestorChain, loadNativeModelFromArchContext, nativeNodeSource, type N
 import { evaluateArchitectureDebt, type ArchitectureDebtEvidence } from "@archcontext/core/review-engine";
 import { checkStateMachines, loadStateMachinesFromArchContext } from "@archcontext/core/state-machine-engine";
 import { findRepositoryRoot, listGitVisibleFiles } from "@archcontext/local-runtime/git-adapter";
-import { assertRepositoryCodeFactsReady, codeGraphIndexAvailable, type RepositoryCodeFactsInspectionOptions, type CodeGraphSymbolReaderResult } from "@archcontext/local-runtime/codegraph-adapter";
 import {
   assertBuiltinRepositoryCodeFactsReady,
   builtinCodeFactsStorePresent,
-  resolveEffectiveRepositoryProvider
+  type CodeGraphSymbolReaderResult,
+  type RepositoryCodeFactsInspectionOptions
 } from "@archcontext/local-runtime/builtin-code-facts";
 import { selectedProducerFailure, selectedProducerFailureEnvelope } from "./producer-failure";
 export { selectedProducerFailure, selectedProducerFailureEnvelope } from "./producer-failure";
@@ -149,9 +149,12 @@ export function runArchitectureDebtCommand(cwd: string, input: ArchitectureDebtR
     // Checkpoint can report partial ownership/anchor debt without an index. A present but
     // incompatible index must be repaired, rather than treated as usable code facts.
     if (inputs) inputs.assertCodeFactsCompatible();
-    else if (resolveEffectiveRepositoryProvider(root, { forceCodeGraph: Boolean(codeFactsOptions.provider) }) === "builtin") {
-      if (builtinCodeFactsStorePresent(root)) assertBuiltinRepositoryCodeFactsReady(root, { tier: "compatibility" });
-    } else if (codeGraphIndexAvailable(root)) assertRepositoryCodeFactsReady(root, codeFactsOptions);
+    else if (builtinCodeFactsStorePresent(root, codeFactsOptions.databasePath)) {
+      assertBuiltinRepositoryCodeFactsReady(root, {
+        ...(codeFactsOptions.databasePath ? { databasePath: codeFactsOptions.databasePath } : {}),
+        tier: "compatibility"
+      });
+    }
     // SAFETY: Debt reports contain only JSON fields.
     return okEnvelope("debt", readArchitectureDebt(root, input, inputs) as unknown as Json);
   }

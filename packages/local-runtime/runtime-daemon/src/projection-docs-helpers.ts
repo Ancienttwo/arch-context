@@ -30,7 +30,7 @@ import {
 import { ignoredRepositoryPaths, type IgnoredRepositoryPath } from "@archcontext/local-runtime/git-adapter";
 import { architectureModelIgnoreProbePaths, readArchitectureHistory } from "@archcontext/local-runtime/model-store-yaml";
 import { publicFailureEnvelope, publicOperationErrorEnvelope } from "./public-operation-failure";
-import type { prepareArchitectureDocumentationProjectionSnapshot } from "@archcontext/local-runtime/codegraph-adapter";
+import type { prepareBuiltinArchitectureDocumentationProjectionSnapshot as prepareArchitectureDocumentationProjectionSnapshot } from "@archcontext/local-runtime/builtin-code-facts";
 
 export interface BuiltArchitectureDocsProjection {
   inputs: {

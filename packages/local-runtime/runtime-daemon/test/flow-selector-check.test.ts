@@ -1,13 +1,12 @@
 import { expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { createRequire } from "node:module";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { failureIssues } from "@archcontext/contracts";
+import { CodeFactsBlobStore, defaultCodeFactsStorePath } from "@archcontext/local-runtime/code-facts-store";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
-import { refreshCodeGraphBase } from "@archcontext/local-runtime/codegraph-adapter";
 import { runFlowSelectorCheckCommand } from "../src/flow-selector-check";
 import { gitCommandsOutsideCodeFactsRead, gitSpy } from "../../codegraph-adapter/test/git-spy";
 import { incompleteCodeGraphFixture, indexCodeGraphFixture } from "../../codegraph-adapter/test/real-index";
@@ -15,9 +14,7 @@ import { incompleteCodeGraphFixture, indexCodeGraphFixture } from "../../codegra
 function fixture() {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "archctx-flows-readonly-")));
   execFileSync("git", ["init", "-q"], { cwd: root, stdio: "pipe" });
-  // Auto-maintenance detaches after a commit and churns objects/maintenance.lock while snapshot() walks .git.
   for (const [key, value] of [["gc.auto", "0"], ["maintenance.auto", "false"]]) execFileSync("git", ["config", key, value!], { cwd: root, stdio: "pipe" });
-  writeFileSync(join(root, ".gitignore"), ".codegraph/\n");
   initializeArchContextModel(root, "Read-only flows");
   writeFileSync(join(root, ".archcontext/model/nodes/capability.architecture.context.yaml"), JSON.stringify({
     schemaVersion: "archcontext.node/v2", id: "capability.architecture.context", kind: "capability", name: "Read-only flows", status: "active", summary: "Prove entry calls render.",
@@ -38,30 +35,26 @@ function fixture() {
   return root;
 }
 
-/**
- * ADR-0058 Decision 4: a read may add SQLite's shared-memory file and an empty WAL to `.codegraph/`,
- * and nothing else. Adding them changes only that directory's own stat.
- */
 function snapshot(root: string): unknown[] {
-  return readdirSync(root).sort().filter(name => {
-    const path = join(root, name);
-    return name !== "codegraph.db-shm" && !(name === "codegraph.db-wal" && statSync(path).size === 0);
-  }).map(name => {
+  return readdirSync(root).sort().map(name => {
     const path = join(root, name);
     const stat = statSync(path, { bigint: true });
-    if (name === ".codegraph" && stat.isDirectory()) return [name, snapshot(path)];
     return [name, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs, stat.isDirectory() ? snapshot(path) : readFileSync(path).toString("base64")];
   });
 }
 
 for (const state of ["missing", "incomplete", "ready", "stale", "foreign", "unopenable"] as const) {
-  test(`no-sync preserves original checkout and index for ${state}`, async () => {
+  test(`no-sync preserves original checkout and store for ${state}`, async () => {
+    const stateRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "archctx-flows-state-")));
+    const prevState = process.env.ARCHCONTEXT_STATE_DIR;
+    process.env.ARCHCONTEXT_STATE_DIR = stateRoot;
     const root = fixture();
     let other: string | undefined;
     try {
+      const dbPath = defaultCodeFactsStorePath(root);
       if (state === "unopenable") {
-        mkdirSync(join(root, ".codegraph"));
-        writeFileSync(join(root, ".codegraph/codegraph.db"), "not a sqlite database\n");
+        mkdirSync(dirname(dbPath), { recursive: true });
+        writeFileSync(dbPath, "not a sqlite database\n");
       } else if (state !== "missing") {
         if (state === "incomplete") incompleteCodeGraphFixture(root);
         else indexCodeGraphFixture(root);
@@ -70,7 +63,9 @@ for (const state of ["missing", "incomplete", "ready", "stale", "foreign", "unop
       if (state === "stale") writeFileSync(join(root, "src/render.ts"), 'export function render() { return "changed"; }\n');
       if (state === "foreign") {
         other = fixture();
-        symlinkSync(join(root, ".codegraph"), join(other, ".codegraph"), process.platform === "win32" ? "junction" : "dir");
+        const otherDbPath = defaultCodeFactsStorePath(other);
+        mkdirSync(dirname(otherDbPath), { recursive: true });
+        symlinkSync(dbPath, otherDbPath);
       }
       const target = other ?? root;
       const before = snapshot(target);
@@ -78,14 +73,13 @@ for (const state of ["missing", "incomplete", "ready", "stale", "foreign", "unop
       if (state === "ready") {
         expect(result.ok).toBe(true);
         expect(result.data).toMatchObject({ selectors: [{ status: "proven" }] });
-        // The dev launcher, so the CLI process loads the same SQLite library as this one (#574).
         const cli = fileURLToPath(new URL("../../../surfaces/cli/bin/archctx", import.meta.url));
         const spy = process.platform === "win32" ? undefined : gitSpy();
         try {
-          const output = execFileSync(process.execPath, [cli, "flows", "check", "--no-sync", "--json"], { cwd: target, encoding: "utf8", env: spy?.env ?? process.env });
+          const env = { ...(spy?.env ?? process.env), ARCHCONTEXT_STATE_DIR: stateRoot };
+          const output = execFileSync(process.execPath, [cli, "flows", "check", "--no-sync", "--json"], { cwd: target, encoding: "utf8", env });
           expect(JSON.parse(output)).toEqual(result);
           if (spy) {
-            // No `status`, `diff`, `check-attr` or other `config`: the read runs no filter and refreshes no index.
             expect(spy.subcommands().some(command => command.startsWith("ls-files"))).toBe(true);
             expect(gitCommandsOutsideCodeFactsRead(spy.subcommands())).toEqual([]);
           }
@@ -99,67 +93,84 @@ for (const state of ["missing", "incomplete", "ready", "stale", "foreign", "unop
       }
       expect(snapshot(target)).toEqual(before);
     } finally {
+      if (prevState === undefined) delete process.env.ARCHCONTEXT_STATE_DIR;
+      else process.env.ARCHCONTEXT_STATE_DIR = prevState;
       Bun.gc(true);
       if (other) rmSync(other, { recursive: true, force: true });
       rmSync(root, { recursive: true, force: true });
+      rmSync(stateRoot, { recursive: true, force: true });
     }
   }, 60_000);
 }
 
 test("default flow check still syncs stale code facts", async () => {
+  const stateRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "archctx-flows-sync-state-")));
+  const prevState = process.env.ARCHCONTEXT_STATE_DIR;
+  process.env.ARCHCONTEXT_STATE_DIR = stateRoot;
   const root = fixture();
   try {
     indexCodeGraphFixture(root);
     Bun.gc(true);
     writeFileSync(join(root, "src/render.ts"), 'export function render() { return "changed"; }\n');
     expect(runFlowSelectorCheckCommand(root, { noSync: true }).ok).toBe(false);
-    // A clean tracked file whose stat no longer matches the index: any git refresh rewrites .git/index.
     utimesSync(join(root, "src/main.ts"), 1_700_000_000, 1_700_000_000);
     const gitIndex = readFileSync(join(root, ".git/index")).toString("hex");
-    // The dev launcher, so the CLI process can open the index read-only under Bun on darwin (#574).
     const cli = fileURLToPath(new URL("../../../surfaces/cli/bin/archctx", import.meta.url));
-    const synced = JSON.parse(execFileSync(process.execPath, [cli, "flows", "check", "--json"], { cwd: root, encoding: "utf8" }));
+    const synced = JSON.parse(execFileSync(process.execPath, [cli, "flows", "check", "--json"], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, ARCHCONTEXT_STATE_DIR: stateRoot }
+    }));
     expect(synced.ok).toBe(true);
     expect(readFileSync(join(root, ".git/index")).toString("hex")).toBe(gitIndex);
     expect(runFlowSelectorCheckCommand(root, { noSync: true }).ok).toBe(true);
   } finally {
+    if (prevState === undefined) delete process.env.ARCHCONTEXT_STATE_DIR;
+    else process.env.ARCHCONTEXT_STATE_DIR = prevState;
     Bun.gc(true);
     rmSync(root, { recursive: true, force: true });
+    rmSync(stateRoot, { recursive: true, force: true });
   }
 }, 60_000);
 
-test("default flow check in a fresh linked worktree seeds its index from the base (#608)", () => {
+test("default flow check in a fresh linked worktree shares repository code-facts.sqlite with zero .codegraph files (#608 / ADR-0059)", () => {
+  const stateRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "archctx-flows-linked-state-")));
+  const prevState = process.env.ARCHCONTEXT_STATE_DIR;
+  process.env.ARCHCONTEXT_STATE_DIR = stateRoot;
   const root = fixture();
   const linked = `${root}-linked`;
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" });
   try {
     indexCodeGraphFixture(root);
     Bun.gc(true);
-    expect(refreshCodeGraphBase(root)).toBe("published");
     git("worktree", "add", "-q", linked);
     const result = runFlowSelectorCheckCommand(linked);
-    if (process.platform === "win32") {
-      expect(result).toMatchObject({ ok: false, error: { code: "AC_CODE_FACTS_UNAVAILABLE", reasonCode: "index-missing" } });
-      expect(existsSync(join(linked, ".codegraph"))).toBe(false);
-    } else {
-      expect(result).toMatchObject({ ok: true, data: { selectors: [{ status: "proven" }] } });
-      expect(lstatSync(join(linked, ".codegraph")).isDirectory()).toBe(true);
-    }
+    expect(result).toMatchObject({ ok: true, data: { selectors: [{ status: "proven" }] } });
+    expect(existsSync(join(linked, ".codegraph"))).toBe(false);
+    expect(existsSync(join(root, ".codegraph"))).toBe(false);
   } finally {
+    if (prevState === undefined) delete process.env.ARCHCONTEXT_STATE_DIR;
+    else process.env.ARCHCONTEXT_STATE_DIR = prevState;
     Bun.gc(true);
     rmSync(linked, { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });
+    rmSync(stateRoot, { recursive: true, force: true });
   }
 }, 60_000);
 
 for (const mode of ["sync", "no-sync"] as const) test(`a source edit during the selector read refuses the ${mode} flow check`, () => {
+  const stateRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "archctx-flows-race-state-")));
+  const prevState = process.env.ARCHCONTEXT_STATE_DIR;
+  process.env.ARCHCONTEXT_STATE_DIR = stateRoot;
   const root = fixture();
-  const { CodeGraph } = createRequire(import.meta.url)("@colbymchenry/codegraph") as typeof import("@colbymchenry/codegraph");
-  const read = CodeGraph.prototype.getNodesByName;
+  const origRead = CodeFactsBlobStore.prototype.readBlobFacts;
   let edited = false;
-  const spy = spyOn(CodeGraph.prototype, "getNodesByName").mockImplementation(function (this: import("@colbymchenry/codegraph").CodeGraph, name: string) {
-    if (!edited) { edited = true; writeFileSync(join(root, "src/render.ts"), 'export function render() { return "edited"; }\n'); }
-    return read.call(this, name);
+  const spy = spyOn(CodeFactsBlobStore.prototype, "readBlobFacts").mockImplementation(function (this: CodeFactsBlobStore, key) {
+    if (!edited) {
+      edited = true;
+      writeFileSync(join(root, "src/render.ts"), 'export function render() { return "edited"; }\n');
+    }
+    return origRead.call(this, key);
   });
   try {
     indexCodeGraphFixture(root);
@@ -169,7 +180,10 @@ for (const mode of ["sync", "no-sync"] as const) test(`a source edit during the 
     expect(result.ok).toBe(false);
   } finally {
     spy.mockRestore();
+    if (prevState === undefined) delete process.env.ARCHCONTEXT_STATE_DIR;
+    else process.env.ARCHCONTEXT_STATE_DIR = prevState;
     Bun.gc(true);
     rmSync(root, { recursive: true, force: true });
+    rmSync(stateRoot, { recursive: true, force: true });
   }
 }, 60_000);

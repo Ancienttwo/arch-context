@@ -460,6 +460,57 @@ export function extractTsJsFacts(root: SyntaxNode): RawExtractedTreeFacts {
         break;
       }
 
+      case "member_expression": {
+        const parent = node.parent;
+        const isCallCallee = parent?.type === "call_expression" && sameSyntaxNode(parent.childForFieldName("function"), node);
+        const isNewCtor = parent?.type === "new_expression" && sameSyntaxNode(parent.childForFieldName("constructor"), node);
+        const isAssignTarget = (parent?.type === "assignment_expression" || parent?.type === "augmented_assignment_expression")
+          && sameSyntaxNode(parent.childForFieldName("left"), node);
+        if (!isCallCallee && !isNewCtor && !isAssignTarget) {
+          const obj = node.childForFieldName("object");
+          const prop = node.childForFieldName("property");
+          if (obj && obj.type === "identifier" && prop && !isLocalBindingInEnclosingScope(obj, obj.text)) {
+            collector.addOccurrence({
+              enclosingDeclOrd,
+              calleeName: prop.text,
+              receiverName: obj.text,
+              kind: "references",
+              line: prop.startPosition.row + 1,
+              col: prop.startPosition.column
+            });
+          }
+        }
+        break;
+      }
+
+      case "shorthand_property_identifier": {
+        if (!declNameSpanKeys.has(spanKey(node)) && !isLocalBindingInEnclosingScope(node, node.text)) {
+          collector.addOccurrence({
+            enclosingDeclOrd,
+            calleeName: node.text,
+            receiverName: null,
+            kind: "references",
+            line: node.startPosition.row + 1,
+            col: node.startPosition.column
+          });
+        }
+        return;
+      }
+
+      case "identifier": {
+        if (!declNameSpanKeys.has(spanKey(node)) && isValueReferenceIdentifier(node) && !isLocalBindingInEnclosingScope(node, node.text)) {
+          collector.addOccurrence({
+            enclosingDeclOrd,
+            calleeName: node.text,
+            receiverName: null,
+            kind: "references",
+            line: node.startPosition.row + 1,
+            col: node.startPosition.column
+          });
+        }
+        return;
+      }
+
       case "type_identifier": {
         if (!declNameSpanKeys.has(spanKey(node)) && node.parent?.type !== "nested_type_identifier") {
           collector.addOccurrence({
@@ -515,4 +566,132 @@ export function extractTsJsFacts(root: SyntaxNode): RawExtractedTreeFacts {
     imports: collector.imports,
     occurrences: collector.occurrences
   };
+}
+
+const NON_REFERENCE_IDENTIFIER_PARENTS = new Set([
+  "formal_parameters",
+  "required_parameter",
+  "optional_parameter",
+  "rest_pattern",
+  "object_pattern",
+  "array_pattern",
+  "import_specifier",
+  "import_clause",
+  "namespace_import",
+  "export_specifier",
+  "labeled_statement",
+  "break_statement",
+  "continue_statement",
+  "meta_property",
+  "shorthand_property_identifier_pattern"
+]);
+
+function collectPatternIdentifiers(pattern: SyntaxNode | null | undefined, out: Set<string>): void {
+  if (!pattern) return;
+  if (pattern.type === "identifier" || pattern.type === "shorthand_property_identifier_pattern") {
+    out.add(pattern.text);
+    return;
+  }
+  if (pattern.type === "required_parameter" || pattern.type === "optional_parameter") {
+    collectPatternIdentifiers(pattern.childForFieldName("pattern") ?? pattern.namedChildren[0], out);
+    return;
+  }
+  if (pattern.type === "assignment_pattern") {
+    collectPatternIdentifiers(pattern.childForFieldName("left"), out);
+    return;
+  }
+  if (pattern.type === "pair_pattern") {
+    collectPatternIdentifiers(pattern.childForFieldName("value"), out);
+    return;
+  }
+  if (pattern.type === "rest_pattern" || pattern.type === "array_pattern" || pattern.type === "object_pattern") {
+    for (const child of pattern.namedChildren) {
+      collectPatternIdentifiers(child, out);
+    }
+  }
+}
+
+function isLocalBindingInEnclosingScope(node: SyntaxNode, name: string): boolean {
+  let cur: SyntaxNode | null = node.parent;
+  while (cur && cur.type !== "program") {
+    if (
+      cur.type === "function_declaration" ||
+      cur.type === "generator_function_declaration" ||
+      cur.type === "method_definition" ||
+      cur.type === "arrow_function" ||
+      cur.type === "function_expression" ||
+      cur.type === "function" ||
+      cur.type === "generator_function"
+    ) {
+      const bound = new Set<string>();
+      const singleParam = cur.childForFieldName("parameter");
+      if (singleParam) collectPatternIdentifiers(singleParam, bound);
+      const params = cur.childForFieldName("parameters");
+      if (params) {
+        for (const p of params.namedChildren) collectPatternIdentifiers(p, bound);
+      }
+      if (bound.has(name)) return true;
+    } else if (cur.type === "catch_clause") {
+      const bound = new Set<string>();
+      collectPatternIdentifiers(cur.childForFieldName("parameter"), bound);
+      if (bound.has(name)) return true;
+    } else if (
+      cur.type === "statement_block" &&
+      cur.parent?.type !== "internal_module" &&
+      cur.parent?.type !== "module"
+    ) {
+      const bound = new Set<string>();
+      for (const stmt of cur.namedChildren) {
+        if (stmt.type === "lexical_declaration" || stmt.type === "variable_declaration") {
+          for (const decl of stmt.namedChildren) {
+            if (decl.type === "variable_declarator") {
+              collectPatternIdentifiers(decl.childForFieldName("name"), bound);
+            }
+          }
+        }
+      }
+      if (bound.has(name)) return true;
+    }
+    cur = cur.parent;
+  }
+  return false;
+}
+
+function sameSyntaxNode(left: SyntaxNode | null | undefined, right: SyntaxNode): boolean {
+  if (!left) return false;
+  const leftId = (left as unknown as { id?: number }).id;
+  const rightId = (right as unknown as { id?: number }).id;
+  if (leftId !== undefined && rightId !== undefined) return leftId === rightId;
+  return (
+    left.startPosition.row === right.startPosition.row &&
+    left.startPosition.column === right.startPosition.column &&
+    left.endPosition.row === right.endPosition.row &&
+    left.endPosition.column === right.endPosition.column &&
+    left.type === right.type
+  );
+}
+
+function isValueReferenceIdentifier(node: SyntaxNode): boolean {
+  const parent = node.parent;
+  if (!parent) return false;
+  if (NON_REFERENCE_IDENTIFIER_PARENTS.has(parent.type)) return false;
+  if (parent.type === "call_expression" && sameSyntaxNode(parent.childForFieldName("function"), node)) return false;
+  if (parent.type === "new_expression" && sameSyntaxNode(parent.childForFieldName("constructor"), node)) return false;
+  if (parent.type === "member_expression" && sameSyntaxNode(parent.childForFieldName("object"), node)) return false;
+  if (parent.type === "variable_declarator" && sameSyntaxNode(parent.childForFieldName("name"), node)) return false;
+  if (parent.type === "assignment_pattern" && sameSyntaxNode(parent.childForFieldName("left"), node)) return false;
+  if (parent.type === "pair_pattern" && sameSyntaxNode(parent.childForFieldName("value"), node)) return false;
+  if (parent.type === "catch_clause" && sameSyntaxNode(parent.childForFieldName("parameter"), node)) return false;
+  if (parent.type === "arrow_function" && sameSyntaxNode(parent.childForFieldName("parameter"), node)) return false;
+  if ((parent.type === "for_in_statement" || parent.type === "for_of_statement") && sameSyntaxNode(parent.childForFieldName("left"), node)) return false;
+  if (
+    (parent.type === "function_expression" ||
+      parent.type === "function" ||
+      parent.type === "generator_function" ||
+      parent.type === "class") &&
+    sameSyntaxNode(parent.childForFieldName("name"), node)
+  ) {
+    return false;
+  }
+  return true;
 }

@@ -9,7 +9,8 @@ import { createHash } from "node:crypto";
 import { canonicalRepositoryRoot, computeWorktreeDigest, repositoryFingerprint } from "@archcontext/core/architecture-domain";
 import { architectureDocumentationProjectionWorktreeDigest, loadNativeModelFromArchContext } from "@archcontext/core/projection-engine";
 import { listGitVisibleFiles } from "@archcontext/local-runtime/git-adapter";
-import { CodeGraphAdapter, codeGraphCliInvocation } from "@archcontext/local-runtime/codegraph-adapter";
+import { CodeGraphAdapter } from "@archcontext/local-runtime/codegraph-adapter";
+import { indexCodeGraphFixture } from "../../../local-runtime/codegraph-adapter/test/real-index";
 import { MockCodeGraphProvider, declareOptionalCodeFacts } from "@archcontext/local-runtime/test/codegraph-factories";
 import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-factories";
 import { createStartedDaemon, type ArchctxDaemon, type RuntimeDaemonClient } from "@archcontext/local-runtime/runtime-daemon";
@@ -72,6 +73,7 @@ function gitTempRoot(prefix: string): string {
 
 function removeTempRoot(root: string): void {
   try {
+    try { rmSync(runtimeStatePaths(root).repositoryStateDir, { recursive: true, force: true }); } catch {}
     rmSync(testStateRoot(root), { recursive: true, force: true, maxRetries: process.platform === "win32" ? 5 : 0, retryDelay: 100 });
     rmSync(root, { recursive: true, force: true, maxRetries: process.platform === "win32" ? 5 : 0, retryDelay: 100 });
   } catch (error) {
@@ -1222,8 +1224,7 @@ test("CLI flows check reports each selector proof status from a real index witho
     git(root, "init");
     git(root, "add", "-A");
     git(root, "-c", "user.name=ArchContext Test", "-c", "user.email=archcontext@example.test", "commit", "-q", "-m", "flows check fixture");
-    const invocation = codeGraphCliInvocation("codegraph", root);
-    execFileSync(invocation.command, [...invocation.argsPrefix, "init", root], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+    indexCodeGraphFixture(root, { ...process.env, ARCHCONTEXT_STATE_DIR: checkStateRoot });
     // Like a projection, the check runs `codegraph sync`, which owns `.codegraph/`. Every other
     // path must stay untouched.
     const worktreeStatus = () => gitOut(root, "status", "--porcelain", "--ignored", "--", ".", ":(exclude).codegraph");
@@ -1283,7 +1284,9 @@ test("CLI flows check reports each selector proof status from a real index witho
       timeout: CLI_PROCESS_TIMEOUT_MS
     });
     expect(JSON.parse(processOutput).data).toEqual(check);
-    expect(existsSync(checkStateRoot)).toBe(false);
+    const checkPaths = runtimeStatePaths(root, { ...process.env, ARCHCONTEXT_STATE_DIR: checkStateRoot });
+    expect(existsSync(checkPaths.localStorePath)).toBe(false);
+    expect(existsSync(checkPaths.daemonConnectionPath)).toBe(false);
     expect(worktreeStatus()).toBe(worktreeBefore);
 
     const invalid = await runCli("flows", ["verify"], root, { runtimeClient: noRuntime });
@@ -1601,9 +1604,10 @@ describe("archctx CLI", () => {
         secureMcpTunnel: "disabled-by-default",
         thirdPartyTelemetry: "disabled",
         codeGraph: {
+          provider: "builtin",
           telemetry: "disabled",
-          envVar: "DO_NOT_TRACK",
-          effectiveValue: "1"
+          envVar: "NONE",
+          effectiveValue: "disabled"
         }
       });
       expect((doctor.data as any).hardening).not.toHaveProperty("privacyRouteDigest");
@@ -2264,8 +2268,7 @@ describe("archctx CLI", () => {
       }));
     }
     commitProjectionFixture(root, "child-owned feature cycle");
-    const invocation = codeGraphCliInvocation("codegraph", root);
-    execFileSync(invocation.command, [...invocation.argsPrefix, "init", root], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+    indexCodeGraphFixture(root, testStateEnv(root));
     const previousStateDir = process.env.ARCHCONTEXT_STATE_DIR;
     process.env.ARCHCONTEXT_STATE_DIR = testStateRoot(root);
     const daemon = await createStartedDaemon({
@@ -2748,7 +2751,7 @@ describe("archctx CLI", () => {
           retryable: true,
           action: "codegraph-init"
         });
-        expect(envelope.error?.message).toContain("codegraph init");
+        expect(envelope.error?.message).toContain("archctx sync");
       };
 
       expectUnavailable(await runTestCli("docs", ["plan", "--profile", "repo-harness/v1"], root), "docs.plan");
@@ -2871,7 +2874,8 @@ describe("archctx CLI", () => {
       mkdirSync(dirname(join(root, modulePath)), { recursive: true });
       writeFileSync(join(root, modulePath), original, "utf8");
       if (options.codeGraphReady) {
-        execFileSync("codegraph", ["init", root], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+        indexCodeGraphFixture(root, testStateEnv(root));
+        indexCodeGraphFixture(root);
       }
 
       const ordinary = await runTestCli("docs", ["apply", "--profile", "repo-harness/v1", "--approved"], root);
@@ -3195,7 +3199,8 @@ describe("archctx CLI", () => {
         }),
         "utf8"
       );
-      execFileSync("codegraph", ["init", root], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+      indexCodeGraphFixture(root, testStateEnv(root));
+      indexCodeGraphFixture(root);
       const baseline = await runTestCli("docs", ["apply", "--profile", "repo-harness/v1", "--approved"], root);
       expect(baseline.ok, JSON.stringify(baseline)).toBe(true);
       const nodePath = join(root, ".archcontext/model/nodes/capability.runtime-harness.hook-adapters.yaml");

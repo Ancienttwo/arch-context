@@ -14,8 +14,7 @@
     "node": ">=22.22 <27"
   },
   "dependencies": {
-    "@archcontext/surfaces": "workspace:*",
-    "@colbymchenry/codegraph": "1.6.4"
+    "@archcontext/surfaces": "workspace:*"
   },
   "scripts": {
     "test": "bun test",
@@ -49,7 +48,7 @@
     "check:context-files": "rh run check-context-files",
     "verify:pre": "bun scripts/check-bun-version.mjs && bun run typecheck && node scripts/package-boundary-audit.mjs && node scripts/production-mock-reachability-audit.mjs && bun run verify:architecture-mermaid && bun run check:architecture-mermaid && bun run verify:practices && bun run test:codegraph-selector-node",
     "verify:post": "bun run verify:explorer && node scripts/packaged-cli-smoke.mjs && bun evals/run.ts --check",
-    "verify:platform": "bun test --timeout 60000 ./packages/core/changeset-engine ./packages/local-runtime/codegraph-adapter ./packages/local-runtime/descriptor-write ./packages/local-runtime/git-adapter ./packages/local-runtime/local-store-sqlite ./packages/local-runtime/runtime-state-paths ./packages/local-runtime/model-store-yaml/test/native-context.test.ts ./packages/local-runtime/runtime-daemon/test/egress-admission.test.ts ./packages/local-runtime/runtime-daemon/test/projection-writer.test.ts",
+    "verify:platform": "bun test --timeout 60000 ./packages/core/changeset-engine ./packages/local-runtime/code-facts-store ./packages/local-runtime/code-facts-extractor ./packages/local-runtime/builtin-code-facts ./packages/local-runtime/descriptor-write ./packages/local-runtime/git-adapter ./packages/local-runtime/local-store-sqlite ./packages/local-runtime/runtime-state-paths ./packages/local-runtime/model-store-yaml/test/native-context.test.ts ./packages/local-runtime/runtime-daemon/test/egress-admission.test.ts ./packages/local-runtime/runtime-daemon/test/projection-writer.test.ts",
     "verify:node-compat": "bun run test:codegraph-selector-node && node scripts/packaged-cli-smoke.mjs && bun test --timeout 60000 packages/surfaces/cli/test/bundle-entry.test.ts packages/contracts/test/publishability.test.ts",
     "verify:ci": "node scripts/verify-ci.mjs",
     "check:deploy-sql": "rh run check-deploy-sql-order"

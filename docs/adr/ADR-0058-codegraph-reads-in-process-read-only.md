@@ -2,7 +2,7 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0058.codegraph-reads-in-process-read-only
 title: CodeGraph Code Facts Are Read Only Through the In-Process Read-Only Handle
-status: accepted
+status: superseded
 decidedAt: 2026-11-13
 appliesTo:
   - module.architecture-context.local-runtime
@@ -10,6 +10,7 @@ appliesTo:
   - module.architecture-context.contracts
   - component.architecture-context.surfaces.cli
 supersedes: []
+supersededBy: adr.0059.builtin-blob-code-facts-engine
 ---
 
 # ADR-0058: CodeGraph Code Facts Are Read Only Through the In-Process Read-Only Handle

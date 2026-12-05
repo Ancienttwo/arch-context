@@ -1,6 +1,5 @@
 import { localEgressAdmission, localEgressMode } from "@archcontext/local-runtime/egress-admission";
 import type { LocalEgressReport, NonLocalEgressChannel } from "@archcontext/contracts";
-import { CODEGRAPH_TELEMETRY_DISABLED_VALUE, CODEGRAPH_TELEMETRY_ENV } from "@archcontext/local-runtime/codegraph-adapter";
 import { CONTEXT7_ENABLED_ENV, CONTEXT7_MODE_ENV, DEFAULT_CONTEXT7_API_BASE } from "@archcontext/local-runtime/context7-adapter";
 
 /**
@@ -16,7 +15,6 @@ export interface LiveEgressConfig {
    */
   projectionPublishRequested?: boolean;
 }
-
 
 /**
  * `defaultOutbound` is the product's default policy; `effectiveOutbound` / `nonLocalEgress` are
@@ -36,19 +34,14 @@ export function effectiveEgressChannels(env: Record<string, string | undefined>,
   }
   if (live.updateCheckRequested) channels.push({ channel: "npm-update-check", destination: "configured npm registry", trigger: "explicit update --check or doctor --check-updates", data: "archctx package version lookup", status: "enabled" });
   if (live.projectionPublishRequested) channels.push({ channel: "projection-publishing", destination: "configured git remote, plus GitHub via gh or the operator's publisher command", trigger: "explicit archctx projection publish", data: "one commit of generated projection outputs and a pull request title/body listing their paths", status: "enabled" });
-  if (env[CODEGRAPH_TELEMETRY_ENV] !== undefined && env[CODEGRAPH_TELEMETRY_ENV] !== CODEGRAPH_TELEMETRY_DISABLED_VALUE) channels.push({ channel: "codegraph-telemetry", destination: "CodeGraph configured telemetry endpoint", trigger: "CodeGraph execution with telemetry enabled", data: "third-party telemetry", status: "enabled" });
   return channels.map(channel => localEgressAdmission(channel.channel, env).allowed ? channel : { ...channel, status: "blocked-by-policy" });
 }
 
 export function localEgressStatus(env: Record<string, string | undefined> = process.env, live: LiveEgressConfig = {}): LocalEgressReport {
-  const configuredDoNotTrack = env[CODEGRAPH_TELEMETRY_ENV];
-  const effectiveDoNotTrack = configuredDoNotTrack ?? CODEGRAPH_TELEMETRY_DISABLED_VALUE;
-  const codeGraphTelemetry = effectiveDoNotTrack === CODEGRAPH_TELEMETRY_DISABLED_VALUE ? "disabled" : "not-disabled-by-env";
-  const warnings = codeGraphTelemetry === "disabled" ? [] : [`${CODEGRAPH_TELEMETRY_ENV} is ${effectiveDoNotTrack}; CodeGraph telemetry is not disabled by environment`];
   const nonLocalEgress = effectiveEgressChannels(env, live);
   const effectiveOutbound = nonLocalEgress.some((channel) => channel.status === "enabled") ? "non-local" : "local-only";
   return {
-    ok: warnings.length === 0,
+    ok: true,
     policyMode: localEgressMode(env),
     enforcement: "application-admission",
     defaultOutbound: "local-only",
@@ -56,15 +49,15 @@ export function localEgressStatus(env: Record<string, string | undefined> = proc
     nonLocalEgress,
     cloudContentUpload: "deny",
     secureMcpTunnel: "disabled-by-default",
-    thirdPartyTelemetry: codeGraphTelemetry === "disabled" ? "disabled" : "not-disabled-by-env",
+    thirdPartyTelemetry: "disabled",
     codeGraph: {
-      provider: "codegraph",
-      telemetry: codeGraphTelemetry,
-      envVar: CODEGRAPH_TELEMETRY_ENV,
-      configuredValue: configuredDoNotTrack ?? null,
-      effectiveValue: effectiveDoNotTrack,
-      source: configuredDoNotTrack === undefined ? "archcontext-default" : "environment"
+      provider: "builtin",
+      telemetry: "disabled",
+      envVar: "NONE",
+      configuredValue: null,
+      effectiveValue: "disabled",
+      source: "archcontext-default"
     },
-    warnings
+    warnings: []
   };
 }

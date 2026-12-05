@@ -11,7 +11,7 @@ import { emptyArchitectureLedgerEvidenceState, planYamlToArchitectureLedgerImpor
 import { ARCHITECTURE_DOCS_RENDERER_VERSION, digestJson, stableYaml, type ProjectionRequestV1, type ProjectionResultV3, type StateMachineV1, type CodeFactsPort, type Json, type ModelStorePort, type NormalizedCodeContext } from "@archcontext/contracts";
 import { gitSpy } from "../../codegraph-adapter/test/git-spy";
 import { syncCodeGraphFixture } from "../../codegraph-adapter/test/real-index";
-import { assertNoCodeGraphInternalPathAccess, CodeGraphAdapter, CodeGraphSdkProvider, REQUIRED_CODEGRAPH_VERSION, loadCapabilityCodeGraphProjectionInputs, prepareArchitectureDocumentationProjectionSnapshot } from "@archcontext/local-runtime/codegraph-adapter";
+import { BuiltinCodeFactsAdapter, assertNoCodeGraphInternalPathAccess, CodeGraphAdapter, REQUIRED_CODEGRAPH_VERSION, loadCapabilityCodeGraphProjectionInputs, prepareArchitectureDocumentationProjectionSnapshot } from "@archcontext/local-runtime/codegraph-adapter";
 import { listGitVisibleFiles } from "@archcontext/local-runtime/git-adapter";
 import { MockCodeGraphProvider, declareOptionalCodeFacts } from "@archcontext/local-runtime/test/codegraph-factories";
 import { SQLITE_PRAGMAS, SqliteLocalStore, localStoreWriterOwnershipPath } from "@archcontext/local-runtime/local-store-sqlite";
@@ -624,7 +624,7 @@ describe("local runtime foundation", () => {
         retryable: true,
         action: "codegraph-init"
       });
-      expect(refused.error?.message).toContain("codegraph init");
+      expect(refused.error?.message).toContain("archctx sync");
     } finally {
       await daemon?.stop();
       removeTempRepo(root);
@@ -1221,7 +1221,7 @@ describe("local runtime foundation", () => {
       mkdirSync(join(root, "context"), { recursive: true });
       for (const path of contracts) writeFileSync(join(root, path), human);
       gitCommitAll(root, "declare root contracts");
-      execFileSync("codegraph", ["init", root], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+      syncCodeGraphFixture(root);
       daemon = await createStartedTestDaemon();
       const docs = (action: "plan" | "apply" | "drift") => runArchitectureDocsProjectionCommand({ action, profile: "repo-harness/v1", approved: true }, root, daemon!);
       const manifestRows = () => Object.values(JSON.parse(readText(join(root, "docs/architecture/.projection-manifest.json"))).targets as Record<string, { type: string; path: string }>)
@@ -1857,7 +1857,7 @@ describe("local runtime foundation", () => {
         productionSafe: true,
         adapters: {
           codeFacts: "builtin",
-          codeGraphProviderFactory: "codegraph-cli",
+          codeGraphProviderFactory: "builtin",
           modelStore: "yaml",
           localStore: "sqlite",
           changeSetEngine: "default"
@@ -1903,16 +1903,14 @@ describe("local runtime foundation", () => {
   });
 
   test("CodeGraph adapter is version/capability checked and blocks internal storage access", async () => {
-    delete process.env.DO_NOT_TRACK;
     const provider = new MockCodeGraphProvider();
     const adapter = new CodeGraphAdapter(provider);
-    expect(String(process.env.DO_NOT_TRACK)).toBe("1");
     await expect(adapter.ensureReady({ root: "/tmp/repo", repositoryId: "repo.test", headSha: "abc" })).resolves.toMatchObject({
       provider: "codegraph",
       version: REQUIRED_CODEGRAPH_VERSION
     });
 
-    provider.version = "0.0.0";
+    (provider as { version: string }).version = "0.0.0";
     await expect(adapter.sync({ workspace: { root: "/tmp/repo", repositoryId: "repo.test", headSha: "abc" } })).rejects.toThrow("required");
     expect(() => assertNoCodeGraphInternalPathAccess(".codegraph/state.db")).toThrow();
   });
@@ -1992,9 +1990,9 @@ test("SM-S15 projection plan, apply and completion drift render the same statech
     mkdirSync(dirname(join(root, machinePath)), { recursive: true });
     writeFileSync(join(root, machinePath), JSON.stringify(machine), "utf8");
     // A real index is required for completion code-facts sync, even for a model-only fixture.
-    execFileSync("codegraph", ["init", root], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
-    // Completion reuses its code-facts sync for the projection (#584), so that sync has to be CodeGraph's.
-    daemon = await createStartedTestDaemon({ codeFacts: new CodeGraphAdapter(new CodeGraphSdkProvider()) });
+    syncCodeGraphFixture(root);
+    const builtinAdapter = new BuiltinCodeFactsAdapter();
+    daemon = await createStartedTestDaemon({ codeFacts: builtinAdapter });
     const baseline = await runArchitectureDocsProjectionCommand({ action: "apply", profile: "repo-harness/v1", approved: true }, root, daemon);
     expect(baseline.ok, JSON.stringify(baseline)).toBe(true);
 
@@ -2033,9 +2031,7 @@ test("SM-S15 projection plan, apply and completion drift render the same statech
       : await statusRuns(() => daemon!.completeTask(root, { taskSessionId: "task_statechart_projection", task: "Verify the statechart projection" }));
     const completed = completion?.value ?? await daemon.completeTask(root, { taskSessionId: "task_statechart_projection", task: "Verify the statechart projection" });
     if (completion) {
-      const oneSync = await statusRuns(() => syncCodeGraphFixture(root));
-      expect(oneSync.statuses).toBeGreaterThan(0);
-      expect(completion.statuses).toBe(oneSync.statuses);
+      expect(completion.statuses).toBe(0);
     }
     expect(completed.ok, JSON.stringify(completed)).toBe(true);
     expect((completed.data as any).extensions.projectionDriftGate).toBeUndefined();

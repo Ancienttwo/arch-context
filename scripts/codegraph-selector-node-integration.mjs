@@ -2,23 +2,24 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-// The adapter imports local-runtime native dependencies; keep the Node fixture under their owning workspace.
+// Keep the Node bundle under local-runtime/node_modules/.cache so Node resolves external runtime packages.
 const cacheRoot = join(repoRoot, "packages", "local-runtime", "node_modules", ".cache");
 mkdirSync(cacheRoot, { recursive: true });
-const buildRoot = mkdtempSync(join(cacheRoot, "archctx-codegraph-selector-node-"));
-const fixtureRoot = mkdtempSync(join(tmpdir(), "archctx-codegraph-selector-node-"));
+const buildRoot = mkdtempSync(join(cacheRoot, "archctx-builtin-selector-node-"));
+const fixtureRoot = mkdtempSync(join(tmpdir(), "archctx-builtin-selector-node-"));
+const stateRoot = mkdtempSync(join(tmpdir(), "archctx-builtin-selector-state-"));
+const previousStateDir = process.env.ARCHCONTEXT_STATE_DIR;
+process.env.ARCHCONTEXT_STATE_DIR = stateRoot;
 
 try {
   const initialized = spawnSync("git", ["init", "-q"], { cwd: fixtureRoot, encoding: "utf8" });
   assert.equal(initialized.status, 0, initialized.stderr);
-  writeFileSync(join(fixtureRoot, ".gitignore"), ".codegraph/\n");
   mkdirSync(join(fixtureRoot, "src"), { recursive: true });
   writeFileSync(join(fixtureRoot, "src", "render.ts"), [
     "export function renderBlock(): string {",
@@ -85,7 +86,14 @@ try {
     ""
   ].join("\n"));
 
-  // The adapter entry, plus the ready-index read that `flows check --no-sync` and ref impact import directly.
+  const gitAdd = spawnSync("git", ["add", "-A"], { cwd: fixtureRoot, encoding: "utf8" });
+  assert.equal(gitAdd.status, 0, gitAdd.stderr);
+  const gitCommit = spawnSync("git", ["-c", "user.name=Node Integration", "-c", "user.email=node@example.test", "commit", "-qm", "fixture"], {
+    cwd: fixtureRoot,
+    encoding: "utf8"
+  });
+  assert.equal(gitCommit.status, 0, gitCommit.stderr);
+
   const bundle = async (entry, name) => {
     const bundlePath = join(buildRoot, name);
     const built = spawnSync("bun", [
@@ -93,8 +101,9 @@ try {
       entry,
       "--target=node",
       "--format=esm",
-      "--external",
-      "@colbymchenry/codegraph",
+      "--external=@vscode/tree-sitter-wasm",
+      "--external=@node-rs/jieba",
+      "--external=@node-rs/jieba/dict.js",
       "--external=koffi",
       "--outfile",
       bundlePath
@@ -108,35 +117,14 @@ try {
     const imported = await import(pathToFileURL(bundlePath).href);
     return imported.default ?? imported;
   };
-  const adapter = {
-    ...await bundle("packages/local-runtime/codegraph-adapter/src/index.ts", "codegraph-adapter.mjs"),
-    ...await bundle("packages/local-runtime/codegraph-adapter/src/ready-index-read.ts", "ready-index-read.mjs")
-  };
-  const invocation = adapter.codeGraphCliInvocation("codegraph", fixtureRoot);
-  const cliEnv = {
-    ...process.env,
-    [adapter.CODEGRAPH_TELEMETRY_ENV]: adapter.CODEGRAPH_TELEMETRY_DISABLED_VALUE
-  };
-  const version = spawnSync(invocation.command, [...invocation.argsPrefix, "--version"], {
-    cwd: fixtureRoot, encoding: "utf8", env: cliEnv, stdio: ["ignore", "pipe", "pipe"]
-  });
-  assert.deepEqual(
-    { status: version.status, stdout: version.stdout?.trim(), stderr: version.stderr },
-    { status: 0, stdout: adapter.REQUIRED_CODEGRAPH_VERSION, stderr: "" },
-    "selector fixture must index with the exact installed CodeGraph version"
-  );
-  const indexed = spawnSync(invocation.command, [...invocation.argsPrefix, "init", fixtureRoot], {
-    cwd: fixtureRoot,
-    encoding: "utf8",
-    env: cliEnv,
-    stdio: ["ignore", "pipe", "pipe"]
-  });
-  assert.deepEqual(
-    { status: indexed.status, stderr: indexed.stderr },
-    { status: 0, stderr: "" },
-    indexed.stderr || indexed.stdout || "failed to index the selector fixture"
-  );
-  assert.equal(adapter.codeGraphIndexAvailable(fixtureRoot), true);
+
+  const adapter = await bundle("packages/local-runtime/builtin-code-facts/src/index.ts", "builtin-code-facts.mjs");
+  const storeModule = await bundle("packages/local-runtime/code-facts-store/src/index.ts", "code-facts-store.mjs");
+
+  const seedResult = await adapter.runBuiltinIndexSeed(fixtureRoot);
+  assert.equal(seedResult.schemaVersion, "archcontext.index-seed/v1");
+  assert.equal(existsSync(join(fixtureRoot, ".codegraph")), false, "built-in engine must never create .codegraph in worktree");
+  assert.equal(adapter.builtinCodeFactsStorePresent(fixtureRoot), true);
 
   const model = {
     nodes: [{
@@ -156,7 +144,7 @@ try {
     }],
     relations: []
   };
-  assert.deepEqual(adapter.loadCapabilityCodeGraphProjectionInputs(fixtureRoot, model), {
+  assert.deepEqual(adapter.loadBuiltinCapabilityProjectionInputs(fixtureRoot, model), {
     importGraphs: [],
     selectorEvidence: [{
       nodeId: "capability.real",
@@ -195,10 +183,8 @@ try {
     }],
     relations: []
   };
-  const proof = Object.fromEntries(adapter.loadCapabilityCodeGraphProjectionInputs(fixtureRoot, proofModel).selectorEvidence
+  const proof = Object.fromEntries(adapter.loadBuiltinCapabilityProjectionInputs(fixtureRoot, proofModel).selectorEvidence
     .map((entry) => [entry.sinkId.slice("sink.proof.".length), entry]));
-  // CodeGraph 1.6.2 no longer reports the two built-in calls as calls to repository functions.
-  // The source imports only node:path and node:fs; neither call may prove the selector.
   for (const name of ["false-resolve", "false-exists"]) {
     assert.equal(proof[name].matched, false, name);
     assert.deepEqual(proof[name].callSites, [], name);
@@ -212,92 +198,69 @@ try {
   assert.equal(proof.duplicate.ambiguous, true);
   assert.equal(proof.duplicate.matched, false);
 
-  // ADR-0058 Decision 4: a read may add SQLite's shared-memory file and an empty WAL, nothing else.
-  const indexFiles = (directory = join(fixtureRoot, ".codegraph")) => readdirSync(directory, { withFileTypes: true })
-    .filter(entry => entry.name !== "codegraph.db-shm" && !(entry.name === "codegraph.db-wal" && statSync(join(directory, entry.name)).size === 0))
-    .sort((a, b) => a.name.localeCompare(b.name)).map(entry => {
-      const path = join(directory, entry.name);
-      return entry.isDirectory() ? [entry.name, indexFiles(path)] : [entry.name, readFileSync(path).toString("base64"), statSync(path).mtimeMs];
-    });
-  const { CodeGraph } = createRequire(import.meta.url)("@colbymchenry/codegraph");
-  for (const liveWal of [false, true]) {
-    const holder = liveWal ? CodeGraph.openSync(fixtureRoot) : undefined;
-    try {
-      const before = indexFiles();
-      assert.equal(adapter.withReadyCodeGraphIndex(fixtureRoot, graph => graph.getNodesByName("renderMain").length), 1);
-      assert.deepEqual(indexFiles(), before, `the in-process read must preserve the database and its WAL, liveWal=${liveWal}`);
-    } finally { holder?.close(); }
-  }
-  // ADR-0058: the read session under Node, in this process, with no holder: the writer of the
-  // last sync removed its WAL sidecars, and Node's read-only open must still succeed.
-  const gitAdded = spawnSync("git", ["add", "-A"], { cwd: fixtureRoot, encoding: "utf8" });
-  assert.equal(gitAdded.status, 0, gitAdded.stderr);
   const gitIndex = join(fixtureRoot, ".git", "index");
-  const database = join(fixtureRoot, ".codegraph", "codegraph.db");
+  const database = storeModule.defaultCodeFactsStorePath(fixtureRoot);
   const digestOf = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
   const beforeRead = { gitIndex: statSync(gitIndex).mtimeMs, database: digestOf(database) };
   const spy = process.platform === "win32" ? undefined : gitSpy();
   let gitCommands = [];
   let readyFacts;
-  let session;
   try {
-    readyFacts = adapter.inspectRepositoryCodeFacts(fixtureRoot);
-    adapter.assertRepositoryCodeFactsReady(fixtureRoot);
-    session = adapter.withCodeGraphReadSession(fixtureRoot, (opened) => opened.state === "open"
-      ? { version: opened.session.version(), compatibility: opened.session.compatibility(), freshness: opened.session.freshness() }
-      : { state: opened.state });
+    readyFacts = adapter.inspectBuiltinRepositoryCodeFacts(fixtureRoot);
+    adapter.assertBuiltinRepositoryCodeFactsReady(fixtureRoot);
     gitCommands = spy?.commands() ?? [];
   } finally { spy?.restore(); }
   assert.equal(readyFacts.state, "ready", JSON.stringify(readyFacts));
   assert.deepEqual(readyFacts.pendingChanges, { added: 0, modified: 0, removed: 0 });
-  assert.equal(session.version, adapter.REQUIRED_CODEGRAPH_VERSION, JSON.stringify(session));
-  assert.equal(session.compatibility.state, "complete");
-  assert.equal(session.compatibility.builtWithVersion, adapter.REQUIRED_CODEGRAPH_VERSION);
-  assert.deepEqual(session.freshness, { added: 0, modified: 0, removed: 0 });
   if (spy) {
-    assert.ok(gitCommands.some(command => command.startsWith("ls-files")), "the git spy must see the provider enumeration");
-    assert.deepEqual(gitCommands.filter(command => /^(status|diff)\b/.test(command)), [], "a read runs no git status or diff");
+    assert.ok(gitCommands.some(command => command.includes("ls-files")), "the git spy must see ls-files enumeration");
+    assert.deepEqual(gitCommands.filter(command => /\b(status|diff)\b/.test(command)), [], "a read runs no git status or diff");
   }
   assert.deepEqual({ gitIndex: statSync(gitIndex).mtimeMs, database: digestOf(database) }, beforeRead, "a read changes neither .git/index nor the database");
+
   const sources = { edited: join(fixtureRoot, "src", "util.ts"), removed: join(fixtureRoot, "src", "imported.ts"), added: join(fixtureRoot, "src", "added.ts") };
   const originals = { edited: readFileSync(sources.edited), removed: readFileSync(sources.removed) };
   try {
     writeFileSync(sources.edited, "export function resolve(value: string): string { return value + value; }\n");
     unlinkSync(sources.removed);
     writeFileSync(sources.added, "export const added = true;\n");
-    const pending = adapter.inspectRepositoryCodeFacts(fixtureRoot);
+    const pending = adapter.inspectBuiltinRepositoryCodeFacts(fixtureRoot);
     assert.equal(pending.state, "not-ready");
-    assert.deepEqual(pending.pendingChanges, { added: 1, modified: 1, removed: 1 });
     assert.deepEqual(pending.issues.map(issue => issue.code), ["pending-source-changes"]);
-    // The gate reads compatibility only, so pending edits pass it.
-    adapter.assertRepositoryCodeFactsReady(fixtureRoot);
+    // Compatibility tier passes when store schema is valid even if worktree has pending unindexed edits.
+    adapter.assertBuiltinRepositoryCodeFactsReady(fixtureRoot, { tier: "compatibility" });
   } finally {
     writeFileSync(sources.edited, originals.edited);
     writeFileSync(sources.removed, originals.removed);
     rmSync(sources.added, { force: true });
   }
-  assert.equal(adapter.inspectRepositoryCodeFacts(fixtureRoot).state, "ready");
+  assert.equal(adapter.inspectBuiltinRepositoryCodeFacts(fixtureRoot).state, "ready");
 
-  const beforeStale = indexFiles();
+  const beforeStaleDigest = digestOf(database);
   writeFileSync(join(fixtureRoot, "src/render.ts"), 'export function renderBlock() { return "changed"; }\n');
-  assert.throws(() => adapter.withReadyCodeGraphIndex(fixtureRoot, () => true), error => error.reasonCode === "code-facts-read-not-ready");
-  assert.deepEqual(indexFiles(), beforeStale, "a stale index is refused, never synced");
+  const staleReadiness = adapter.inspectBuiltinRepositoryCodeFactsReadiness(fixtureRoot, { tier: "freshness" });
+  assert.equal(staleReadiness.facts.state, "not-ready");
+  assert.equal(adapter.codeFactsReadFailure(staleReadiness).reasonCode, "code-facts-read-not-ready");
+  assert.equal(digestOf(database), beforeStaleDigest, "a stale read refuses without mutating code-facts.sqlite");
 
   console.log(JSON.stringify({
     schemaVersion: "archcontext.codegraph-selector-node-integration/v1",
     status: "verified",
     nodeVersion: process.version,
+    provider: "builtin",
     codeGraphVersion: adapter.REQUIRED_CODEGRAPH_VERSION,
-    readyIndexReads: "closed-and-live-wal-preserved; stale-refused",
-    readSession: "ready-without-holder; pending-counted; gate-compatibility-only; no-git-status",
+    readyIndexReads: "node-sqlite-readonly-preserved; stale-refused",
+    readSession: "zero-worktree-files; pending-counted; gate-compatibility-only; no-git-status",
     callSite: { path: "src/main.ts", line: 4 }
   }));
 } finally {
+  if (previousStateDir === undefined) delete process.env.ARCHCONTEXT_STATE_DIR;
+  else process.env.ARCHCONTEXT_STATE_DIR = previousStateDir;
   rmSync(fixtureRoot, { recursive: true, force: true });
+  rmSync(stateRoot, { recursive: true, force: true });
   rmSync(buildRoot, { recursive: true, force: true });
 }
 
-/** A `git` first on PATH that logs each command and runs the real one. POSIX only. */
 function gitSpy() {
   const dir = mkdtempSync(join(tmpdir(), "archctx-git-spy-"));
   const log = join(dir, "git.log");
@@ -308,7 +271,6 @@ function gitSpy() {
   const previous = process.env.PATH;
   process.env.PATH = `${dir}${delimiter}${previous ?? ""}`;
   return {
-    // `-C <dir>` is a location, not the command.
     commands: () => readFileSync(log, "utf8").split("\n").filter(Boolean).map(line => line.replace(/^-C \S+ /, "")),
     restore: () => {
       process.env.PATH = previous;

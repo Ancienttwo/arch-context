@@ -12,6 +12,7 @@ function createPrivateControlFile(path: string, body: string): void {
 }
 import { failureEnvelope, knownFailure } from "@archcontext/contracts";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
+import { defaultCodeFactsStorePath } from "@archcontext/local-runtime/code-facts-store";
 import { indexCodeGraphFixture } from "../../codegraph-adapter/test/real-index";
 import { declareOptionalCodeFacts } from "@archcontext/local-runtime/test/codegraph-factories";
 import {
@@ -394,9 +395,10 @@ test("a CodeGraph index initialized in the writer worktree survives publishes an
   const overview = fakeApply((_worktree, request) => ({ files: { "docs/architecture/overview.md": `# overview for ${request.expected.headSha}\n` } }));
   expect(runOf(await runProjectionPublishCommand({ cwd: fixture.clone, publisher, apply: fakeApply(() => ({ status: "noop" })).apply, env: fixture.env })).result).toBe("up-to-date");
   const worktree = projectionWriterPaths(fixture.clone, "origin", "main", fixture.env).worktree;
-  indexCodeGraphFixture(worktree);
-  const index = join(worktree, ".codegraph/codegraph.db");
+  indexCodeGraphFixture(worktree, fixture.env);
+  const index = defaultCodeFactsStorePath(worktree, fixture.env);
   expect(existsSync(index)).toBe(true);
+  expect(existsSync(join(worktree, ".codegraph"))).toBe(false);
   for (const [label, source] of [["first", "export const app = 2;\n"], ["second", "export const app = 3;\n"]] as const) {
     pushBaseCommit(fixture, source);
     const run = runOf(await runProjectionPublishCommand({ cwd: fixture.clone, publisher, apply: overview.apply, env: fixture.env }));

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Database } from "bun:sqlite";
+import { indexCodeGraphFixture } from "../../../local-runtime/codegraph-adapter/test/real-index";
 import { execFileSync } from "node:child_process";
 import { type RmDirOptions, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync as nodeRmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -102,6 +102,7 @@ const noRuntime = new Proxy({}, {
 /** Runs `docs anchors` in-process with an isolated state root, and checks that it wrote nothing. */
 async function runAnchors(root: string, args: string[] = ["--json"]): Promise<DocsAnchorsReportV1> {
   const stateRoot = join(dirname(root), `.archctx-state-${root.split("/").pop()}`);
+  const stateExistedBefore = existsSync(stateRoot);
   const previousStateDir = process.env.ARCHCONTEXT_STATE_DIR;
   const statusBefore = git(root, "status", "--porcelain");
   process.env.ARCHCONTEXT_STATE_DIR = stateRoot;
@@ -113,8 +114,12 @@ async function runAnchors(root: string, args: string[] = ["--json"]): Promise<Do
     else process.env.ARCHCONTEXT_STATE_DIR = previousStateDir;
   }
   expect(result.ok, JSON.stringify(result)).toBe(true);
-  expect(existsSync(stateRoot)).toBe(false);
-  expect(existsSync(runtimeStatePaths(root, { ...process.env, ARCHCONTEXT_STATE_DIR: stateRoot }).stateRoot)).toBe(false);
+  if (!stateExistedBefore) {
+    expect(existsSync(stateRoot)).toBe(false);
+  }
+  const paths = runtimeStatePaths(root, { ...process.env, ARCHCONTEXT_STATE_DIR: stateRoot });
+  expect(existsSync(paths.localStorePath)).toBe(false);
+  expect(existsSync(paths.daemonConnectionPath)).toBe(false);
   expect(git(root, "status", "--porcelain")).toBe(statusBefore);
   const report = (result as JsonEnvelope).data as unknown as DocsAnchorsReportV1;
   expect(docsAnchorsReportIssues(report)).toEqual([]);
@@ -127,11 +132,7 @@ async function runAnchors(root: string, args: string[] = ["--json"]): Promise<Do
  * uses the system SQLite, which refuses a read-only open when no connection holds the index. While
  * this connection is open, the read-only open works on every platform.
  */
-function holdCodeGraphIndexOpen(root: string): Database {
-  const holder = new Database(join(root, ".codegraph", "codegraph.db"));
-  holder.query("SELECT count(*) FROM sqlite_master").get();
-  return holder;
-}
+
 
 function findings(report: DocsAnchorsReportV1) {
   return report.nodes.flatMap((node) => node.findings.map((finding) => [
@@ -145,15 +146,10 @@ function findings(report: DocsAnchorsReportV1) {
 
 test("docs anchors reports stale citations with CodeGraph, and ignores generated and fenced text", async () => {
   const root = seedFixture();
+  const stateRoot = join(dirname(root), `.archctx-state-${root.split("/").pop()}`);
   try {
-    execFileSync("codegraph", ["init", root], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
-    const holder = holdCodeGraphIndexOpen(root);
-    let report: DocsAnchorsReportV1;
-    try {
-      report = await runAnchors(root);
-    } finally {
-      holder.close();
-    }
+    indexCodeGraphFixture(root, { ...process.env, ARCHCONTEXT_STATE_DIR: stateRoot });
+    const report = await runAnchors(root);
     expect(report.profile).toBe("default");
     expect(report.codeGraph).toEqual({ availability: "ready" });
     expect(findings(report)).toEqual([
@@ -171,6 +167,7 @@ test("docs anchors reports stale citations with CodeGraph, and ignores generated
     expect(report.summary).toEqual(expect.objectContaining({ documents: 1, citations: 12, findings: 6, unchecked: 0 }));
     expect(report.summary.byKind).toEqual({ "line-moved": 1, "line-out-of-range": 1, "missing-path": 2, "missing-symbol": 2, "unknown-selector": 0 });
   } finally {
+    rmSync(stateRoot, { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });
   }
 }, TEST_TIMEOUT_MS);

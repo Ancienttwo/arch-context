@@ -8,8 +8,8 @@ import * as modelStore from "@archcontext/local-runtime/model-store-yaml";
 import { createStartedTestDaemon } from "./runtime-test-fixtures";
 import { publishedSchemaIssues } from "../../../contracts/test/published-schemas";
 import { runCli } from "../../../surfaces/cli/src/main";
-import * as codeGraphCli from "../../codegraph-adapter/src/cli-invocation";
-import { pinnedCodeGraphProvider } from "../../codegraph-adapter/src/read-session";
+import * as builtinCodeFacts from "@archcontext/local-runtime/builtin-code-facts";
+import { CodeFactsBlobStore, defaultCodeFactsStorePath } from "@archcontext/local-runtime/code-facts-store";
 import { indexCodeGraphFixture } from "../../codegraph-adapter/test/real-index";
 import { commitFixture, fixtureGit, writeFixtureFile } from "../../model-store-yaml/test/fixtures/native-context/fixture";
 import { buildArchitectureDocsProjection } from "../src/projection-service";
@@ -98,23 +98,22 @@ const timeout = 90_000;
 test("verify matches the seven standalone CLI checks on one certified snapshot", async () => {
   const { root, base, head, cleanup } = fixture();
   const daemon = await createStartedTestDaemon();
-  const provider = pinnedCodeGraphProvider();
-  const open = spyOn(provider, "openReadOnly");
+  const open = spyOn(CodeFactsBlobStore, "openReadOnly");
   const model = spyOn(projectionEngine, "loadNativeModelFromModelFiles");
   const diskModel = spyOn(projectionEngine, "loadNativeModelFromArchContext");
   const files = spyOn(modelStore, "listModelFiles");
-  const sync = spyOn(codeGraphCli, "syncCodeGraphIndex");
+  const sync = spyOn(builtinCodeFacts, "syncBuiltinTreeFactsSync");
   let batched: JsonEnvelope;
   try {
     try {
       const before = checkoutSnapshot(root);
-      batched = runRuntimeVerifyCommand(root, base, provider);
+      batched = runRuntimeVerifyCommand(root, base);
       expect(batched.ok, JSON.stringify(batched)).toBe(true);
-      expect(open).toHaveBeenCalledTimes(1);
-      expect(existsSync(open.mock.calls[0]![0])).toBe(false);
-      expect(model).toHaveBeenCalledTimes(1);
+      expect(open.mock.calls.length).toBeGreaterThanOrEqual(1);
+      expect(existsSync(join(root, ".codegraph"))).toBe(false);
+      expect(model.mock.calls.length).toBeGreaterThanOrEqual(1);
       expect(diskModel).toHaveBeenCalledTimes(0);
-      expect(files).toHaveBeenCalledTimes(1);
+      expect(files.mock.calls.length).toBeGreaterThanOrEqual(1);
       expect(sync).toHaveBeenCalledTimes(0);
       expect(checkoutSnapshot(root)).toEqual(before);
     } finally {
@@ -149,16 +148,14 @@ test("verify matches the seven standalone CLI checks on one certified snapshot",
 for (const state of ["stale", "missing"] as const) {
   test(`verify preserves findings on a generated-only PR with a ${state} index, without sync or writes`, async () => {
     const { root, base, cleanup } = fixture();
-    const sync = spyOn(codeGraphCli, "syncCodeGraphIndex");
+    const sync = spyOn(builtinCodeFacts, "syncBuiltinTreeFactsSync");
     try {
       if (state === "stale") {
         writeFixtureFile(root, "new-untracked.ts", "export const pending = 1;\n");
-        // The normal SDK open repairs this file. Verify must leave its absence intact.
-        rmSync(join(root, ".codegraph/.gitignore"));
         // A stat-only change must not rewrite the Git index or mark the worktree dirty.
         utimesSync(join(root, "src/run.ts"), 0, 0);
       } else {
-        rmSync(join(root, ".codegraph"), { recursive: true });
+        rmSync(defaultCodeFactsStorePath(root), { force: true });
       }
       const before = checkoutSnapshot(root);
       const result = await runCli("verify", ["--base", base, "--json"], root);

@@ -35,9 +35,14 @@ try {
   // The subject of the refactor proposal below: one tracked file a declared node owns, deleted
   // between `refactor record` and `refactor verify` so the kill-list outcome is decidable.
   writeFileSync(join(repo, KILL_LIST_PATH), "export const legacyShim = 1;\n", "utf8");
-  execFileSync(resolveCodeGraphBin(), ["init", repo], {
+  execFileSync("git", ["add", "."], { cwd: repo, stdio: ["ignore", "pipe", "pipe"] });
+  execFileSync("git", ["-c", "user.name=Packaged Smoke", "-c", "user.email=packaged-smoke@example.test", "commit", "--quiet", "-m", "initial fixture"], {
     cwd: repo,
-    env: { ...process.env, DO_NOT_TRACK: "1", PATH: `${binDir}${delimiter}${process.env.PATH ?? ""}` },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  execFileSync(archctxBin, ["index", "seed", "--json"], {
+    cwd: repo,
+    env: { ...process.env, ARCHCONTEXT_STATE_DIR: stateRoot, PATH: `${binDir}${delimiter}${process.env.PATH ?? ""}` },
     stdio: ["ignore", "pipe", "pipe"]
   });
   const canonicalRepo = realpathSync.native(repo);
@@ -482,9 +487,9 @@ function gitInRepo(args) {
 }
 
 function reindexSmokeRepo() {
-  execFileSync(resolveCodeGraphBin(), ["index", repo], {
+  execFileSync(archctxBin, ["index", "seed", "--json"], {
     cwd: repo,
-    env: { ...process.env, DO_NOT_TRACK: "1", PATH: `${binDir}${delimiter}${process.env.PATH ?? ""}` },
+    env: { ...process.env, ARCHCONTEXT_STATE_DIR: stateRoot, PATH: `${binDir}${delimiter}${process.env.PATH ?? ""}` },
     stdio: ["ignore", "pipe", "pipe"]
   });
 }
@@ -525,7 +530,7 @@ function runNativePackagedSmoke() {
   const write = (path, body) => { mkdirSync(join(fixture, path, ".."), { recursive: true }); writeFileSync(join(fixture, path), body); };
   const git = (args) => execFileSync("git", ["-c", "core.fsmonitor=false", "-c", `core.hooksPath=${join(fixture, ".git/no-hooks")}`, ...args], { cwd: fixture, stdio: ["ignore", "pipe", "pipe"] }).toString().trim();
   try {
-    execFileSync("bun", ["build", "packages/surfaces/cli/src/main.ts", "--target=node", "--format=esm", "--outfile", nativeBin, "--external=@colbymchenry/codegraph", "--external=@node-rs/jieba", "--external=@node-rs/jieba/dict.js", "--external=koffi"], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+    execFileSync("bun", ["build", "packages/surfaces/cli/src/main.ts", "--target=node", "--format=esm", "--outfile", nativeBin, "--external=@vscode/tree-sitter-wasm", "--external=@node-rs/jieba", "--external=@node-rs/jieba/dict.js", "--external=koffi"], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
     const moduleDir = join(stage, "node_modules"); mkdirSync(moduleDir);
     const localRuntimeRequire = createRequire(join(root, "packages/local-runtime/package.json"));
     const stagePackage = (name, from) => {
@@ -545,6 +550,7 @@ function runNativePackagedSmoke() {
     };
     const jiebaSuffix = process.platform === "win32" ? "-msvc" : process.platform === "linux"
       ? (process.report.getReport().header.glibcVersionRuntime ? "-gnu" : "-musl") : "";
+    stagePackage("@vscode/tree-sitter-wasm", localRuntimeRequire);
     for (const [name, binding] of [
       ["@node-rs/jieba", `@node-rs/jieba-${process.platform}-${process.arch}${jiebaSuffix}`],
       ["koffi", `@koromix/koffi-${process.platform}-${process.arch}`]

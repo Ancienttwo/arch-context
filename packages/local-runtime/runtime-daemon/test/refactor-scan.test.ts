@@ -23,8 +23,10 @@ import {
 } from "@archcontext/contracts";
 import { computeWorktreeDigest } from "@archcontext/core/architecture-domain";
 import * as moduleStatistics from "@archcontext/core/module-statistics";
-import { CodeGraph } from "@colbymchenry/codegraph";
-import { CodeGraphAdapter, codeGraphCliInvocation } from "@archcontext/local-runtime/codegraph-adapter";
+import * as builtinCodeFacts from "@archcontext/local-runtime/builtin-code-facts";
+import { CodeFactsBlobStore } from "@archcontext/local-runtime/code-facts-store";
+import { CodeGraphAdapter } from "@archcontext/local-runtime/codegraph-adapter";
+import { indexCodeGraphFixture } from "../../codegraph-adapter/test/real-index";
 import { readTrackedSourceFiles, listGitVisibleFiles } from "@archcontext/local-runtime/git-adapter";
 import { MockCodeGraphProvider } from "@archcontext/local-runtime/test/codegraph-factories";
 import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-factories";
@@ -165,8 +167,7 @@ function writeFixtureNode(root: string, nodeId: string, include?: string[]): voi
 }
 
 function indexFixture(root: string): void {
-  const invocation = codeGraphCliInvocation("codegraph", root);
-  execFileSync(invocation.command, [...invocation.argsPrefix, "init", root], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+  indexCodeGraphFixture(root);
 }
 
 /** The daemon clock is deliberately far from the commit date, so a clock read is visible. */
@@ -399,7 +400,7 @@ describe("daemon refactorScan", () => {
     commitFixture(root, "scoped graph", SECOND_COMMITTER_DATE);
     indexFixture(root);
     const daemon = await startDaemon(new TestLocalStore());
-    const allImports = spyOn(CodeGraph.prototype, "getNodesByKind");
+    const allImports = spyOn(builtinCodeFacts, "builtinRepositoryImportPairs");
     try {
       const nodeScope = { kind: "node", nodeId: OWNER_NODE_ID } as const;
       const nodeScan = scanData(await daemon.refactorScan(root, { request: { ...REPOSITORY_REFACTOR_REQUEST, scope: nodeScope } }));
@@ -429,7 +430,7 @@ describe("daemon refactorScan", () => {
       expect(pathScan.proposedRecommendations.map((record) => record.recommendationId)).toEqual(
         nodeScan.proposedRecommendations.map((record) => record.recommendationId)
       );
-      expect(allImports.mock.calls.filter(([kind]) => kind === "import")).toHaveLength(0);
+      expect(allImports.mock.calls.filter((call) => call[4]?.scope === undefined)).toHaveLength(0);
 
       const decision = await daemon.recommendations(root, {
         command: "defer", approved: true, reason: "Revisit the scoped cycle later.",
@@ -437,7 +438,7 @@ describe("daemon refactorScan", () => {
       });
       expect(decision.ok, JSON.stringify(decision)).toBe(true);
       expect(decision.data).toMatchObject({ nextStatus: "deferred", implicitRecord: { assessmentDigest: pathScan.assessment.assessmentDigest } });
-      expect(allImports.mock.calls.filter(([kind]) => kind === "import")).toHaveLength(0);
+      expect(allImports.mock.calls.filter((call) => call[4]?.scope === undefined)).toHaveLength(0);
 
       const invalid = await daemon.refactorScan(root, { request: { ...REPOSITORY_REFACTOR_REQUEST, scope: { kind: "node", nodeId: "module.missing" } } });
       expect(errorOf(invalid)).toMatchObject({ code: "AC_SCHEMA_INVALID", reasonCode: "refactor-input-invalid" });
@@ -661,7 +662,7 @@ describe("deciding a scan candidate", () => {
     const store = new MutatingReplayLocalStore();
     const daemon = await startDaemon(store);
     const measurement = spyOn(moduleStatistics, "measureModuleStatistics");
-    const importRead = spyOn(CodeGraph.prototype, "getNodesByKind");
+    const importRead = spyOn(builtinCodeFacts, "builtinRepositoryImportPairs");
     try {
       const scan = scanData(await daemon.refactorScan(root, { request: { ...REPOSITORY_REFACTOR_REQUEST, importNodeLimit: 11 } }));
       const ids = scan.proposedRecommendations.map((candidate) => candidate.recommendationId);
@@ -704,7 +705,7 @@ describe("deciding a scan candidate", () => {
       expect(existsSync(join(root, refactorDecisionPath(pendingId)))).toBe(false);
       expect(store.refactorEventAppends).toHaveLength(5);
       expect(measurement).toHaveBeenCalledTimes(1);
-      expect(importRead.mock.calls.filter(([kind]) => kind === "import")).toHaveLength(1);
+      expect(importRead.mock.calls).toHaveLength(1);
 
       const pending = scan.proposedRecommendations[5]!;
       const nodeId = (pending.payload as { affectedNodeIds: string[] }).affectedNodeIds[0]!;

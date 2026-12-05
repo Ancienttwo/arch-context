@@ -23,7 +23,7 @@ import { ARCHITECTURE_EVIDENCE_LIFECYCLE_PAYLOAD_VERSION } from "@archcontext/co
 import type { ModuleStatisticsTrackedFileV1 } from "@archcontext/core/module-statistics";
 import type { NativeModel } from "@archcontext/core/projection-engine";
 import { evaluateResolution, refactorOutcomeVocabularyIssues, type SymbolKillListResolutionFactV1 } from "@archcontext/core/refactor-assessment";
-import { CODEGRAPH_IMPORT_NODE_READ_LIMIT } from "@archcontext/local-runtime/codegraph-adapter";
+import { CODEGRAPH_IMPORT_NODE_READ_LIMIT } from "@archcontext/local-runtime/builtin-code-facts";
 import { evidenceLifecycleOperations } from "./refactor-recording";
 
 export const REFACTOR_RESOLUTION_EVENT_TYPE = "architecture.refactor.resolution" as const;

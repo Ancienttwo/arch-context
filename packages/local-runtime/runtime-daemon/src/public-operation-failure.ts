@@ -1,6 +1,6 @@
 import { FailureError, failureEnvelope, knownFailure, normalizeFailureResult, toEnvelope, type FailureCode, type JsonEnvelope, type StrictFailure } from "@archcontext/contracts";
 import { ProjectionManifestUpgradeRequiredError, ProjectionPreconditionError } from "@archcontext/core/projection-engine";
-import { ProjectionCodeFactsUnavailableError } from "@archcontext/local-runtime/codegraph-adapter";
+import { ProjectionCodeFactsUnavailableError } from "@archcontext/local-runtime/builtin-code-facts";
 import { Context7ProviderError } from "@archcontext/local-runtime/context7-adapter";
 import { LocalEgressPolicyError } from "@archcontext/local-runtime/egress-admission";
 import { GitVisibleFilesUnavailableError } from "@archcontext/local-runtime/git-adapter";

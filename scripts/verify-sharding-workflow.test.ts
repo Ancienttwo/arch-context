@@ -581,7 +581,8 @@ interface ReviewedStep { step: Record<string, any>; inputs?: string[]; scripts?:
 interface ReviewedScript { run: string; inputs?: string[]; scripts?: string[]; bunTest?: true }
 
 const PLATFORM_SUITES = [
-  "packages/core/changeset-engine", "packages/local-runtime/codegraph-adapter",
+  "packages/core/changeset-engine", "packages/local-runtime/code-facts-store",
+  "packages/local-runtime/code-facts-extractor", "packages/local-runtime/builtin-code-facts",
   "packages/local-runtime/descriptor-write", "packages/local-runtime/git-adapter", "packages/local-runtime/local-store-sqlite",
   "packages/local-runtime/runtime-state-paths", "packages/local-runtime/model-store-yaml/test/native-context.test.ts",
   "packages/local-runtime/runtime-daemon/test/egress-admission.test.ts",

@@ -220,8 +220,8 @@ export function buildNpmReleaseDryRunReadback(input: {
     noSourceRepositoryUrl: !("repository" in input.packageJson),
     binExposesOnlyArchctx: Object.keys(readRecord(input.packageJson.bin)).length === 1
       && readRecord(input.packageJson.bin).archctx === "./bin/archctx.mjs",
-    codeGraphDependencyMatchesRoot: readRecord(input.packageJson.dependencies)["@colbymchenry/codegraph"]
-      === readRecord(input.rootManifest.dependencies)["@colbymchenry/codegraph"],
+    treeSitterWasmDependencyDeclared: readRecord(input.packageJson.dependencies)["@vscode/tree-sitter-wasm"] === "0.3.1",
+    retiredCodeGraphDependencyAbsent: !("@colbymchenry/codegraph" in readRecord(input.packageJson.dependencies)),
     publishRegistryCorrect: readRecord(input.packageJson.publishConfig).registry === REGISTRY,
     npmPackProducedTarball: tarballName === `${RELEASE_PACKAGE_NAME}-${input.rootManifest.version}.tgz`,
     publishDryRunSucceeded: (publish.name ?? input.packageJson.name) === RELEASE_PACKAGE_NAME
@@ -335,8 +335,11 @@ export function inspectNpmReleaseDryRun(recording: unknown): { ok: boolean; fail
   if (Object.keys(packageBin).length !== 1 || packageBin.archctx !== "./bin/archctx.mjs") {
     failures.push("release package bin must expose only archctx");
   }
-  if (readRecord(pkg.dependencies)["@colbymchenry/codegraph"] !== "1.6.4") {
-    failures.push("release package must declare exact CodeGraph dependency 1.6.4");
+  if (readRecord(pkg.dependencies)["@vscode/tree-sitter-wasm"] !== "0.3.1") {
+    failures.push("release package must declare exact @vscode/tree-sitter-wasm dependency 0.3.1");
+  }
+  if ("@colbymchenry/codegraph" in readRecord(pkg.dependencies)) {
+    failures.push("release package must not declare retired CodeGraph dependency");
   }
   if (releaseRuntimePackageNames(pkg).some(isMermaidOrBrowserPackage)) {
     failures.push("release package runtime dependency surfaces must exclude Mermaid and browser runtimes");
@@ -413,9 +416,8 @@ export function buildReleaseManifest(rootManifest: Record<string, unknown>, runt
     },
     engines: readRecord(rootManifest.engines),
     dependencies: {
-      "@colbymchenry/codegraph": readRecord(rootManifest.dependencies)["@colbymchenry/codegraph"],
-      "@node-rs/jieba": readRecord(runtimeManifest.dependencies)["@node-rs/jieba"],
       "@vscode/tree-sitter-wasm": readRecord(runtimeManifest.dependencies)["@vscode/tree-sitter-wasm"],
+      "@node-rs/jieba": readRecord(runtimeManifest.dependencies)["@node-rs/jieba"],
       koffi: readRecord(runtimeManifest.dependencies)["koffi"]
     }
   };
@@ -434,7 +436,7 @@ function buildReleaseStage(root: string, stageDir: string, packageJson: Record<s
     binDir,
     "--entry-naming",
     "archctx.mjs",
-    "--external=@colbymchenry/codegraph",
+    "--external=@vscode/tree-sitter-wasm",
     "--external=@node-rs/jieba",
     "--external=@node-rs/jieba/dict.js",
     "--external=koffi"

@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { stableYaml } from "@archcontext/contracts";
 import { loadNativeModelFromArchContext, resolveArchitectureDocumentationLayout } from "@archcontext/core/projection-engine";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
+import { defaultCodeFactsStorePath } from "@archcontext/local-runtime/code-facts-store";
 import { readArchitectureDebt } from "../../../src/architecture-debt";
 
 export function write(root: string, path: string, body: string) {
@@ -56,8 +57,14 @@ export function states(root: string, document: string) {
   read("repaired-citation", ["src/a/new/tool.ts"]);
   write(root, ".archcontext/model/nodes/capability.a.yaml", nodeA("src/a/**", "See `src/a/missing.ts:1`."));
   read("model-prose-change", [".archcontext/model/nodes/capability.a.yaml"]);
-  write(root, ".codegraph/codegraph.db", "unavailable-index");
-  read("index-unavailable", ["src/a/new/tool.ts"]);
+  const storePath = defaultCodeFactsStorePath(root);
+  mkdirSync(dirname(storePath), { recursive: true });
+  writeFileSync(storePath, "unavailable-index");
+  try {
+    read("index-unavailable", ["src/a/new/tool.ts"]);
+  } finally {
+    rmSync(storePath, { force: true });
+  }
   return rows;
 }
 

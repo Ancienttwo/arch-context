@@ -16,8 +16,7 @@ import {
   type ProseAnchorSymbols,
   type ProseAnchorTree
 } from "@archcontext/core/projection-engine";
-import { memoizedSourceDeclarations, openCodeGraphSymbolReader, type CodeGraphSymbolReader } from "@archcontext/local-runtime/codegraph-adapter";
-import { openBuiltinSymbolReader, resolveEffectiveRepositoryProvider } from "@archcontext/local-runtime/builtin-code-facts";
+import { memoizedSourceDeclarations, openBuiltinSymbolReader, type CodeGraphSymbolReader } from "@archcontext/local-runtime/builtin-code-facts";
 import { findRepositoryRoot, listGitVisibleFiles } from "@archcontext/local-runtime/git-adapter";
 import { committedArchitectureDocsProfile } from "./projection-service";
 import { selectedProducerFailureEnvelope } from "./producer-failure";
@@ -26,7 +25,7 @@ import { selectedProducerFailureEnvelope } from "./producer-failure";
 export interface DocsAnchorsReadInputs {
   readonly model: NativeModel;
   readonly files: readonly string[];
-  readonly symbols?: ReturnType<typeof openCodeGraphSymbolReader>;
+  readonly symbols?: ReturnType<typeof openBuiltinSymbolReader>;
 }
 
 /**
@@ -36,7 +35,7 @@ export interface DocsAnchorsReadInputs {
  * profile, like the other `docs` commands. Findings are a signal; the envelope stays `ok`.
  */
 export function runDocsAnchorsCommand(cwd: string, options: { profile?: ArchitectureProjectionProfile } = {}, inputs?: DocsAnchorsReadInputs): JsonEnvelope {
-  let opened: ReturnType<typeof openCodeGraphSymbolReader> | undefined;
+  let opened: ReturnType<typeof openBuiltinSymbolReader> | undefined;
   let primaryFailure: JsonEnvelope | undefined;
   try {
     let root: string;
@@ -52,9 +51,7 @@ export function runDocsAnchorsCommand(cwd: string, options: { profile?: Architec
     const contents = fileContentReader(root);
     const tree = gitVisibleTree(root, files, contents);
     opened = inputs?.symbols ?? (
-      resolveEffectiveRepositoryProvider(root) === "builtin"
-        ? openBuiltinSymbolReader(root)
-        : openCodeGraphSymbolReader(root)
+      openBuiltinSymbolReader(root)
     );
     const codeGraph: ProseAnchorCodeGraph = opened.availability === "ready"
       ? { availability: "ready", symbols: proseAnchorSymbols(opened.reader, files, contents) }

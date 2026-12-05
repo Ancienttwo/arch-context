@@ -29,7 +29,7 @@ const readers = [
     } },
   { stage: "flows-check", requestId: "flows.check", read: runFlowSelectorCheckCommand,
     throwing(root: string, error: unknown) {
-      return runFlowSelectorCheckCommand(root, { get binary(): string { throw error; } });
+      return runFlowSelectorCheckCommand(root, { get databasePath(): string { throw error; } });
     } }
 ] as const;
 function assertSafe(result: JsonEnvelope, code: string, reasonCode: string, requestId: string) {
@@ -123,7 +123,7 @@ test("D6-B one anchors boundary closes once and preserves the primary refusal fo
     import { mock } from "bun:test";
     import { FailureError } from "@archcontext/contracts";
     import { ProjectionManifestInvalidError } from "@archcontext/core/projection-engine";
-    const original = await import("@archcontext/local-runtime/codegraph-adapter");
+    const original = await import("@archcontext/local-runtime/builtin-code-facts");
     let primary = 0, closes = 0;
     const reader = {
       supportsPath() {
@@ -134,9 +134,7 @@ test("D6-B one anchors boundary closes once and preserves the primary refusal fo
       declarationsInSource() { return []; }, declarationsNamed() { return []; },
       close() { closes++; throw new Error(${JSON.stringify(privateText)}); }
     };
-    mock.module("@archcontext/local-runtime/codegraph-adapter", () => ({ ...original, openCodeGraphSymbolReader: () => ({ availability: "ready", reader }) }));
-    const originalBuiltin = await import("@archcontext/local-runtime/builtin-code-facts");
-    mock.module("@archcontext/local-runtime/builtin-code-facts", () => ({ ...originalBuiltin, openBuiltinSymbolReader: () => ({ availability: "ready", reader }) }));
+    mock.module("@archcontext/local-runtime/builtin-code-facts", () => ({ ...original, openBuiltinSymbolReader: () => ({ availability: "ready", reader }) }));
     const { runDocsAnchorsCommand } = await import(${JSON.stringify(resolve(import.meta.dir, "../src/docs-anchors.ts"))});
     const { runArchitectureDebtCommand } = await import(${JSON.stringify(resolve(import.meta.dir, "../src/architecture-debt.ts"))});
     const outcomes = [], nested = [], closeCounts = [];

@@ -1,15 +1,25 @@
 {
   "version": 2,
   "completeSuiteFamily": "full-matrix",
-  "alwaysJobs": ["verify-linux-pre", "verify-linux-shards", "verify-linux-post", "governance-verify"],
+  "alwaysJobs": [
+    "verify-linux-pre",
+    "verify-linux-shards",
+    "verify-linux-post",
+    "governance-verify"
+  ],
   "families": [
     {
       "id": "platform",
-      "jobs": ["verify-platform"],
+      "jobs": [
+        "verify-platform"
+      ],
       "owners": [
         "scripts/platform-ipc-permission-readback.mjs",
         "packages/core/changeset-engine/**",
         "packages/local-runtime/descriptor-write/**",
+        "packages/local-runtime/code-facts-store/**",
+        "packages/local-runtime/code-facts-extractor/**",
+        "packages/local-runtime/builtin-code-facts/**",
         "packages/local-runtime/codegraph-adapter/**",
         "packages/local-runtime/egress-admission/**",
         "packages/local-runtime/git-adapter/**",
@@ -29,11 +39,16 @@
     },
     {
       "id": "node-compat",
-      "jobs": ["verify"],
+      "jobs": [
+        "verify"
+      ],
       "owners": [
         "scripts/platform-ipc-permission-readback.mjs",
         "scripts/codegraph-selector-node-integration.mjs",
         "scripts/packaged-cli-smoke.mjs",
+        "packages/local-runtime/code-facts-store/src/**",
+        "packages/local-runtime/code-facts-extractor/src/**",
+        "packages/local-runtime/builtin-code-facts/src/**",
         "packages/local-runtime/codegraph-adapter/src/**",
         "packages/surfaces/cli/bin/**",
         "packages/surfaces/cli/src/**",
@@ -43,16 +58,28 @@
     },
     {
       "id": "linux-arm64",
-      "jobs": ["linux-arm64-descriptor-write"],
-      "owners": ["packages/local-runtime/descriptor-write/**"]
+      "jobs": [
+        "linux-arm64-descriptor-write"
+      ],
+      "owners": [
+        "packages/local-runtime/descriptor-write/**"
+      ]
     },
     {
       "id": "full-matrix",
-      "jobs": ["verify-split-pre", "verify-split-tests", "verify-split-post"]
+      "jobs": [
+        "verify-split-pre",
+        "verify-split-tests",
+        "verify-split-post"
+      ]
     }
   ],
   "broadImpact": {
-    "families": ["platform", "node-compat", "linux-arm64"],
+    "families": [
+      "platform",
+      "node-compat",
+      "linux-arm64"
+    ],
     "paths": [
       "package.json",
       "packages/*/package.json",

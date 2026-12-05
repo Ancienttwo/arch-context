@@ -6,7 +6,7 @@ import {
   buildArchitectureDocumentationAdoptionPlan,
   type ArchitectureProjectionProfile
 } from "@archcontext/core/projection-engine";
-import { ProjectionCodeFactsUnavailableError } from "@archcontext/local-runtime/codegraph-adapter";
+import { ProjectionCodeFactsUnavailableError } from "@archcontext/local-runtime/builtin-code-facts";
 import { findRepositoryRoot, listGitVisibleFiles } from "@archcontext/local-runtime/git-adapter";
 import {
   architectureDocsRenderProjectionOperations,

@@ -34,22 +34,17 @@ import {
 } from "@archcontext/contracts";
 import {
   BuiltinCodeFactsAdapter,
+  ProjectionCodeFactsUnavailableError,
+  assertProjectionCodeFactsAvailable,
   inspectBuiltinRepositoryCodeFacts,
+  prepareBuiltinArchitectureDocumentationProjectionSnapshot,
   preloadCodeFactsGrammars,
   resolveCodeFactsProviderId,
   resolveEffectiveRepositoryProvider,
-  runBuiltinIndexSeed
-} from "@archcontext/local-runtime/builtin-code-facts";
-import {
-  CodeGraphAdapter,
-  CodeGraphSdkProvider,
-  ProjectionCodeFactsUnavailableError,
-  assertProjectionCodeFactsAvailable,
-  prepareArchitectureDocumentationProjectionSnapshot,
-  runCodeGraphIndexSeed,
+  runBuiltinIndexSeed,
   type CodeGraphIndexSeedOptions,
   type CodeGraphProvider
-} from "@archcontext/local-runtime/codegraph-adapter";
+} from "@archcontext/local-runtime/builtin-code-facts";
 import { Context7ExternalDocumentationAdapter } from "@archcontext/local-runtime/context7-adapter";
 import { CONTEXT7_ENABLED_ENV, CONTEXT7_MODE_ENV } from "@archcontext/local-runtime/context7-adapter";
 import { findRepositoryRoot, listGitVisibleFiles, readCurrentBranch, readHeadSha } from "@archcontext/local-runtime/git-adapter";
@@ -60,7 +55,6 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { ArchitectureDebtReadError, readCompleteTaskArchitectureDebt, selectedProducerFailureEnvelope } from "./architecture-debt";
 import { ChangeSetAuthorityService } from "./changeset-authority";
-import { RoutingCodeFactsAdapter } from "./routing-code-facts";
 import { localEgressStatus } from "./egress";
 import { ExplorerProjectionService } from "./explorer-projection-service";
 import { ExplorerServerService, type ExplorerServerOptions } from "./explorer-server";
@@ -142,7 +136,7 @@ export {
 export { runConstraintCheckCommand } from "./constraints-check";
 export { runFlowSelectorCheckCommand } from "./flow-selector-check";
 export { runStateMachineCheckCommand } from "./state-machine-check";
-export { runCodeGraphIndexSeed } from "@archcontext/local-runtime/codegraph-adapter";
+export { runBuiltinIndexSeed as runCodeGraphIndexSeed } from "@archcontext/local-runtime/builtin-code-facts";
 export {
   inspectBuiltinRepositoryCodeFacts,
   preloadCodeFactsGrammars,
@@ -190,8 +184,8 @@ export interface RuntimeCompositionReport {
   mode: RuntimeCompositionMode;
   productionSafe: boolean;
   adapters: {
-    codeFacts: "builtin" | "codegraph-cli" | "injected";
-    codeGraphProviderFactory: "codegraph-cli" | "injected";
+    codeFacts: "builtin" | "injected";
+    codeGraphProviderFactory: "builtin" | "injected";
     modelStore: "yaml" | "injected";
     localStore: "sqlite" | "injected";
     changeSetEngine: "default" | "injected";
@@ -212,7 +206,7 @@ interface RuntimeConstructionOptions {
  */
 export class ArchctxDaemon implements LocalRuntimeClient {
   private readonly codeFacts: CodeFactsPort;
-  private readonly codeGraphProviderFactory: (repository: RepositoryRegistration) => CodeGraphProvider;
+  private readonly codeGraphProviderFactory?: (repository: RepositoryRegistration) => CodeGraphProvider;
   private readonly modelStore: ModelStorePort;
   private readonly localStore: RuntimeLocalStore;
   private readonly changeSetEngine: ChangeSetEngine;
@@ -235,15 +229,8 @@ export class ArchctxDaemon implements LocalRuntimeClient {
   constructor(deps: RuntimeDeps = {}, options: RuntimeConstructionOptions = {}) {
     try {
       if (options.compositionMode === "production") assertProductionRuntimeDeps(deps);
-      this.codeFacts = deps.codeFacts ?? (
-        resolveCodeFactsProviderId() === "builtin"
-          ? new RoutingCodeFactsAdapter(
-              () => new BuiltinCodeFactsAdapter(),
-              () => new CodeGraphAdapter(new CodeGraphSdkProvider())
-            )
-          : new CodeGraphAdapter(new CodeGraphSdkProvider())
-      );
-      this.codeGraphProviderFactory = deps.codeGraphProviderFactory ?? (() => new CodeGraphSdkProvider());
+      this.codeFacts = deps.codeFacts ?? new BuiltinCodeFactsAdapter();
+      this.codeGraphProviderFactory = deps.codeGraphProviderFactory;
       this.modelStore = deps.modelStore ?? new YamlModelStore();
       this.localStore = deps.localStore ?? new SqliteLocalStore(deps.localStorePath ?? defaultLocalStorePath());
       this.changeSetEngine = deps.changeSetEngine ?? new ChangeSetEngine({
@@ -285,8 +272,7 @@ export class ArchctxDaemon implements LocalRuntimeClient {
         localStore: this.localStore,
         sessions: this.sessions,
         openSession: (root) => this.openSession(root),
-        codeGraphProviderFactory: this.codeGraphProviderFactory,
-        codeGraphProviderFactoryInjected: Boolean(deps.codeGraphProviderFactory),
+        ...(this.codeGraphProviderFactory ? { codeGraphProviderFactory: this.codeGraphProviderFactory } : {}),
         readModelStore: this.modelStore
       });
       this.recommendationsService = new RecommendationsService({
@@ -500,7 +486,7 @@ export class ArchctxDaemon implements LocalRuntimeClient {
 
   async indexSeed(root: string, options: CodeGraphIndexSeedOptions = {}): Promise<JsonEnvelope> {
     try {
-      const result: IndexSeedResultV1 = await runCodeGraphIndexSeed(root, options);
+      const result: IndexSeedResultV1 = await runBuiltinIndexSeed(root, options);
       return okEnvelope("index.seed", result as unknown as Json);
     } catch (error) { throw publicOperationFailure(error); }
   }
@@ -929,12 +915,8 @@ function runtimeCompositionReport(deps: RuntimeDeps, mode: RuntimeCompositionMod
     mode,
     productionSafe: blocked.length === 0,
     adapters: {
-      codeFacts: deps.codeFacts
-        ? "injected"
-        : resolveCodeFactsProviderId() === "builtin"
-          ? "builtin"
-          : "codegraph-cli",
-      codeGraphProviderFactory: deps.codeGraphProviderFactory ? "injected" : "codegraph-cli",
+      codeFacts: deps.codeFacts ? "injected" : "builtin",
+      codeGraphProviderFactory: deps.codeGraphProviderFactory ? "injected" : "builtin",
       modelStore: deps.modelStore ? "injected" : "yaml",
       localStore: deps.localStore ? "injected" : "sqlite",
       changeSetEngine: deps.changeSetEngine ? "injected" : "default",
@@ -955,7 +937,7 @@ function completeTaskProjectionDrift(root: string): { projectionDrift?: Complete
   const includeInstructions = loadArchitectureProjectionInstructionsEnabled(root);
   const loaded = loadArchitectureDocumentationInputs(root, profile, { includeInstructions });
   const sourceDigest = architectureDocumentationSourceDigest({ model: loaded.model, profile, decisions: loaded.decisions });
-  const codeGraphInputs = prepareArchitectureDocumentationProjectionSnapshot(root, loaded.model, { indexSynced: true });
+  const codeGraphInputs = prepareBuiltinArchitectureDocumentationProjectionSnapshot(root, loaded.model, { indexSynced: true });
   assertProjectionCodeFactsAvailable(root, codeGraphInputs);
   const plan = renderArchitectureDocumentationProjection({
     model: loaded.model,

@@ -9,7 +9,6 @@ import {
   parseArgs,
   releasePackageName,
   resolveArchctxBin,
-  resolveCodeGraphBin,
   rootManifest,
   run,
   runArchctx,
@@ -28,8 +27,7 @@ try {
   const binDir = join(installDir, "node_modules", ".bin");
   const archctxBin = resolveArchctxBin(binDir);
   assert(existsSync(archctxBin), `installed archctx bin missing: ${archctxBin}`);
-  const codeGraphBin = resolveCodeGraphBin(binDir);
-  assert(existsSync(codeGraphBin), `installed CodeGraph dependency bin missing: ${codeGraphBin}`);
+  assert(!existsSync(join(binDir, "codegraph")), "retired CodeGraph bin must not exist in installed tarball");
 
   const repo = harness.createGitFixture();
   const stateRoot = harness.mkdtempTracked("archctx-local-product-state-");
@@ -39,7 +37,6 @@ try {
   const codeGraphProbe = await runOptional("codegraph", ["--version"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
   assert(codeGraphProbe.code !== 0, "tarball smoke runtime PATH must not expose codegraph");
 
-  await run(codeGraphBin, ["init", repo], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
 
   const doctor = await runArchctx(archctxBin, ["doctor"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
   assert(doctor.ok === true, "doctor must succeed from installed tarball");
@@ -98,10 +95,9 @@ try {
       cli: true,
       mode: "in-process",
       descriptorRelativeWrite: true,
-      codeGraph: {
-        dependency: rootManifest.dependencies?.["@colbymchenry/codegraph"],
-        bin: displayPath(codeGraphBin),
-        source: "dependency-provided-local-bin",
+      codeFacts: {
+        provider: "builtin",
+        treeSitterWasm: localRuntimeManifest.dependencies?.["@vscode/tree-sitter-wasm"],
         indexSeedMode: indexSeed.data?.mode,
         indexDigest: indexSeed.data?.indexDigest
       },

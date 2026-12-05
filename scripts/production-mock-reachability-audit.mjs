@@ -212,7 +212,7 @@ function runRuntimeProductionAssertion() {
       if (report.productionSafe !== true) throw new Error("expected productionSafe=true");
       const expectedAdapters = {
         codeFacts: "builtin",
-        codeGraphProviderFactory: "codegraph-cli",
+        codeGraphProviderFactory: "builtin",
         modelStore: "yaml",
         localStore: "sqlite",
         changeSetEngine: "default"
