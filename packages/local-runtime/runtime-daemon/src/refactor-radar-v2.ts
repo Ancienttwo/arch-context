@@ -1,5 +1,6 @@
 import {
   CONTRACT_SCHEMA_REGISTRY,
+  REFACTOR_OBSERVATION_EVIDENCE_LIMIT,
   REFACTOR_SCAN_V2_SCHEMA_VERSION,
   FailureError,
   isRepoRelativePosixPath,
@@ -28,6 +29,7 @@ export { runVerifyV2 };
 export interface RunScanV2Options {
   scope?: RefactorScopeV1;
   importNodeLimit?: number;
+  maxRecommendationsPerRun?: number;
 }
 
 const DETECTOR_BY_OBSERVATION_KIND: Partial<Record<RefactorObservationKind, {
@@ -43,6 +45,8 @@ const DETECTOR_BY_OBSERVATION_KIND: Partial<Record<RefactorObservationKind, {
   "unstable-dependency": { detector: "unstable-dependency", severity: "warning", blocking: false },
   "co-change-coupling": { detector: "co-change-coupling", severity: "warning", blocking: false }
 };
+
+export const V2_SCAN_OBSERVATION_KINDS = Object.keys(DETECTOR_BY_OBSERVATION_KIND) as readonly RefactorObservationKind[];
 
 function capabilityForNodes(nodeIds: readonly string[], nodes: readonly NativeNode[]): string | null {
   if (nodeIds.length === 0) return null;
@@ -129,6 +133,24 @@ function buildScanFindings(
   }
   const findings: RefactorScanFindingV2[] = [];
   const suppressed: RefactorScanV2["suppressed"] = [];
+  const seenSuppressed = new Set<string>();
+
+  for (const entry of scan.suppressed) {
+    const previousId = entry.previousRecommendationId;
+    if (!previousId || seenSuppressed.has(previousId)) continue;
+    const decision = decisions.byId.get(previousId);
+    if (!decision) continue;
+    if (decision.status !== "deferred" && decision.status !== "rejected" && decision.status !== "waived") continue;
+    const mapping = decision.kind ? DETECTOR_BY_OBSERVATION_KIND[decision.kind as RefactorObservationKind] : undefined;
+    if (!mapping) continue;
+    seenSuppressed.add(previousId);
+    suppressed.push({
+      recommendationId: decision.recommendationId,
+      detector: mapping.detector,
+      decisionStatus: decision.status,
+      reason: decision.reason
+    });
+  }
 
   for (const rec of scan.proposedRecommendations) {
     if (rec.category !== "structural_observation") continue;
@@ -144,12 +166,15 @@ function buildScanFindings(
       (existingDecision.status === "rejected" || existingDecision.status === "waived") &&
       observationSeverityWorsened(rec.payload.kind, existingDecision.observationMetrics, rec.payload.metrics);
     if (existingDecision && (existingDecision.status === "deferred" || existingDecision.status === "rejected" || existingDecision.status === "waived") && !worsened) {
-      suppressed.push({
-        recommendationId: rec.recommendationId,
-        detector: mapping.detector,
-        decisionStatus: existingDecision.status,
-        reason: existingDecision.reason
-      });
+      if (!seenSuppressed.has(rec.recommendationId)) {
+        seenSuppressed.add(rec.recommendationId);
+        suppressed.push({
+          recommendationId: rec.recommendationId,
+          detector: mapping.detector,
+          decisionStatus: existingDecision.status,
+          reason: existingDecision.reason
+        });
+      }
       continue;
     }
 
@@ -189,7 +214,11 @@ export function runScanV2(root: string, options: RunScanV2Options = {}): Refacto
     sourceFiles: gitScope.sourceFiles,
     previousRecommendations: [],
     decisions,
-    catalogDigest: refactorClassifierRulesetDigest(RECOMMENDATION_SCHEDULER_ENGINE_VERSION)
+    catalogDigest: refactorClassifierRulesetDigest(RECOMMENDATION_SCHEDULER_ENGINE_VERSION),
+    allowedObservationKinds: V2_SCAN_OBSERVATION_KINDS,
+    ...(options.maxRecommendationsPerRun !== undefined
+      ? { schedulerPolicy: { budgets: { maxRecommendationsPerRun: options.maxRecommendationsPerRun } } }
+      : {})
   });
   const { findings, suppressed } = buildScanFindings(scan, decisions, scan.modelNodes);
   const importsCoverage = scan.snapshot.codeFacts.coverage === "unknown" ? "unavailable" : scan.snapshot.codeFacts.coverage;
@@ -211,7 +240,15 @@ export function runScanV2(root: string, options: RunScanV2Options = {}): Refacto
     ...(options.importNodeLimit !== undefined ? { importNodeLimit: options.importNodeLimit } : {}),
     coverage: { imports: importsCoverage, gitHistory: gitHistoryStatus, reasonCodes },
     findings,
-    suppressed
+    suppressed,
+    limits: {
+      maxRecommendationsPerRun: scan.limits.maxRecommendationsPerRun,
+      candidateCount: scan.limits.candidateCount,
+      keptCandidateCount: findings.length,
+      omittedCandidateCount: scan.limits.omittedCandidateCount,
+      evidenceSampleLimit: scan.limits.evidenceSampleLimit,
+      maxEvidenceSampleLimit: REFACTOR_OBSERVATION_EVIDENCE_LIMIT
+    }
   };
   const checked = validateJsonSchema(CONTRACT_SCHEMA_REGISTRY["schemas/runtime/refactor-scan-v2.schema.json"] as any, output as unknown as Json);
   if (!checked.valid) {

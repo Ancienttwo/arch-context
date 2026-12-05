@@ -684,6 +684,137 @@ describe("scheduler policy", () => {
     expect(plan.candidateBudget).toEqual({ maxRecommendationsPerRun: 25, candidateCount: 27, omittedCandidateCount: 0 });
   });
 
+  test("allowedObservationKinds filters before maxRecommendationsPerRun and preserves recommendation identity (#659)", () => {
+    const v2Kinds: readonly RefactorObservationKind[] = [
+      "cycle",
+      "residual-cycle",
+      "direction-violation",
+      "entrypoint-bypass",
+      "low-cohesion-god-file",
+      "unstable-dependency",
+      "co-change-coupling"
+    ];
+    const baseSnapshot = makeAssessmentInput().snapshot;
+    const footprints = Array.from({ length: 28 }, (_, index) => {
+      const id = `module.aaa-${String(index).padStart(2, "0")}`;
+      return {
+        ...observationOf(baseSnapshot, "undeclared-footprint", {}, id),
+        affectedNodeIds: [id]
+      };
+    });
+    const lowCohesion = Array.from({ length: 19 }, (_, index) => {
+      const id = `module.god-${String(index).padStart(2, "0")}`;
+      return {
+        ...observationOf(baseSnapshot, "low-cohesion-god-file", { flaggedFileCount: 1 }, id),
+        affectedNodeIds: [id]
+      };
+    });
+    const coChanges = Array.from({ length: 13 }, (_, index) => {
+      const a = `module.cc-${String(index).padStart(2, "0")}-a`;
+      const b = `module.cc-${String(index).padStart(2, "0")}-b`;
+      const base = observationOf(baseSnapshot, "co-change-coupling", { coChangePairCount: 1 }, `pair:${a}|${b}`);
+      return {
+        ...base,
+        affectedNodeIds: [a, b],
+        evidence: { ...base.evidence, memberNodeIds: [a, b] } as RefactorObservationEvidenceV1
+      };
+    });
+    const { snapshot, assessment } = assessmentWith([...footprints, ...lowCohesion, ...coChanges]);
+
+    const uncappedAll = planWith(snapshot, assessment, undefined, {
+      schedulerPolicy: { budgets: { maxRecommendationsPerRun: 100 } }
+    });
+    const idByFingerprint = new Map(uncappedAll.recommendations.map((rec) => [rec.fingerprint, rec.recommendationId]));
+
+    const filtered = planWith(snapshot, assessment, undefined, { allowedObservationKinds: v2Kinds });
+    expect(filtered.recommendations).toHaveLength(25);
+    expect(filtered.recommendations.every((rec) => rec.category === "structural_observation" && v2Kinds.includes(rec.payload.kind))).toBe(true);
+    expect(filtered.candidateBudget).toEqual({
+      maxRecommendationsPerRun: 25,
+      candidateCount: 32,
+      omittedCandidateCount: 7
+    });
+    for (const rec of filtered.recommendations) {
+      expect(idByFingerprint.get(rec.fingerprint)).toBe(rec.recommendationId);
+    }
+  });
+
+  test("25 waived V2 observations plus non-V2 observations do not hide a new blocking V2 observation or block regression reopening (#659)", () => {
+    const v2Kinds: readonly RefactorObservationKind[] = [
+      "cycle",
+      "residual-cycle",
+      "direction-violation",
+      "entrypoint-bypass",
+      "low-cohesion-god-file",
+      "unstable-dependency",
+      "co-change-coupling"
+    ];
+    const baseSnapshot = makeAssessmentInput().snapshot;
+    const footprints = Array.from({ length: 28 }, (_, index) => {
+      const id = `module.aaa-${String(index).padStart(2, "0")}`;
+      return { ...observationOf(baseSnapshot, "undeclared-footprint", {}, id), affectedNodeIds: [id] };
+    });
+    const waivedTargets = Array.from({ length: 25 }, (_, index) => {
+      const a = `module.waived-${String(index).padStart(2, "0")}-a`;
+      const b = `module.waived-${String(index).padStart(2, "0")}-b`;
+      const base = observationOf(baseSnapshot, "co-change-coupling", { coChangePairCount: 1 }, `pair:${a}|${b}`);
+      return {
+        ...base,
+        affectedNodeIds: [a, b],
+        evidence: { ...base.evidence, memberNodeIds: [a, b] } as RefactorObservationEvidenceV1
+      };
+    });
+    const blockingBypass = {
+      ...observationOf(baseSnapshot, "entrypoint-bypass", { entrypointBypassCount: 1 }, "module.zzz-blocking"),
+      affectedNodeIds: ["module.zzz-blocking"]
+    };
+    const { snapshot, assessment } = assessmentWith([...footprints, ...waivedTargets, blockingBypass]);
+
+    const baseline = planWith(snapshot, assessment, undefined, {
+      allowedObservationKinds: v2Kinds,
+      schedulerPolicy: { budgets: { maxRecommendationsPerRun: 100 } }
+    });
+    const waivedPriors = baseline.recommendations
+      .filter((rec) => rec.category === "structural_observation" && rec.payload.kind === "co-change-coupling")
+      .map((rec) => priorOf(rec, "waived"));
+    const blockingBaseline = baseline.recommendations.find(
+      (rec) => rec.category === "structural_observation" && rec.payload.kind === "entrypoint-bypass"
+    )!;
+    expect(waivedPriors).toHaveLength(25);
+
+    const plan = planWith(snapshot, assessment, undefined, {
+      allowedObservationKinds: v2Kinds,
+      previousRecommendations: waivedPriors
+    });
+    expect(plan.recommendations.map((rec) => rec.recommendationId)).toEqual([blockingBaseline.recommendationId]);
+    expect(plan.recommendations[0]!.fingerprint).toBe(blockingBaseline.fingerprint);
+    expect(plan.suppressed.filter((entry) => entry.reasonCode === "decided-fingerprint")).toHaveLength(25);
+    expect(plan.candidateBudget).toEqual({
+      maxRecommendationsPerRun: 25,
+      candidateCount: 26,
+      omittedCandidateCount: 0
+    });
+
+    // Worsening one waived observation reopens it as a new generation pointing back to the waiver.
+    const worsenedTargets = waivedTargets.map((obs, index) =>
+      index === 0 ? { ...obs, metrics: { coChangePairCount: 3 } } : obs
+    );
+    const { snapshot: worsenedSnapshot, assessment: worsenedAssessment } = assessmentWith([
+      ...footprints,
+      ...worsenedTargets,
+      blockingBypass
+    ]);
+    const worsenedPrior = waivedPriors.find((p) => p.fingerprint === baseline.recommendations.find((r) => r.subject === waivedTargets[0]!.subjectSelectorId)!.fingerprint)!;
+    const reopened = planWith(worsenedSnapshot, worsenedAssessment, undefined, {
+      allowedObservationKinds: v2Kinds,
+      previousRecommendations: waivedPriors
+    });
+    expect(reopened.recommendations).toHaveLength(2);
+    const regressed = reopened.recommendations.find((rec) => rec.subject === waivedTargets[0]!.subjectSelectorId)!;
+    expect(regressed.relations.regressesFrom).toBe(worsenedPrior.recommendationId);
+    expect(regressed.recommendationId).not.toBe(worsenedPrior.recommendationId);
+  });
+
   test("a disabled scheduler records the run and emits nothing", () => {
     const plan = planFor({ snapshot: makeSnapshot({ importEdges: CYCLE_EDGES }) }, {
       schedulerPolicy: { enabled: false }

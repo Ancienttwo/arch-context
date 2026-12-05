@@ -996,6 +996,12 @@ export interface PlanRefactorRecommendationRunInput {
    * it never reaches a fingerprint, an id or the assessment, which keeps its full evidence.
    */
   evidenceSampleLimit?: number;
+  /**
+   * Optional observation kind filter applied before ranking, suppression, and the
+   * `maxRecommendationsPerRun` cap, so out-of-scope observation kinds do not consume cap slots
+   * or inflate `candidateBudget`.
+   */
+  allowedObservationKinds?: readonly RefactorObservationKind[];
 }
 
 export interface RefactorRecommendationRunPlan {
@@ -1072,7 +1078,10 @@ export function planRefactorRecommendationRun(input: PlanRefactorRecommendationR
   }
   const baselineEvidence = baselineSnapshotEvidenceItem(input);
   const evidenceItems = [baselineEvidence, ...modelAdoptionEvidenceItems(input)];
-  const candidateDrafts = [...observationDrafts(input, evidenceSampleLimit), ...proposalDrafts(input)];
+  const allowedObservationKinds = input.allowedObservationKinds === undefined
+    ? undefined
+    : [...new Set(input.allowedObservationKinds)].sort();
+  const candidateDrafts = [...observationDrafts(input, evidenceSampleLimit, allowedObservationKinds), ...proposalDrafts(input)];
   const observationScopeDigest = refactorSnapshotScopeDigest(input.snapshot.scope);
 
   // Active and decided suppression run before the cap, so a fingerprint the ledger already holds
@@ -1118,6 +1127,7 @@ export function planRefactorRecommendationRun(input: PlanRefactorRecommendationR
     trigger: { level: "L2", source: "refactor_scan" },
     policyMode,
     schedulerPolicy,
+    ...(allowedObservationKinds === undefined ? {} : { allowedObservationKinds }),
     catalogDigest: input.catalogDigest,
     recommendationNamespace: input.recommendationNamespace,
     decisionSetDigest: input.decisionSetDigest,
@@ -1444,9 +1454,17 @@ const MAJOR_CHANGE_RISK_SIGNALS: Readonly<Record<ArchitectureMajorChangeReasonCo
   "verified-flow-proof-changed": "external-contract-change"
 };
 
-function observationDrafts(input: PlanRefactorRecommendationRunInput, evidenceSampleLimit: number): RefactorRecommendationDraft[] {
+function observationDrafts(
+  input: PlanRefactorRecommendationRunInput,
+  evidenceSampleLimit: number,
+  allowedObservationKinds?: readonly RefactorObservationKind[]
+): RefactorRecommendationDraft[] {
   const baselineEvidenceId = baselineSnapshotEvidenceItem(input).evidenceId;
-  return input.assessment.observations.map((assessed) => {
+  const allowed = allowedObservationKinds === undefined ? undefined : new Set(allowedObservationKinds);
+  const observations = allowed === undefined
+    ? input.assessment.observations
+    : input.assessment.observations.filter((assessed) => allowed.has(assessed.kind));
+  return observations.map((assessed) => {
     const observation = { ...assessed, evidence: limitEvidenceSample(assessed.evidence, evidenceSampleLimit) };
     // Producer-authored: the assessment measured which nodes the observation is about.
     const affectedNodeIds = [...observation.affectedNodeIds];
