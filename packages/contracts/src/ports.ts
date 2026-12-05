@@ -3,6 +3,8 @@ import type { SourceSelector } from "./explorer-query-ports";
 
 export * from "./explorer-query-ports";
 export * from "./explorer-occurrence-ports";
+export * from "./code-facts";
+import type { CodeFactsProviderIdV1 } from "./code-facts";
 
 export interface WorkspaceRef {
   root: string;
@@ -41,7 +43,7 @@ export interface CodeGraphKeptPathV1 {
 export type CodeGraphBaseRefreshV1 = "published" | "current" | "skipped-busy" | "skipped-moved" | "skipped-unborn" | "skipped-unverifiable" | "skipped-unproven" | "not-primary" | "failed";
 
 export interface CodeFactsSnapshot {
-  provider: "codegraph";
+  provider: CodeFactsProviderIdV1;
   version: string;
   schemaDigest: string;
   indexedAt: string;
@@ -88,6 +90,7 @@ export interface ObservedEvidence {
 }
 
 export type PracticeEvidenceBindingProvenance =
+  | "builtin"
   | "codegraph"
   | "model-store-yaml"
   | "checkpoint"

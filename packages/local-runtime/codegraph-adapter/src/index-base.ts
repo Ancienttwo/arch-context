@@ -10,10 +10,10 @@ import { createOwnedScratchDir } from "./scratch-dir";
 import { CODEGRAPH_OUTPUT_MAX_BYTES, CODEGRAPH_SYNC_TIMEOUT_MS, DEFAULT_CODEGRAPH_BINARY, disableCodeGraphTelemetryByDefault, packagedCodeGraphCliInvocation } from "./cli-invocation";
 import { REQUIRED_CODEGRAPH_VERSION, codeGraphBundle, codeGraphChangeCounts, codeGraphIndexIdentity, openCodeGraphReadSession, pidLockLive, type CodeGraphBundle, type CodeGraphReadProvider } from "./read-session";
 
-// The shared base index of one Git repository (#608). The primary checkout publishes a consistent
-// snapshot of its own index after a successful sync; a worktree with no index of its own gets a
-// private copy of it, synced and checked in a staging folder before it is linked in. A worktree
-// still reads only its own `.codegraph`, and a read never seeds.
+// The shared base index of one Git repository (#608, amended by ADR-0059 S0). The primary checkout
+// publishes a consistent snapshot of its own index after a successful sync; a worktree with no
+// index of its own gets a private copy of it, synced and checked in a staging folder before it is
+// linked in. A worktree still reads only its own `.codegraph`, and a read never seeds.
 //
 // ADR-0002 / ADR-0058 exception: `snapshotCodeGraphIndex` is the only archctx code that opens
 // `codegraph.db` as an SQLite file, read-only and only for `VACUUM INTO`. It reads no table and
@@ -46,18 +46,18 @@ export interface CodeGraphSeedOptions {
   binary?: string;
   /** Bound on the staged sync; the default sync bound unless the caller has its own. */
   timeoutMs?: number;
-  /** Receives each path the seed leaves in place for hand cleanup. */
+  /** Receives each unproven path the seed leaves in place for hand cleanup. */
   report?: (kept: CodeGraphKeptPathV1) => void;
 }
 
 const SNAPSHOT_NAME = /^base-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.db$/;
-/** An unreferenced snapshot younger than this may still be a seeder's source; an older one is reported for hand cleanup. */
+/** An unreferenced snapshot younger than this may still be a seeder's source; an older proven one is reaped and an unproven one is reported. */
 const SNAPSHOT_REPORT_AGE_MS = 10 * 60_000;
-/** How to clean up each kind of path archctx leaves in place. archctx itself never removes them. */
+/** How to clean up each kind of unproven path archctx leaves in place. */
 const KEPT_CLEANUP: Record<CodeGraphKeptPathV1["kind"], string> = {
-  "abandoned-staging": "A seed that is no longer running left this folder. Delete it by hand when no archctx or codegraph process is using this worktree.",
+  "abandoned-staging": "A seed that is no longer running left this unproven or modified folder. Delete it by hand when no archctx or codegraph process is using this worktree.",
   "staging-not-removed": "This seed's folder holds an entry the seed did not create, so it was left as it is. Check the entry, then delete the folder by hand.",
-  "unreferenced-snapshot": "current.json does not name this snapshot and it is older than ten minutes. Delete it by hand.",
+  "unreferenced-snapshot": "current.json does not name this unproven snapshot and it is older than ten minutes. Delete it by hand.",
   "snapshot-not-removed": "This refresh did not publish this snapshot and it is no longer the file the refresh wrote. Check it, then delete it by hand.",
   "stale-refresh-lock": "The refresh that held this lock is gone. Delete the lock by hand so a later refresh can publish.",
   "refresh-lock-not-removed": "This refresh could not remove its refresh.lock because it is no longer the lock this refresh created or could not be unlinked. Check it, then delete it by hand so a later refresh can publish.",
@@ -138,9 +138,9 @@ export function seedCodeGraphIndexFromBase(root: string, options: CodeGraphSeedO
   const bundle = seedBundle(options);
   if (!bundle) return "declined";
   const report = options.report ?? (() => undefined);
-  reportAbandonedStagings(root, report);
   const dirs = gitDirs(root);
   const baseDir = dirs ? codeGraphBaseDirectory(dirs.commonDir) : undefined;
+  reapOrReportAbandonedStagings(root, baseDir, report);
   const indexDir = join(root, ".codegraph");
   const database = join(indexDir, "codegraph.db");
   const existing = pathState(database);
@@ -159,6 +159,8 @@ export function seedCodeGraphIndexFromBase(root: string, options: CodeGraphSeedO
   catch { return "declined"; }
   const run = new StagingRun(staging);
   if (!run.ownFolder()) { removeEmptyDirectory(staging); return "declined"; }
+  const folderIdentity = run.folderIdentity;
+  const recordedStaging = folderIdentity !== undefined && recordArtifactIdentityQuietly(baseDir, stagingName, folderIdentity);
   try {
     writeExclusive(join(staging, ".gitignore"), "*\n");
     run.created(".gitignore");
@@ -184,7 +186,11 @@ export function seedCodeGraphIndexFromBase(root: string, options: CodeGraphSeedO
     return "declined";
   } finally {
     // Only `codegraph.db` is ever linked out; the staging name of it and any sidecars go here.
-    if (!run.remove()) report({ path: staging, kind: "staging-not-removed", cleanup: KEPT_CLEANUP["staging-not-removed"] });
+    if (run.remove()) {
+      if (recordedStaging && folderIdentity !== undefined) unlinkArtifactRecordQuietly(baseDir, stagingName, folderIdentity);
+    } else {
+      report({ path: staging, kind: "staging-not-removed", cleanup: KEPT_CLEANUP["staging-not-removed"] });
+    }
   }
 }
 
@@ -351,20 +357,52 @@ function liveDatabasePathsIgnored(root: string): boolean {
 }
 
 /**
- * Reports staging folders whose owner pid (in the name) is dead and whose provider lock names no
- * live process. archctx never removes them: it cannot prove what a crashed run left there, so they
- * are left for hand cleanup.
+ * Sweeps `.codegraph-seed-<pid>-<uuid>` folders whose owner pid is dead and whose `codegraph.lock`
+ * names no live process. Reaps a folder automatically when its creation identity matches a
+ * provenance record in `baseDir/records/` and every entry inside is a regular user-owned file in
+ * `STAGING_ENTRIES` (ADR-0059 S0); unproven, restored, or modified folders stay and are reported.
  */
-function reportAbandonedStagings(root: string, report: (kept: CodeGraphKeptPathV1) => void): void {
+function reapOrReportAbandonedStagings(root: string, baseDir: string | undefined, report: (kept: CodeGraphKeptPathV1) => void): void {
   let names: string[];
   try { names = readdirSync(root); }
   catch { return; }
   for (const name of names) {
     const match = STAGING_NAME.exec(name);
-    if (!match || processAlive(Number(match[1]))) continue;
+    const pid = Number(match?.[1]);
+    if (!match || !Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid || processAlive(pid)) continue;
     const staging = join(root, name);
     if (pidLockLive(join(staging, "codegraph.lock"))) continue;
+    if (reapProvenAbandonedStaging(staging, name, baseDir)) continue;
     report({ path: staging, kind: "abandoned-staging", cleanup: KEPT_CLEANUP["abandoned-staging"] });
+  }
+}
+
+function reapProvenAbandonedStaging(staging: string, name: string, baseDir: string | undefined): boolean {
+  if (!baseDir) return false;
+  const uid = process.getuid ? BigInt(process.getuid()) : undefined;
+  try {
+    const stat = lstatSync(staging, { bigint: true });
+    if (!stat.isDirectory() || (uid !== undefined && stat.uid !== uid)) return false;
+    const folderIdentity = creationIdentity(staging);
+    if (folderIdentity === undefined || !existsFile(join(baseDir, "records", `${name}@${folderIdentity}`))) return false;
+    const entries = readdirSync(staging);
+    for (const entry of entries) {
+      if (!STAGING_ENTRIES.has(entry)) return false;
+      const entryStat = lstatSync(join(staging, entry), { bigint: true });
+      if (!entryStat.isFile() || (uid !== undefined && entryStat.uid !== uid) || entryStat.birthtimeNs <= 0n) return false;
+    }
+    if (pidLockLive(join(staging, "codegraph.lock")) || creationIdentity(staging) !== folderIdentity) return false;
+    for (const entry of entries) {
+      const entryPath = join(staging, entry);
+      if (!lstatSync(entryPath).isFile()) return false;
+      unlinkSync(entryPath);
+    }
+    removeEmptyDirectory(staging);
+    if (pathState(staging) !== "absent") return false;
+    unlinkArtifactRecordQuietly(baseDir, name, folderIdentity);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -392,6 +430,10 @@ export class StagingRun {
     private readonly staging: string,
     private readonly identityOf: (path: string) => string | undefined = creationIdentity
   ) {}
+
+  get folderIdentity(): string | undefined {
+    return this.#folder;
+  }
 
   ownFolder(): boolean {
     this.#folder = this.identityOf(this.staging);
@@ -447,16 +489,45 @@ function creationIdentity(path: string): string | undefined {
 }
 
 /**
- * The record that `current.json` is the file archctx wrote: an empty file
- * `records/current.json@<identity>`, created exclusively from the temporary pointer file's
- * identity before publishing it via rename, and never deleted, so one accumulates per publish.
- * Only a `current.json` whose identity has a record is replaced; a restored or re-created one has none.
+ * Records that `archctx` created `<name>` at `<identity>` via an empty marker file
+ * `records/<name>@<identity>`. Used for `current.json`, published `base-<uuid>.db` snapshots, and
+ * `.codegraph-seed-<pid>-<uuid>` staging folders so restored or foreign files without a matching
+ * creation identity are never replaced or deleted.
  */
-function recordPointerIdentity(baseDir: string, identity: string): void {
+function recordArtifactIdentity(baseDir: string, name: string, identity: string): void {
   const records = join(baseDir, "records");
   mkdirSync(records, { recursive: true });
-  try { closeSync(openSync(join(records, `current.json@${identity}`), "wx")); }
+  try { closeSync(openSync(join(records, `${name}@${identity}`), "wx")); }
   catch (error) { if (errorCode(error) !== "EEXIST") throw error; }
+}
+
+function recordArtifactIdentityQuietly(baseDir: string, name: string, identity: string): boolean {
+  try {
+    recordArtifactIdentity(baseDir, name, identity);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function unlinkArtifactRecordQuietly(baseDir: string, name: string, identity: string): void {
+  try { unlinkSync(join(baseDir, "records", `${name}@${identity}`)); }
+  catch { /* Already removed or inaccessible. */ }
+}
+
+function pruneSupersededPointerRecords(baseDir: string, activeIdentity: string): void {
+  const records = join(baseDir, "records");
+  const keep = `current.json@${activeIdentity}`;
+  let entries: string[];
+  try { entries = readdirSync(records); }
+  catch { return; }
+  for (const entry of entries) {
+    if (!entry.startsWith("current.json@") || entry === keep) continue;
+    const recordPath = join(records, entry);
+    try {
+      if (lstatSync(recordPath).isFile()) unlinkSync(recordPath);
+    } catch { /* Best-effort housekeeping after publish. */ }
+  }
 }
 
 function pointerProven(baseDir: string, current: string): boolean {
@@ -464,7 +535,7 @@ function pointerProven(baseDir: string, current: string): boolean {
   return identity !== undefined && existsFile(join(baseDir, "records", `current.json@${identity}`));
 }
 
-/** Unlinks a file this process created in this run, while it is still that file. */
+/** Unlinks a file this process created, while it is still that exact file. */
 function removeCreatedFile(path: string, identity: string | undefined): boolean {
   if (identity === undefined || creationIdentity(path) !== identity) return pathState(path) === "absent";
   try { unlinkSync(path); return true; }
@@ -509,9 +580,9 @@ export interface CodeGraphBaseRefreshOptions {
   readHead?: (root: string) => string | undefined;
   /** Writes a consistent copy of `source` to `target`; `snapshotCodeGraphIndex` unless injected. */
   snapshot?: (source: string, target: string) => void;
-  /** The clock of `createdAt` and of the unreferenced-snapshot report. */
+  /** The clock of `createdAt` and of the unreferenced-snapshot age check. */
   now?: () => number;
-  /** Receives each path the refresh leaves in place for hand cleanup. */
+  /** Receives each unproven path the refresh leaves in place for hand cleanup. */
   report?: (kept: CodeGraphKeptPathV1) => void;
 }
 
@@ -543,7 +614,7 @@ function refreshCodeGraphBaseUnchecked(root: string, options: CodeGraphBaseRefre
   const published = readBasePointer(baseDir);
   if (published?.headSha === headAtStart && existsFile(join(baseDir, published.snapshot))) {
     reportStaleRefreshLock(join(baseDir, "refresh.lock"), report);
-    reportUnreferencedSnapshots(baseDir, published.snapshot, now(), report);
+    reapOrReportUnreferencedSnapshots(baseDir, published.snapshot, now(), report);
     return "current";
   }
 
@@ -563,9 +634,14 @@ function refreshCodeGraphBaseUnchecked(root: string, options: CodeGraphBaseRefre
     const snapshot = `base-${randomUUID()}.db`;
     const target = join(baseDir, snapshot);
     let written: string | undefined;
+    let recordedSnapshot = false;
     // An unpublished snapshot is removed only while it is still the file this refresh wrote.
     const discard = () => {
-      if (!removeCreatedFile(target, written)) report({ path: target, kind: "snapshot-not-removed", cleanup: KEPT_CLEANUP["snapshot-not-removed"] });
+      if (removeCreatedFile(target, written)) {
+        if (recordedSnapshot && written !== undefined) unlinkArtifactRecordQuietly(baseDir, snapshot, written);
+      } else {
+        report({ path: target, kind: "snapshot-not-removed", cleanup: KEPT_CLEANUP["snapshot-not-removed"] });
+      }
     };
     try {
       const headBefore = head(root);
@@ -580,6 +656,10 @@ function refreshCodeGraphBaseUnchecked(root: string, options: CodeGraphBaseRefre
         report({ path: current, kind: "unproven-pointer", cleanup: KEPT_CLEANUP["unproven-pointer"] });
         discard();
         return "skipped-unproven";
+      }
+      if (written !== undefined) {
+        recordArtifactIdentity(baseDir, snapshot, written);
+        recordedSnapshot = true;
       }
       const pointer: CodeGraphBasePointerV1 = {
         schemaVersion: CODEGRAPH_BASE_SCHEMA,
@@ -596,7 +676,7 @@ function refreshCodeGraphBaseUnchecked(root: string, options: CodeGraphBaseRefre
     } finally {
       session.close();
     }
-    reportUnreferencedSnapshots(baseDir, snapshot, now(), report);
+    reapOrReportUnreferencedSnapshots(baseDir, snapshot, now(), report);
     return "published";
   } finally {
     releasePidLock(lock, acquired.identity, report);
@@ -698,7 +778,8 @@ function releasePidLock(path: string, identity: string | undefined, report: (kep
 /**
  * Writes `current.json` through a temporary file, records its creation identity before publishing
  * it via rename (so a crash right after rename never strands future refreshes at `skipped-unproven`),
- * and reports the temporary path if cleanup after an error cannot remove it.
+ * prunes superseded `current.json@*` records after rename, and reports the temporary path if cleanup
+ * after an error cannot remove it.
  */
 export function publishBasePointer(
   baseDir: string,
@@ -714,9 +795,10 @@ export function publishBasePointer(
     try { writeSync(fd, content); }
     finally { closeSync(fd); }
     if (identity === undefined) throw new Error("pointer temp has no creation identity");
-    recordPointerIdentity(baseDir, identity);
+    recordArtifactIdentity(baseDir, "current.json", identity);
     beforeRename?.(temp);
     renameSync(temp, path);
+    pruneSupersededPointerRecords(baseDir, identity);
   } catch (error) {
     if (!removeCreatedFile(temp, identity)) {
       report({ path: temp, kind: "pointer-temp-not-removed", cleanup: KEPT_CLEANUP["pointer-temp-not-removed"] });
@@ -726,16 +808,34 @@ export function publishBasePointer(
 }
 
 /**
- * Reports the `base-*.db` files of this version's directory that `current.json` does not name and
- * that are older than `SNAPSHOT_REPORT_AGE_MS`. archctx never deletes a snapshot an earlier process
- * wrote; these are left for hand cleanup.
+ * Sweeps `base-*.db` files of this version's directory that `current.json` does not name and that
+ * are older than `SNAPSHOT_REPORT_AGE_MS`. Snapshots whose creation identity matches a provenance
+ * record in `records/` are unlinked automatically along with their record (ADR-0059 S0); unproven
+ * files stay in place and are reported for hand cleanup.
  */
-function reportUnreferencedSnapshots(baseDir: string, current: string, now: number, report: (kept: CodeGraphKeptPathV1) => void): void {
-  for (const name of readdirSync(baseDir)) {
+function reapOrReportUnreferencedSnapshots(baseDir: string, current: string, now: number, report: (kept: CodeGraphKeptPathV1) => void): void {
+  const uid = process.getuid ? BigInt(process.getuid()) : undefined;
+  let names: string[];
+  try { names = readdirSync(baseDir); }
+  catch { return; }
+  for (const name of names) {
     if (name === current || !SNAPSHOT_NAME.test(name)) continue;
     const path = join(baseDir, name);
     try {
-      if (now - statSync(path).mtimeMs >= SNAPSHOT_REPORT_AGE_MS) report({ path, kind: "unreferenced-snapshot", cleanup: KEPT_CLEANUP["unreferenced-snapshot"] });
+      const stat = lstatSync(path, { bigint: true });
+      if (now - statSync(path).mtimeMs < SNAPSHOT_REPORT_AGE_MS) continue;
+      const identity = stat.isFile() ? creationIdentity(path) : undefined;
+      if (
+        stat.isFile()
+        && identity !== undefined
+        && (uid === undefined || stat.uid === uid)
+        && existsFile(join(baseDir, "records", `${name}@${identity}`))
+        && removeCreatedFile(path, identity)
+      ) {
+        unlinkArtifactRecordQuietly(baseDir, name, identity);
+        continue;
+      }
+      report({ path, kind: "unreferenced-snapshot", cleanup: KEPT_CLEANUP["unreferenced-snapshot"] });
     } catch {
       // Gone since the listing.
     }
