@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { REF_IMPACT_BATCH_REQUEST_SCHEMA_VERSION, type NativeContextModel, type NativeContextSnapshot } from "@archcontext/contracts";
 import * as nativeContext from "../src/native-context";
 import { computeRefImpact, countImpactLines, diffImpactLines, IMPACT_LIMITS, parseImpactHunks, parseImpactNumstat, readRefImpact, readRefImpactBatch, type RefImpactFacts } from "../src/ref-impact";
+import { preloadCodeFactsGrammars } from "@archcontext/local-runtime/builtin-code-facts";
 import { createNativeFixture, commitFixture, fixtureGit, fixtureModel, writeFixtureFile, SELECTOR } from "./fixtures/native-context/fixture";
 
 test("batch impact loads the worktree once and validates all path sets before reading", () => {
@@ -66,7 +67,10 @@ const change = { path: "src/worker.ts", added: 1, deleted: 1, hunks: [{ baseStar
 const facts = (status: "resolved" | "unresolved" = "resolved"): RefImpactFacts => ({ commitSha: "a".repeat(40), treeOid: "b".repeat(40), selectors: [{ ...SELECTOR, status, ...(status === "resolved" ? { ranges: [{ path: "src/worker.ts", startLine: 2, endLine: 8 }] } : {}) }] } as RefImpactFacts);
 
 describe("stateless ref impact", () => {
-  test("reads immutable refs and deletion owners without altering HEAD, index or dirty files", () => {
+  test("reads immutable refs and deletion owners without altering HEAD, index or dirty files", async () => {
+    // Builtin ref facts stream missing blobs only through loaded grammars, a process-wide state
+    // other test files may already have set; preload so the outcome does not depend on file order.
+    await preloadCodeFactsGrammars();
     const fixture = createNativeFixture();
     try {
       writeFixtureFile(fixture.root, "src/worker.ts", "const first = 1;\nconst second = 2;\n");
@@ -80,7 +84,11 @@ describe("stateless ref impact", () => {
       const result = readRefImpact(fixture.root, { base, head });
       expect(result.changedPaths.find(row => row.path === "src/worker.ts")).toMatchObject({ added: 2, deleted: 1, owners: ["component.demo.worker"] });
       expect(result.changedPaths.find(row => row.path === "src/deleted.ts")).toMatchObject({ added: 0, deleted: 1, baseOwners: ["capability.demo.feature"] });
-      expect(result.touchedFlowSteps).toEqual({ status: "unknown", reasonCodes: ["ref-code-facts-unavailable"], items: null });
+      expect(result.touchedFlowSteps).toEqual({ status: "unknown", reasonCodes: ["selector-evidence-unavailable"], items: [
+        { flowId: "flow.demo.primary", stepId: "request", outcomeId: null, reasonCodes: ["selector-evidence-unavailable"] },
+        { flowId: "flow.demo.primary", stepId: "failed", outcomeId: "failed", reasonCodes: ["selector-evidence-unavailable"] },
+        { flowId: "flow.demo.primary", stepId: "ok", outcomeId: "ok", reasonCodes: ["selector-evidence-unavailable"] }
+      ] });
       expect(result.dependents).toContainEqual({ nodeId: "interface.demo.resource", touchedNodeId: "component.demo.worker", relationIds: ["relation.demo.call"] });
       expect(JSON.stringify(result)).toBe(JSON.stringify(readRefImpact(fixture.root, { base, head })));
       writeFixtureFile(fixture.root, ".gitattributes", "*.ts -diff\n");
