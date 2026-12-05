@@ -213,11 +213,43 @@ describe("single-source TypeBox schema registry", () => {
               }
             }
           ],
-          suppressed: []
+          suppressed: [],
+          limits: {
+            maxRecommendationsPerRun: 25,
+            candidateCount: 32,
+            keptCandidateCount: 25,
+            omittedCandidateCount: 7,
+            evidenceSampleLimit: 20,
+            maxEvidenceSampleLimit: 20
+          }
         } as Json,
         { resolveSchema }
       ).issues
     ).toEqual([]);
+
+    expect(
+      validateJsonSchema(
+        CONTRACT_SCHEMA_REGISTRY["schemas/runtime/refactor-scan-v2.schema.json"] as any,
+        {
+          schemaVersion: "archcontext.refactor-scan/v2",
+          scope: { kind: "repository" },
+          headSha: zeroSha,
+          snapshotDigest: zeroDigest,
+          coverage: { imports: "complete", gitHistory: "complete", reasonCodes: [] },
+          findings: [],
+          suppressed: [],
+          limits: {
+            maxRecommendationsPerRun: 25,
+            candidateCount: 32,
+            keptCandidateCount: 25,
+            omittedCandidateCount: -1,
+            evidenceSampleLimit: 20,
+            maxEvidenceSampleLimit: 20
+          }
+        } as Json,
+        { resolveSchema }
+      ).valid
+    ).toBe(false);
 
     expect(
       validateJsonSchema(
