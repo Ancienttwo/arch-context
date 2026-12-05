@@ -18,13 +18,15 @@
     "./descriptor-write": "./descriptor-write/src/index.ts",
     "./runtime-state-paths": "./runtime-state-paths/src/index.ts",
     "./projection-paths": "./projection-paths/src/index.ts",
-    "./search-tokenizer": "./search-tokenizer/src/index.ts"
+    "./search-tokenizer": "./search-tokenizer/src/index.ts",
+    "./code-facts-extractor": "./code-facts-extractor/src/index.ts"
   },
   "dependencies": {
     "@archcontext/contracts": "workspace:*",
     "@archcontext/core": "workspace:*",
     "@colbymchenry/codegraph": "1.6.4",
     "@node-rs/jieba": "^2.0.1",
+    "@vscode/tree-sitter-wasm": "0.3.1",
     "koffi": "3.1.6"
   }
 }
