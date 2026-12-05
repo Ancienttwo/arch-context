@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import type { CodeFactsLanguageV1 } from "./types";
+import { CODE_FACTS_LANGUAGES, type CodeFactsLanguageV1 } from "./types";
 
 export interface SyntaxPoint {
   readonly row: number;
@@ -71,7 +71,9 @@ const LANGUAGE_TO_WASM_FILE: Readonly<Record<CodeFactsLanguageV1, string>> = Obj
 const requireFromHere = createRequire(import.meta.url);
 
 let runtimePromise: Promise<{ module: WasmTreeSitterModule; wasmDir: string }> | undefined;
+let resolvedModule: WasmTreeSitterModule | undefined;
 const languageCache = new Map<CodeFactsLanguageV1, Promise<unknown>>();
+const resolvedGrammars = new Map<CodeFactsLanguageV1, unknown>();
 
 export class TreeSitterWasmIntegrityError extends Error {
   constructor(message: string) {
@@ -105,9 +107,11 @@ async function ensureRuntime(): Promise<{ module: WasmTreeSitterModule; wasmDir:
       await mod.Parser.init({
         locateFile: (scriptName: string) => join(wasmDir, scriptName)
       });
+      resolvedModule = mod;
       return { module: mod, wasmDir };
     })().catch((error) => {
       runtimePromise = undefined;
+      resolvedModule = undefined;
       throw error;
     });
   }
@@ -121,14 +125,33 @@ async function loadGrammar(language: CodeFactsLanguageV1): Promise<unknown> {
       const { module, wasmDir } = await ensureRuntime();
       const filename = LANGUAGE_TO_WASM_FILE[language];
       const wasmBytes = verifyAndReadArtifact(wasmDir, filename);
-      return module.Language.load(wasmBytes);
+      const grammar = await module.Language.load(wasmBytes);
+      resolvedGrammars.set(language, grammar);
+      return grammar;
     })().catch((error) => {
       languageCache.delete(language);
+      resolvedGrammars.delete(language);
       throw error;
     });
     languageCache.set(language, cached);
   }
   return cached;
+}
+
+/**
+ * Preloads and SHA-256 verifies the `web-tree-sitter` runtime and requested language grammars so
+ * subsequent `withParsedSyntaxTreeSync` / `extractBlobFactsForLanguageSync` calls execute
+ * synchronously with zero async overhead.
+ */
+export async function preloadCodeFactsGrammars(
+  languages: readonly CodeFactsLanguageV1[] = CODE_FACTS_LANGUAGES
+): Promise<void> {
+  await ensureRuntime();
+  await Promise.all(languages.map((language) => loadGrammar(language)));
+}
+
+export function isCodeFactsGrammarLoaded(language: CodeFactsLanguageV1): boolean {
+  return resolvedModule !== undefined && resolvedGrammars.has(language);
 }
 
 /**
@@ -141,6 +164,33 @@ export async function withParsedSyntaxTree<T>(
   visit: (root: SyntaxNode) => T
 ): Promise<T> {
   const [{ module }, grammar] = await Promise.all([ensureRuntime(), loadGrammar(language)]);
+  return runParserVisit(module, grammar, language, sourceText, visit);
+}
+
+/**
+ * Synchronous counterpart to `withParsedSyntaxTree` once `preloadCodeFactsGrammars` (or an earlier
+ * parse of `language`) has completed in the current process.
+ */
+export function withParsedSyntaxTreeSync<T>(
+  language: CodeFactsLanguageV1,
+  sourceText: string,
+  visit: (root: SyntaxNode) => T
+): T {
+  const module = resolvedModule;
+  const grammar = resolvedGrammars.get(language);
+  if (!module || !grammar) {
+    throw new Error(`Tree-sitter WASM grammar for ${language} is not preloaded; call preloadCodeFactsGrammars() first.`);
+  }
+  return runParserVisit(module, grammar, language, sourceText, visit);
+}
+
+function runParserVisit<T>(
+  module: WasmTreeSitterModule,
+  grammar: unknown,
+  language: CodeFactsLanguageV1,
+  sourceText: string,
+  visit: (root: SyntaxNode) => T
+): T {
   const parser = new module.Parser();
   let tree: SyntaxTree | null = null;
   try {

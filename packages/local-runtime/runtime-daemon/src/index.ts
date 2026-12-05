@@ -32,6 +32,7 @@ import {
   type RepositorySnapshot,
   type WorkspaceRef
 } from "@archcontext/contracts";
+import { BuiltinCodeFactsAdapter, resolveCodeFactsProviderId } from "@archcontext/local-runtime/builtin-code-facts";
 import {
   CodeGraphAdapter,
   CodeGraphSdkProvider,
@@ -174,7 +175,7 @@ export interface RuntimeCompositionReport {
   mode: RuntimeCompositionMode;
   productionSafe: boolean;
   adapters: {
-    codeFacts: "codegraph-cli" | "injected";
+    codeFacts: "builtin" | "codegraph-cli" | "injected";
     codeGraphProviderFactory: "codegraph-cli" | "injected";
     modelStore: "yaml" | "injected";
     localStore: "sqlite" | "injected";
@@ -219,7 +220,11 @@ export class ArchctxDaemon implements LocalRuntimeClient {
   constructor(deps: RuntimeDeps = {}, options: RuntimeConstructionOptions = {}) {
     try {
       if (options.compositionMode === "production") assertProductionRuntimeDeps(deps);
-      this.codeFacts = deps.codeFacts ?? new CodeGraphAdapter(new CodeGraphSdkProvider());
+      this.codeFacts = deps.codeFacts ?? (
+        resolveCodeFactsProviderId() === "builtin"
+          ? new BuiltinCodeFactsAdapter()
+          : new CodeGraphAdapter(new CodeGraphSdkProvider())
+      );
       this.codeGraphProviderFactory = deps.codeGraphProviderFactory ?? (() => new CodeGraphSdkProvider());
       this.modelStore = deps.modelStore ?? new YamlModelStore();
       this.localStore = deps.localStore ?? new SqliteLocalStore(deps.localStorePath ?? defaultLocalStorePath());
@@ -902,7 +907,11 @@ function runtimeCompositionReport(deps: RuntimeDeps, mode: RuntimeCompositionMod
     mode,
     productionSafe: blocked.length === 0,
     adapters: {
-      codeFacts: deps.codeFacts ? "injected" : "codegraph-cli",
+      codeFacts: deps.codeFacts
+        ? "injected"
+        : resolveCodeFactsProviderId() === "builtin"
+          ? "builtin"
+          : "codegraph-cli",
       codeGraphProviderFactory: deps.codeGraphProviderFactory ? "injected" : "codegraph-cli",
       modelStore: deps.modelStore ? "injected" : "yaml",
       localStore: deps.localStore ? "injected" : "sqlite",

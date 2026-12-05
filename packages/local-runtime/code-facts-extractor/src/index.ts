@@ -18,9 +18,12 @@ import {
 } from "./types";
 import {
   countSyntaxErrors,
+  isCodeFactsGrammarLoaded,
   PINNED_WASM_ARTIFACT_DIGESTS,
+  preloadCodeFactsGrammars,
   TreeSitterWasmIntegrityError,
   withParsedSyntaxTree,
+  withParsedSyntaxTreeSync,
   type SyntaxNode
 } from "./wasm-runtime";
 
@@ -33,9 +36,11 @@ export {
   PINNED_WASM_ARTIFACT_DIGESTS,
   TreeSitterWasmIntegrityError,
   countSourceLines,
+  isCodeFactsGrammarLoaded,
   languageForPath,
   measureSourceBlob,
   oversizeSourceStamp,
+  preloadCodeFactsGrammars,
   supportsPath,
   type CodeFactsDeclarationKindV1,
   type CodeFactsLanguageV1,
@@ -62,6 +67,45 @@ function dispatchLanguageExtractor(language: CodeFactsLanguageV1, root: SyntaxNo
   }
 }
 
+function buildOversizeBlobFacts(
+  language: CodeFactsLanguageV1,
+  measured: SourceHashMeasurementV1
+): ExtractedBlobFactsV1 {
+  return {
+    blobSha256: measured.blobSha256,
+    language,
+    extractorVersion: EXTRACTION_VERSION,
+    byteLength: measured.byteLength,
+    lineCount: measured.lineCount,
+    oversize: true,
+    parseErrors: 0,
+    declarations: [],
+    imports: [],
+    occurrences: []
+  };
+}
+
+function buildParsedBlobFacts(
+  language: CodeFactsLanguageV1,
+  measured: SourceHashMeasurementV1,
+  root: SyntaxNode
+): ExtractedBlobFactsV1 {
+  const parseErrors = countSyntaxErrors(root);
+  const extracted = dispatchLanguageExtractor(language, root);
+  return {
+    blobSha256: measured.blobSha256,
+    language,
+    extractorVersion: EXTRACTION_VERSION,
+    byteLength: measured.byteLength,
+    lineCount: measured.lineCount,
+    oversize: false,
+    parseErrors,
+    declarations: extracted.declarations,
+    imports: extracted.imports,
+    occurrences: extracted.occurrences
+  };
+}
+
 /**
  * Extracts deterministic content-addressed L1 code facts for `(language, source)` using the pinned
  * `web-tree-sitter` WASM grammar bundle (ADR-0059 §4).
@@ -76,37 +120,24 @@ export async function extractBlobFactsForLanguage(
 ): Promise<ExtractedBlobFactsV1> {
   const measured = measureSourceBlob(source);
   if (measured.oversize || measured.utf8Text === null) {
-    return {
-      blobSha256: measured.blobSha256,
-      language,
-      extractorVersion: EXTRACTION_VERSION,
-      byteLength: measured.byteLength,
-      lineCount: measured.lineCount,
-      oversize: true,
-      parseErrors: 0,
-      declarations: [],
-      imports: [],
-      occurrences: []
-    };
+    return buildOversizeBlobFacts(language, measured);
   }
-
   const utf8Text = measured.utf8Text;
-  return withParsedSyntaxTree(language, utf8Text, (root) => {
-    const parseErrors = countSyntaxErrors(root);
-    const extracted = dispatchLanguageExtractor(language, root);
-    return {
-      blobSha256: measured.blobSha256,
-      language,
-      extractorVersion: EXTRACTION_VERSION,
-      byteLength: measured.byteLength,
-      lineCount: measured.lineCount,
-      oversize: false,
-      parseErrors,
-      declarations: extracted.declarations,
-      imports: extracted.imports,
-      occurrences: extracted.occurrences
-    };
-  });
+  return withParsedSyntaxTree(language, utf8Text, (root) => buildParsedBlobFacts(language, measured, root));
+}
+
+/**
+ * Synchronous extraction for preloaded grammars (`preloadCodeFactsGrammars`).
+ */
+export function extractBlobFactsForLanguageSync(
+  language: CodeFactsLanguageV1,
+  source: string | Uint8Array
+): ExtractedBlobFactsV1 {
+  const measured = measureSourceBlob(source);
+  if (measured.oversize || measured.utf8Text === null) {
+    return buildOversizeBlobFacts(language, measured);
+  }
+  return withParsedSyntaxTreeSync(language, measured.utf8Text, (root) => buildParsedBlobFacts(language, measured, root));
 }
 
 /**
@@ -123,6 +154,15 @@ export async function extractFactsFromSource(
   return extractBlobFactsForLanguage(language, source);
 }
 
+export function extractFactsFromSourceSync(
+  filePath: string,
+  source: string | Uint8Array
+): ExtractedBlobFactsV1 | undefined {
+  const language = languageForPath(filePath);
+  if (!language) return undefined;
+  return extractBlobFactsForLanguageSync(language, source);
+}
+
 /**
  * Stateless declaration-only helper matching `CodeGraphSymbolReader.declarationsInSource` (#298).
  * Returns `undefined` when `filePath` is unsupported or `oversize`.
@@ -132,6 +172,15 @@ export async function extractDeclarationsInSource(
   source: string | Uint8Array
 ): Promise<ExtractedDeclarationFactV1[] | undefined> {
   const facts = await extractFactsFromSource(filePath, source);
+  if (!facts || facts.oversize) return undefined;
+  return facts.declarations;
+}
+
+export function extractDeclarationsInSourceSync(
+  filePath: string,
+  source: string | Uint8Array
+): ExtractedDeclarationFactV1[] | undefined {
+  const facts = extractFactsFromSourceSync(filePath, source);
   if (!facts || facts.oversize) return undefined;
   return facts.declarations;
 }
