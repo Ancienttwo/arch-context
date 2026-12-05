@@ -59,19 +59,23 @@ and the command answers `index-missing` as without a seed, when:
 - the staged sync fails or exceeds its deadline, or the staged index is not fresh, for example after
   a same-size edit that kept its mtime.
 
-A retry starts again from the base; no partial seed is reused. archctx removes only what it created
-in the same run. A `.codegraph-seed-*` folder left by a crash stays: the next `archctx sync` lists
-it in `codeGraphKept`, and you delete it by hand once no archctx or codegraph process is using the
-worktree.
+A retry starts again from the base; no partial seed is reused. If a seed is killed (`SIGKILL` or
+timeout) before cleanup, the next seed/sync sweep automatically reaps `.codegraph-seed-*` folders
+whose owner PID and `codegraph.lock` are no longer live, provided the folder's creation identity
+matches its `records/` marker and it holds only regular user-owned CodeGraph staging files. Any
+unproven or modified `.codegraph-seed-*` folder stays and is listed in `codeGraphKept` for hand
+cleanup.
 
 The base lives in `<git-common-dir>/archcontext/codegraph/<CodeGraph version>/`:
 
 - `current.json` names the published snapshot and the `HEAD` it was taken at.
 - `base-<uuid>.db` files are snapshots. A published one is never rewritten.
 - `refresh.lock` serializes refreshers.
-- `records/` holds one empty `current.json@<identity>` file per publish, never deleted. archctx
-  replaces `current.json` only when its creation identity (device, inode, birth time) has a record,
-  so a restored or re-created `current.json` stays in place.
+- `records/` holds creation-identity markers (`<name>@<identity>`) for `current.json`, published
+  `base-<uuid>.db` snapshots, and active `.codegraph-seed-*` folders. Superseded
+  `current.json@<identity>` markers are pruned after rename; archctx replaces `current.json` only
+  when its creation identity (device, inode, birth time) has a record, so a restored or re-created
+  `current.json` stays in place.
 
 Only the primary checkout publishes, after its own successful sync, when there is no base or it
 names another `HEAD`. `archctx sync` in the primary checkout is the explicit command that creates or
@@ -87,9 +91,9 @@ base is already `current`.
 
 The snapshot is `VACUUM INTO` on a read-only handle (the ADR-0058 exception). It is published only
 when no provider build ran during it and neither the index revision nor `HEAD` moved; otherwise it
-is discarded. Unreferenced snapshots older than ten minutes are listed in `codeGraphKept`; delete
-them by hand, as archctx never deletes a snapshot an earlier run wrote. Record files accumulate in
-`records/` and may be deleted by hand together with the whole base directory.
+is discarded. Unreferenced snapshots older than ten minutes whose creation identity matches a `records/` marker
+are reaped automatically along with their marker ([ADR-0059](../adr/ADR-0059-builtin-blob-code-facts-engine.md)
+Slice S0); unproven snapshots stay untouched and are listed in `codeGraphKept` for hand cleanup.
 
 With no base published, a sync-owning command keeps the `index-missing` answer, whose message names
 `archctx sync` in the primary checkout. While the first base is still being written, it returns

@@ -483,4 +483,170 @@ describe("v2 Stage 5 pure-Git refactor radar (#636, #637, #638, #643)", () => {
       { kind: "path", target: "src/B/INTERNAL.ts", required: true, status: "uncheckable" }
     ]);
   }, 120_000);
+
+  test("V2 scan filters non-V2 observations before the 25 cap, reports limits on truncation, and keeps decide consistent (#659)", async () => {
+    const root = makeTempDir("archctx-stage5-cap-659-");
+    mkdirSync(join(root, "src/caller"), { recursive: true });
+    writeFileSync(join(root, ".gitignore"), ".codegraph/\n", "utf8");
+
+    const targetCount = 27;
+    const callerImports: string[] = [];
+    const callerCalls: string[] = [];
+    for (let i = 1; i <= targetCount; i += 1) {
+      const slug = `t${String(i).padStart(2, "0")}`;
+      mkdirSync(join(root, `src/${slug}`), { recursive: true });
+      writeFileSync(join(root, `src/${slug}/index.ts`), `export function entry_${slug}() { return ${i}; }\n`, "utf8");
+      writeFileSync(join(root, `src/${slug}/internal.ts`), `export function hidden_${slug}() { return ${i}; }\n`, "utf8");
+      callerImports.push(`import { hidden_${slug} } from "../${slug}/internal";`);
+      callerCalls.push(`hidden_${slug}()`);
+    }
+    writeFileSync(
+      join(root, "src/caller/entry.ts"),
+      `${callerImports.join("\n")}\nexport function runCaller() { return ${callerCalls.join(" + ")}; }\n`,
+      "utf8"
+    );
+
+    initializeArchContextModel(root, "Stage 5 Cap 659 App");
+    const nodesDir = join(root, ".archcontext/model/nodes");
+    rmSync(join(nodesDir, "capability.architecture.context.yaml"), { force: true });
+    writeFileSync(join(nodesDir, "capability.caller.yaml"), capabilityYaml("capability.caller", ["src/caller/**"]), "utf8");
+
+    // 28 undeclared-footprint nodes whose ids sort ahead of targets — previously these took all 25 cap slots.
+    for (let i = 1; i <= 28; i += 1) {
+      const id = `capability.aaa_${String(i).padStart(2, "0")}`;
+      writeFileSync(
+        join(nodesDir, `${id}.yaml`),
+        stableYaml({
+          schemaVersion: "archcontext.node/v2",
+          id,
+          kind: "capability",
+          name: id,
+          status: "active",
+          summary: "Unfootprinted capability."
+        }),
+        "utf8"
+      );
+    }
+
+    for (let i = 1; i <= targetCount; i += 1) {
+      const slug = `t${String(i).padStart(2, "0")}`;
+      const id = `capability.target_${String(i).padStart(2, "0")}`;
+      writeFileSync(
+        join(nodesDir, `${id}.yaml`),
+        capabilityYaml(id, [`src/${slug}/**`], {
+          entrypoints: [{
+            id: `entrypoint.${slug}`,
+            path: `src/${slug}/index.ts`,
+            symbols: [{
+              name: `entry_${slug}`,
+              sinks: [{ id: `sink.${slug}`, path: `src/${slug}/internal.ts`, symbol: `hidden_${slug}` }]
+            }]
+          }]
+        }),
+        "utf8"
+      );
+    }
+
+    git(root, "init", "-q");
+    git(root, "add", "-A");
+    git(root, "commit", "-qm", "28 unfootprinted + 27 entrypoint-bypass targets");
+    indexCodeGraph(root);
+
+    // 1. Repo-scope scan applies V2 filter before cap: 27 V2 candidates -> 25 kept, 2 omitted.
+    const repoScanEnv = await runCli("scan", ["--json"], root);
+    expect(repoScanEnv.ok, JSON.stringify(repoScanEnv)).toBe(true);
+    const repoScan = repoScanEnv.data as RefactorScanV2;
+    expect(publishedSchemaIssues("runtime/refactor-scan-v2.schema.json", repoScan)).toEqual([]);
+    expect(repoScan.findings).toHaveLength(25);
+    expect(repoScan.findings.every((f) => f.detector === "entrypoint-bypass")).toBe(true);
+    expect(repoScan.limits).toEqual({
+      maxRecommendationsPerRun: 25,
+      candidateCount: 27,
+      keptCandidateCount: 25,
+      omittedCandidateCount: 2,
+      evidenceSampleLimit: 20,
+      maxEvidenceSampleLimit: 20
+    });
+
+    // 2. Locate an omitted target via path-scope scan; verify decide show & waive work against repo baseline.
+    const visibleTargets = new Set(repoScan.findings.flatMap((f) => f.affectedNodeIds));
+    const omittedIndex = Array.from({ length: targetCount }, (_, idx) => idx + 1)
+      .find((i) => !visibleTargets.has(`capability.target_${String(i).padStart(2, "0")}`))!;
+    expect(omittedIndex).toBeDefined();
+    const omittedSlug = `t${String(omittedIndex).padStart(2, "0")}`;
+
+    const pathScanEnv = await runCli("scan", [
+      "--scope", "paths",
+      "--path", "src/caller/entry.ts",
+      "--path", `src/${omittedSlug}/internal.ts`,
+      "--json"
+    ], root);
+    expect(pathScanEnv.ok, JSON.stringify(pathScanEnv)).toBe(true);
+    const pathScan = pathScanEnv.data as RefactorScanV2;
+    expect(pathScan.findings).toHaveLength(1);
+    expect(pathScan.limits).toEqual({
+      maxRecommendationsPerRun: 25,
+      candidateCount: 1,
+      keptCandidateCount: 1,
+      omittedCandidateCount: 0,
+      evidenceSampleLimit: 20,
+      maxEvidenceSampleLimit: 20
+    });
+    const omittedFinding = pathScan.findings[0]!;
+
+    const showOmitted = await runCli("decide", ["show", omittedFinding.recommendationId, "--json"], root);
+    expect(showOmitted.ok, JSON.stringify(showOmitted)).toBe(true);
+    expect((showOmitted.data as { finding: { recommendationId: string; fingerprint: string } | null }).finding).toMatchObject({
+      recommendationId: omittedFinding.recommendationId,
+      fingerprint: omittedFinding.fingerprint
+    });
+
+    const waiveOmitted = await runCli("decide", [
+      "waive",
+      omittedFinding.recommendationId,
+      "--reason",
+      "Waive omitted repo-scope bypass"
+    ], root);
+    expect(waiveOmitted.ok, JSON.stringify(waiveOmitted)).toBe(true);
+    expect((waiveOmitted.data as { decision: RefactorDecisionV1 }).decision.scope).toEqual({ kind: "repository" });
+
+    // 3. After waiving the omitted finding, the other previously omitted finding surfaces and omittedCandidateCount drops to 1.
+    const afterOneWaive = (await runCli("scan", ["--json"], root)).data as RefactorScanV2;
+    expect(afterOneWaive.findings).toHaveLength(25);
+    expect(afterOneWaive.suppressed).toEqual([
+      expect.objectContaining({ recommendationId: omittedFinding.recommendationId, decisionStatus: "waived" })
+    ]);
+    expect(afterOneWaive.limits).toMatchObject({
+      maxRecommendationsPerRun: 25,
+      candidateCount: 27,
+      keptCandidateCount: 25,
+      omittedCandidateCount: 1
+    });
+
+    // 4. Waive 25 more so 26 are waived and 1 blocking finding remains: suppressed waivers do not consume cap slots.
+    const toWaive = afterOneWaive.findings.slice(0, 25);
+    for (const finding of toWaive) {
+      const res = await runCli("decide", ["waive", finding.recommendationId, "--reason", "Batch waiver"], root);
+      expect(res.ok, JSON.stringify(res)).toBe(true);
+    }
+
+    const finalScanEnv = await runCli("scan", ["--json"], root);
+    expect(finalScanEnv.ok, JSON.stringify(finalScanEnv)).toBe(true);
+    const finalScan = finalScanEnv.data as RefactorScanV2;
+    expect(publishedSchemaIssues("runtime/refactor-scan-v2.schema.json", finalScan)).toEqual([]);
+    expect(finalScan.findings).toHaveLength(1);
+    expect(finalScan.suppressed).toHaveLength(26);
+    expect(finalScan.limits).toEqual({
+      maxRecommendationsPerRun: 25,
+      candidateCount: 27,
+      keptCandidateCount: 1,
+      omittedCandidateCount: 0,
+      evidenceSampleLimit: 20,
+      maxEvidenceSampleLimit: 20
+    });
+
+    const lastFinding = finalScan.findings[0]!;
+    const acceptLast = await runCli("decide", ["accept", lastFinding.recommendationId, "--reason", "Fix final blocking bypass"], root);
+    expect(acceptLast.ok, JSON.stringify(acceptLast)).toBe(true);
+  }, 120_000);
 });

@@ -468,6 +468,44 @@
           }
         }
       }
+    },
+    "limits": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "maxRecommendationsPerRun",
+        "candidateCount",
+        "keptCandidateCount",
+        "omittedCandidateCount",
+        "evidenceSampleLimit",
+        "maxEvidenceSampleLimit"
+      ],
+      "properties": {
+        "maxRecommendationsPerRun": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "candidateCount": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "keptCandidateCount": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "omittedCandidateCount": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "evidenceSampleLimit": {
+          "minimum": 0,
+          "maximum": 20,
+          "type": "integer"
+        },
+        "maxEvidenceSampleLimit": {
+          "const": 20
+        }
+      }
     }
   },
   "$defs": {

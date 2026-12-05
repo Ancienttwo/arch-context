@@ -10,8 +10,10 @@ import {
   type EvidenceItemV2,
   type Json,
   type ModuleStatisticsSnapshotV1,
+  type PracticeRecommendationSchedulerPolicyV1,
   type RecommendationV3,
   type RefactorAssessmentV1,
+  type RefactorObservationKind,
   type RefactorProposalV1,
   type RefactorRequestV1
 } from "@archcontext/contracts";
@@ -73,6 +75,8 @@ export interface RefactorScanInputV1 {
   previousRecommendations: readonly RecommendationLedgerRecordV1[];
   decisions: RefactorDecisionSetV1;
   catalogDigest: string;
+  allowedObservationKinds?: readonly RefactorObservationKind[];
+  schedulerPolicy?: PracticeRecommendationSchedulerPolicyV1;
 }
 
 export interface RefactorScanResultV1 {
@@ -166,7 +170,9 @@ export function runRefactorScan(input: RefactorScanInputV1): RefactorScanResultV
       decisionSetDigest: input.decisions.digest,
       previousRecommendations: previousRecommendationsFromAuthority(input.previousRecommendations, input.decisions),
       catalogDigest: input.catalogDigest,
-      now: createdAt
+      now: createdAt,
+      ...(input.allowedObservationKinds !== undefined ? { allowedObservationKinds: input.allowedObservationKinds } : {}),
+      ...(input.schedulerPolicy !== undefined ? { schedulerPolicy: input.schedulerPolicy } : {})
     });
   } catch (error) {
     throw new RefactorScanError("AC_SCHEMA_INVALID", error instanceof Error ? error.message : String(error));
