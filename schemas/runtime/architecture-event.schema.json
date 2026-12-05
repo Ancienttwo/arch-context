@@ -186,7 +186,7 @@
         "kind": { "type": "string", "minLength": 1 },
         "strength": { "enum": ["heuristic", "declared", "observed", "verified"] },
         "polarity": { "enum": ["positive", "absence", "declaration"] },
-        "origin": { "enum": ["codegraph", "model-store-yaml", "checkpoint", "runtime-daemon", "user", "subagent", "external-doc"] },
+        "origin": { "enum": ["builtin", "codegraph", "model-store-yaml", "checkpoint", "runtime-daemon", "user", "subagent", "external-doc"] },
         "subject": { "type": "string", "minLength": 1 },
         "selector": {
           "type": "object",

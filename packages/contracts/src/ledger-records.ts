@@ -47,7 +47,7 @@ export type ArchitectureEventSource =
 
 export type EvidenceStrengthV2 = "heuristic" | "declared" | "observed" | "verified";
 export type EvidencePolarityV2 = "positive" | "absence" | "declaration";
-export type EvidenceOriginV2 = "codegraph" | "model-store-yaml" | "checkpoint" | "runtime-daemon" | "user" | "subagent" | "external-doc";
+export type EvidenceOriginV2 = "builtin" | "codegraph" | "model-store-yaml" | "checkpoint" | "runtime-daemon" | "user" | "subagent" | "external-doc";
 export type EvidenceCoverageLevelV2 = "complete" | "partial" | "unknown";
 export type EvidenceAuthorityEffect = "context-only" | "ranking" | "checkpoint-eligible" | "complete-eligible";
 export type ArchitectureSubjectSelectorKind =
