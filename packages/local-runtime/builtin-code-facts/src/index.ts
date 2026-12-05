@@ -37,6 +37,7 @@ export {
   prepareBuiltinProjectionCodeFacts,
   readManifestCodeFactsProvider,
   resolveEffectiveRepositoryProvider,
+  retiredCodeFactsProviderWarnings,
   runBuiltinIndexSeed,
   type BuiltinRepositoryCodeFactsOptions,
   type EffectiveRepositoryProviderOptions

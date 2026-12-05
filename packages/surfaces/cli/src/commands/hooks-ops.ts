@@ -10,7 +10,7 @@ import {
   type Json
 } from "@archcontext/contracts";
 import { manifestDecisionDiagnostics, repositoryFingerprint } from "@archcontext/core/architecture-domain";
-import { inspectBuiltinRepositoryCodeFacts } from "@archcontext/local-runtime/builtin-code-facts";
+import { inspectBuiltinRepositoryCodeFacts, retiredCodeFactsProviderWarnings } from "@archcontext/local-runtime/builtin-code-facts";
 import { localEgressStatus } from "@archcontext/local-runtime/egress";
 import { localEgressAdmission, withLocalEgress } from "@archcontext/local-runtime/egress-admission";
 import { findRepositoryRoot, readHeadSha } from "@archcontext/local-runtime/git-adapter";
@@ -235,8 +235,10 @@ export async function doctorReport(cwd: string, args: string[] = []) {
 /** Read-only manifest diagnostics shared with model validation. Does not start a runtime. */
 export function doctorManifest(root: string): { warnings: string[] } {
   const path = ".archcontext/manifest.yaml";
-  try { return { warnings: manifestDecisionDiagnostics([{ path, body: readFileSync(resolve(root, path), "utf8") }]) }; }
-  catch { return { warnings: [] }; }
+  let warnings: string[];
+  try { warnings = manifestDecisionDiagnostics([{ path, body: readFileSync(resolve(root, path), "utf8") }]); }
+  catch { warnings = []; }
+  return { warnings: [...warnings, ...retiredCodeFactsProviderWarnings(root)] };
 }
 
 type UpdateCheckStatus = "not-checked" | "current" | "update-available" | "latest-unavailable" | "compare-unavailable";

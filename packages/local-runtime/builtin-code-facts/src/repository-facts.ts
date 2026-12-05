@@ -84,6 +84,24 @@ function makeIssue(code: RepositoryCodeFactsIssueV1["code"]): RepositoryCodeFact
 }
 
 /**
+ * Doctor warnings for CodeGraph settings that ADR-0059 S5 retired: they are ignored, and the
+ * repository always reads the builtin store.
+ */
+export function retiredCodeFactsProviderWarnings(
+  root: string,
+  env: Record<string, string | undefined> = process.env
+): string[] {
+  const warnings: string[] = [];
+  if (env[ARCHCONTEXT_CODE_FACTS_PROVIDER_ENV]?.trim().toLowerCase() === "codegraph") {
+    warnings.push(`${ARCHCONTEXT_CODE_FACTS_PROVIDER_ENV}=codegraph is ignored: CodeGraph was retired (ADR-0059); code facts always come from the builtin store. Unset it and run archctx index seed.`);
+  }
+  if (readManifestCodeFactsProvider(root) === "codegraph") {
+    warnings.push(".archcontext/manifest.yaml codeFacts.provider: codegraph is ignored: CodeGraph was retired (ADR-0059); code facts always come from the builtin store. Remove it and run archctx index seed.");
+  }
+  return warnings;
+}
+
+/**
  * Reads explicit `codeFacts.provider` declared in `.archcontext/manifest.yaml`, if present.
  */
 export function readManifestCodeFactsProvider(root: string): CodeFactsProviderIdV1 | undefined {

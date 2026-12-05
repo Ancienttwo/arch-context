@@ -17,6 +17,7 @@ import {
   preloadCodeFactsGrammars,
   readBuiltinRefImpactFacts,
   readBuiltinRepositoryStructuralFacts,
+  retiredCodeFactsProviderWarnings,
   syncBuiltinTreeFacts,
   verifyBuiltinSymbolKillList
 } from "../src/index";
@@ -511,6 +512,22 @@ describe("ADR-0059 Slice S3 builtin code-facts overlay, L2 graph & CodeFactsPort
       expect(fromLinked.reader.declarationsNamed("alphaOnlyInMain")).toEqual([]);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("doctor warns that retired CodeGraph provider settings are ignored", () => {
+    const root = mkdtempSync(join(tmpdir(), "builtin-retired-provider-"));
+    try {
+      expect(retiredCodeFactsProviderWarnings(root, {})).toEqual([]);
+      writeFiles(root, { ".archcontext/manifest.yaml": "codeFacts:\n  provider: codegraph\n" });
+      const warnings = retiredCodeFactsProviderWarnings(root, { [ARCHCONTEXT_CODE_FACTS_PROVIDER_ENV]: "CodeGraph" });
+      expect(warnings).toHaveLength(2);
+      expect(warnings[0]).toContain(`${ARCHCONTEXT_CODE_FACTS_PROVIDER_ENV}=codegraph is ignored`);
+      expect(warnings[1]).toContain("codeFacts.provider: codegraph is ignored");
+      writeFiles(root, { ".archcontext/manifest.yaml": "codeFacts:\n  provider: builtin\n" });
+      expect(retiredCodeFactsProviderWarnings(root, { [ARCHCONTEXT_CODE_FACTS_PROVIDER_ENV]: "builtin" })).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });
