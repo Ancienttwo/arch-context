@@ -9,21 +9,15 @@ import {
   type ExtractedOccurrenceFactV1,
   type GitOidMappingV1
 } from "@archcontext/contracts";
-import { randomUUID } from "node:crypto";
 import {
-  chmodSync,
   closeSync,
   lstatSync,
-  mkdirSync,
   openSync,
-  readFileSync,
-  readSync,
-  rmSync,
-  statSync,
-  writeSync
+  readSync
 } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { acquireAdvisoryWriterLock, ensurePrivateDir } from "../../local-store-sqlite/src/writer-lock";
 import { runtimeStatePaths } from "../../runtime-state-paths/src/index";
 
 const runtimeRequire = createRequire(import.meta.url);
@@ -261,85 +255,14 @@ export function codeFactsWriterLockPath(databasePath: string): string {
   return `${databasePath}.write.lock`;
 }
 
-function ensurePrivateDir(dir: string): void {
-  const target = resolve(dir);
-  const firstCreated = mkdirSync(target, { recursive: true, mode: 0o700 });
-  if (firstCreated === undefined || process.platform === "win32") return;
-  const boundary = resolve(firstCreated);
-  const rel = relative(boundary, target);
-  if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return;
-  for (let current = target; ; ) {
-    try { chmodSync(current, 0o700); } catch { /* Best-effort directory chmod. */ }
-    if (current === boundary) break;
-    const parent = dirname(current);
-    if (parent === current) break;
-    current = parent;
-  }
-}
-
-function isProcessAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
-function sleepSync(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
-/** Acquires an exclusive advisory writer lock via `wx` with stale-holder cleanup. */
+/** Acquires an exclusive advisory writer lock via `wx` with bounded stale-holder cleanup. */
 export function acquireCodeFactsWriterLock(databasePath: string): CodeFactsWriterLock {
-  const lockPath = codeFactsWriterLockPath(databasePath);
-  ensurePrivateDir(dirname(lockPath));
-  const token = randomUUID();
-  const payload = JSON.stringify({
-    pid: process.pid,
+  return acquireAdvisoryWriterLock({
+    lockPath: codeFactsWriterLockPath(databasePath),
     databasePath,
-    acquiredAt: new Date().toISOString(),
-    token
+    maxAttempts: LOCK_ATTEMPTS,
+    retryMs: LOCK_RETRY_MS
   });
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      const fd = openSync(lockPath, "wx", 0o600);
-      try { writeSync(fd, payload, undefined, "utf8"); }
-      finally { closeSync(fd); }
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      let holderPid: number | undefined;
-      try {
-        const parsed = JSON.parse(readFileSync(lockPath, "utf8")) as { pid?: unknown };
-        if (typeof parsed.pid === "number") holderPid = parsed.pid;
-      } catch { /* Concurrent write or partial file. */ }
-      const staleMalformed = holderPid === undefined && (() => {
-        try { return statSync(lockPath).mtimeMs < Date.now() - 5_000; }
-        catch { return false; }
-      })();
-      if ((holderPid !== undefined && !isProcessAlive(holderPid)) || staleMalformed) {
-        try { rmSync(lockPath, { force: true }); } catch { /* Another contender removed it. */ }
-        continue;
-      }
-      if (attempt >= LOCK_ATTEMPTS) {
-        throw new FailureError("AC_PRECONDITION_FAILED", "runtime-writer-owned");
-      }
-      sleepSync(LOCK_RETRY_MS + Math.floor(Math.random() * LOCK_RETRY_MS));
-    }
-  }
-  let released = false;
-  return {
-    release() {
-      if (released) return;
-      released = true;
-      try {
-        const parsed = JSON.parse(readFileSync(lockPath, "utf8")) as { token?: unknown };
-        if (parsed.token === token) rmSync(lockPath, { force: true });
-      } catch { /* Already cleaned up. */ }
-    }
-  };
 }
 
 function inspectDatabaseFileHeader(

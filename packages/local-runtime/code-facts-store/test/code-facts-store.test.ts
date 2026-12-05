@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { Database } from "bun:sqlite";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -20,6 +20,8 @@ import {
   ARCHCONTEXT_CODE_FACTS_APPLICATION_ID,
   CODE_FACTS_STORE_SCHEMA_VERSION,
   CodeFactsBlobStore,
+  acquireCodeFactsWriterLock,
+  codeFactsWriterLockPath,
   defaultCodeFactsStorePath,
   tokenizeIdentifierForFts
 } from "../src/index";
@@ -370,6 +372,45 @@ describe("ADR-0059 Slice S1 contracts & content-addressed SQLite store", () => {
       expect(statSync(sharedDir).mode & 0o777).toBe(0o775);
       expect(statSync(join(sharedDir, "created-root")).mode & 0o777).toBe(0o700);
       expect(statSync(nestedLeaf).mode & 0o777).toBe(0o700);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("acquireCodeFactsWriterLock recovers stale PID locks and bounds unremovable stale-lock failures (#661)", () => {
+    const scratch = mkdtempSync(join(tmpdir(), "archctx-cf-lock-"));
+    try {
+      const dbPath = join(scratch, "code-facts.sqlite");
+      const lockPath = codeFactsWriterLockPath(dbPath);
+      writeFileSync(lockPath, JSON.stringify({ pid: 99999999, databasePath: dbPath, token: "stale" }), "utf8");
+      const recovered = acquireCodeFactsWriterLock(dbPath);
+      expect(JSON.parse(readFileSync(lockPath, "utf8"))).toMatchObject({ pid: process.pid });
+      recovered.release();
+      expect(existsSync(lockPath)).toBe(false);
+
+      // Unremovable directory at lockPath must fail boundedly without recursive deletion.
+      const blockedDbPath = join(scratch, "blocked.sqlite");
+      const blockedLockPath = codeFactsWriterLockPath(blockedDbPath);
+      mkdirSync(blockedLockPath);
+      const sentinel = join(blockedLockPath, "keep.txt");
+      writeFileSync(sentinel, "preserve", "utf8");
+      const oldTime = new Date(Date.now() - 10_000);
+      utimesSync(blockedLockPath, oldTime, oldTime);
+
+      let caught: unknown;
+      try {
+        acquireCodeFactsWriterLock(blockedDbPath);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(FailureError);
+      expect(caught).toMatchObject({
+        code: "AC_PRECONDITION_FAILED",
+        reasonCode: "runtime-writer-lock-stale-cleanup-failed"
+      });
+      expect((caught as Error).cause).toBeDefined();
+      expect(readFileSync(sentinel, "utf8")).toBe("preserve");
+      expect(existsSync(`${blockedLockPath}.reap`)).toBe(false);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
