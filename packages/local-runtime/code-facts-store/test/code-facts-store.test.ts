@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -19,6 +20,8 @@ import {
   ARCHCONTEXT_CODE_FACTS_APPLICATION_ID,
   CODE_FACTS_STORE_SCHEMA_VERSION,
   CodeFactsBlobStore,
+  acquireCodeFactsWriterLock,
+  codeFactsWriterLockPath,
   defaultCodeFactsStorePath,
   tokenizeIdentifierForFts
 } from "../src/index";
@@ -333,6 +336,312 @@ describe("ADR-0059 Slice S1 contracts & content-addressed SQLite store", () => {
       ro.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("preserves existing parent directory mode while tightening newly created directories (#660)", () => {
+    if (process.platform === "win32") return;
+    const scratch = mkdtempSync(join(tmpdir(), "archctx-cf-dirmode-"));
+    try {
+      const sharedDir = join(scratch, "shared");
+      mkdirSync(sharedDir, { mode: 0o775 });
+      chmodSync(sharedDir, 0o775);
+
+      // 1. Creating a custom code-facts store in an existing 0775 directory preserves 0775.
+      const customDbPath = join(sharedDir, "custom-code-facts.sqlite");
+      const store = CodeFactsBlobStore.openWritable(customDbPath);
+      store.upsertBlobFactsBatch([makeSampleBlob()], 1_000);
+      store.close();
+      expect(statSync(sharedDir).mode & 0o777).toBe(0o775);
+
+      // 2. Rejecting an incompatible SQLite file in an existing 0775 directory preserves 0775.
+      const refusedDir = join(scratch, "shared-refused");
+      mkdirSync(refusedDir, { mode: 0o775 });
+      chmodSync(refusedDir, 0o775);
+      const foreignDbPath = join(refusedDir, "foreign.sqlite");
+      const foreignDb = new Database(foreignDbPath);
+      foreignDb.exec("CREATE TABLE other (id INTEGER PRIMARY KEY);");
+      foreignDb.close();
+      expect(() => CodeFactsBlobStore.openWritable(foreignDbPath)).toThrow(FailureError);
+      expect(statSync(refusedDir).mode & 0o777).toBe(0o775);
+
+      // 3. Newly created nested directories under a 0775 parent receive 0700 without altering the parent.
+      const nestedLeaf = join(sharedDir, "created-root", "nested-leaf");
+      const nestedStore = CodeFactsBlobStore.openWritable(join(nestedLeaf, "code-facts.sqlite"));
+      nestedStore.close();
+      expect(statSync(sharedDir).mode & 0o777).toBe(0o775);
+      expect(statSync(join(sharedDir, "created-root")).mode & 0o777).toBe(0o700);
+      expect(statSync(nestedLeaf).mode & 0o777).toBe(0o700);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("acquireCodeFactsWriterLock recovers stale PID locks and bounds unremovable stale-lock failures (#661)", () => {
+    const scratch = mkdtempSync(join(tmpdir(), "archctx-cf-lock-"));
+    try {
+      const dbPath = join(scratch, "code-facts.sqlite");
+      const lockPath = codeFactsWriterLockPath(dbPath);
+      writeFileSync(lockPath, JSON.stringify({ pid: 99999999, databasePath: dbPath, token: "stale" }), "utf8");
+      const recovered = acquireCodeFactsWriterLock(dbPath);
+      expect(JSON.parse(readFileSync(lockPath, "utf8"))).toMatchObject({ pid: process.pid });
+      recovered.release();
+      expect(existsSync(lockPath)).toBe(false);
+
+      // Unremovable directory at lockPath must fail boundedly without recursive deletion.
+      const blockedDbPath = join(scratch, "blocked.sqlite");
+      const blockedLockPath = codeFactsWriterLockPath(blockedDbPath);
+      mkdirSync(blockedLockPath);
+      const sentinel = join(blockedLockPath, "keep.txt");
+      writeFileSync(sentinel, "preserve", "utf8");
+      const oldTime = new Date(Date.now() - 10_000);
+      utimesSync(blockedLockPath, oldTime, oldTime);
+
+      let caught: unknown;
+      try {
+        acquireCodeFactsWriterLock(blockedDbPath);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(FailureError);
+      expect(caught).toMatchObject({
+        code: "AC_PRECONDITION_FAILED",
+        reasonCode: "runtime-writer-lock-stale-cleanup-failed"
+      });
+      expect((caught as Error).cause).toBeDefined();
+      expect(readFileSync(sentinel, "utf8")).toBe("preserve");
+      expect(existsSync(`${blockedLockPath}.reap`)).toBe(false);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("searchDeclarations orders by bm25 and filters allowedBlobs in SQL before LIMIT", () => {
+    const scratch = mkdtempSync(join(tmpdir(), "archctx-cf-search-"));
+    const dbPath = join(scratch, "code-facts.sqlite");
+    try {
+      const store = CodeFactsBlobStore.openWritable(dbPath);
+      try {
+        const batch: ExtractedBlobFactsV1[] = [];
+        // Insert 90 exact-match declarations (> candidateLimit=64 for limit=5) outside allowedBlobs so they
+        // outrank the allowed declaration on bm25 and would exhaust candidateLimit unless filtered in SQL.
+        for (let i = 0; i < 90; i += 1) {
+          const sha = i.toString(16).padStart(64, "0");
+          batch.push(
+            makeSampleBlob({
+              blobSha256: sha,
+              language: "typescript",
+              declarations: [
+                {
+                  declOrd: 0,
+                  parentDeclOrd: null,
+                  name: "TargetHandler",
+                  qualifiedName: "TargetHandler",
+                  kind: "function",
+                  startLine: 1,
+                  endLine: 3,
+                  startCol: 0,
+                  endCol: 1,
+                  isExported: true
+                }
+              ],
+              imports: [],
+              occurrences: []
+            })
+          );
+        }
+
+        // Insert the allowed blob (with a lower-bm25 longer qualified name) and a same-hash wrong-language sibling.
+        const allowedSha = "f".repeat(64);
+        batch.push(
+          makeSampleBlob({
+            blobSha256: allowedSha,
+            language: "javascript",
+            declarations: [
+              {
+                declOrd: 0,
+                parentDeclOrd: null,
+                name: "wrappedExtraContextTargetHandler",
+                qualifiedName: "DeepModule.ExtraContextWordsAlphaBeta.wrappedExtraContextTargetHandler",
+                kind: "function",
+                startLine: 1,
+                endLine: 4,
+                startCol: 0,
+                endCol: 1,
+                isExported: true
+              }
+            ],
+            imports: [],
+            occurrences: []
+          }),
+          makeSampleBlob({
+            blobSha256: allowedSha,
+            language: "typescript",
+            declarations: [
+              {
+                declOrd: 0,
+                parentDeclOrd: null,
+                name: "wrappedExtraContextTargetHandler",
+                qualifiedName: "DeepModule.ExtraContextWordsAlphaBeta.wrappedExtraContextTargetHandler",
+                kind: "function",
+                startLine: 1,
+                endLine: 4,
+                startCol: 0,
+                endCol: 1,
+                isExported: true
+              }
+            ],
+            imports: [],
+            occurrences: []
+          })
+        );
+
+        // Also insert 90 noisy declarations for a separate query BEFORE a concise exact match so SQL ORDER BY bm25
+        // is required before LIMIT candidateLimit even without allowedBlobs.
+        for (let i = 0; i < 90; i += 1) {
+          const sha = (0x2000 + i).toString(16).padStart(64, "0");
+          batch.push(
+            makeSampleBlob({
+              blobSha256: sha,
+              language: "typescript",
+              declarations: [
+                {
+                  declOrd: 0,
+                  parentDeclOrd: null,
+                  name: `noisyFillerOneTwoThreeFourFive${i}RankNeedle`,
+                  qualifiedName: `NoisyPackage.ExtraWordsAlphaBetaGammaDelta.noisyFillerOneTwoThreeFourFive${i}RankNeedle`,
+                  kind: "function",
+                  startLine: 1,
+                  endLine: 3,
+                  startCol: 0,
+                  endCol: 1,
+                  isExported: true
+                }
+              ],
+              imports: [],
+              occurrences: []
+            })
+          );
+        }
+        const bestRankSha = "e".repeat(64);
+        batch.push(
+          makeSampleBlob({
+            blobSha256: bestRankSha,
+            language: "typescript",
+            declarations: [
+              {
+                declOrd: 0,
+                parentDeclOrd: null,
+                name: "RankNeedle",
+                qualifiedName: "RankNeedle",
+                kind: "function",
+                startLine: 1,
+                endLine: 4,
+                startCol: 0,
+                endCol: 1,
+                isExported: true
+              }
+            ],
+            imports: [],
+            occurrences: []
+          })
+        );
+
+        store.upsertBlobFactsBatch(batch, 1_000);
+
+        // 1. Allowed blob is still returned despite 90 higher-bm25 disallowed matches,
+        //    and same-hash wrong-language sibling is excluded.
+        const filtered = store.searchDeclarations("TargetHandler", {
+          extractorVersion: 1,
+          allowedBlobs: new Set([`${allowedSha}|typescript`]),
+          limit: 5
+        });
+        expect(filtered.map((h) => `${h.blobSha256}|${h.language}#${h.name}`)).toEqual([
+          `${allowedSha}|typescript#wrappedExtraContextTargetHandler`
+        ]);
+
+        // 2. Chunked IN (> SQL_IN_CHUNK_SIZE=150) returns the allowed match even in a later chunk.
+        const largeAllowed = new Set<string>();
+        for (let i = 0; i < 165; i += 1) {
+          largeAllowed.add(`${(0x1000 + i).toString(16).padStart(64, "0")}|typescript`);
+        }
+        largeAllowed.add(`${allowedSha}|typescript`);
+        const chunkedHits = store.searchDeclarations("TargetHandler", {
+          extractorVersion: 1,
+          allowedBlobs: largeAllowed,
+          limit: 5
+        });
+        expect(chunkedHits.map((h) => `${h.blobSha256}|${h.language}#${h.name}`)).toEqual([
+          `${allowedSha}|typescript#wrappedExtraContextTargetHandler`
+        ]);
+
+        // 3. Empty allowedBlobs set returns no hits.
+        expect(
+          store.searchDeclarations("TargetHandler", {
+            extractorVersion: 1,
+            allowedBlobs: new Set(),
+            limit: 5
+          })
+        ).toEqual([]);
+
+        // 4. Unrestricted search orders by bm25 before LIMIT candidateLimit so the concise match inserted last wins.
+        const ranked = store.searchDeclarations("RankNeedle", {
+          extractorVersion: 1,
+          limit: 5
+        });
+        expect(ranked[0]).toMatchObject({
+          blobSha256: bestRankSha,
+          language: "typescript",
+          name: "RankNeedle"
+        });
+      } finally {
+        store.close();
+      }
+
+      // 5. Read-only handle runs the same SQL-filtered and ranked search without write permissions.
+      const ro = CodeFactsBlobStore.openReadOnly(dbPath)!;
+      try {
+        const roHits = ro.searchDeclarations("TargetHandler", {
+          extractorVersion: 1,
+          allowedBlobs: new Set([`${"f".repeat(64)}|typescript`]),
+          limit: 5
+        });
+        expect(roHits).toHaveLength(1);
+        expect(roHits[0]?.name).toBe("wrappedExtraContextTargetHandler");
+        expect(roHits[0]?.language).toBe("typescript");
+      } finally {
+        ro.close();
+      }
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("searchDeclarations keeps an exact-name match whose long qualified name ranks low on bm25", () => {
+    const scratch = mkdtempSync(join(tmpdir(), "archctx-cf-search-exact-"));
+    const dbPath = join(scratch, "code-facts.sqlite");
+    try {
+      const store = CodeFactsBlobStore.openWritable(dbPath);
+      try {
+        const decl = (name: string, qualifiedName: string) => ({
+          declOrd: 0, parentDeclOrd: null, name, qualifiedName, kind: "function" as const,
+          startLine: 1, endLine: 2, startCol: 0, endCol: 1, isExported: true
+        });
+        const batch: ExtractedBlobFactsV1[] = [
+          makeSampleBlob({ blobSha256: "e".repeat(64), language: "typescript", declarations: [decl("TargetHandler", "DeepModule.ManyExtraWordsHere.TargetHandler")], imports: [], occurrences: [] })
+        ];
+        for (let i = 0; i < 80; i += 1) {
+          batch.push(makeSampleBlob({ blobSha256: i.toString(16).padStart(64, "0"), language: "typescript", declarations: [decl("TargetHandlerExtra", "TargetHandlerExtra")], imports: [], occurrences: [] }));
+        }
+        store.upsertBlobFactsBatch(batch, 1_000);
+        const hits = store.searchDeclarations("TargetHandler", { extractorVersion: 1, limit: 5 });
+        expect(hits[0]?.name).toBe("TargetHandler");
+        expect(hits[0]?.blobSha256).toBe("e".repeat(64));
+      } finally {
+        store.close();
+      }
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
     }
   });
 });
