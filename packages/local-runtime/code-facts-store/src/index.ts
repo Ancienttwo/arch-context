@@ -412,6 +412,16 @@ function chunkArray<T>(items: readonly T[], size = SQL_IN_CHUNK_SIZE): T[][] {
   return out;
 }
 
+function parseAllowedBlobPairs(allowedBlobs: ReadonlySet<string>): Array<[string, string]> {
+  const pairs: Array<[string, string]> = [];
+  for (const entry of allowedBlobs) {
+    const sep = entry.indexOf("|");
+    if (sep <= 0 || sep === entry.length - 1) continue;
+    pairs.push([entry.slice(0, sep), entry.slice(sep + 1)]);
+  }
+  return pairs;
+}
+
 /**
  * Content-addressed SQLite store for ADR-0059 code facts (`code-facts.sqlite`).
  * Supports writer initialization/batch upserts under advisory writer locks and zero-copy
@@ -947,12 +957,13 @@ export class CodeFactsBlobStore {
     if (!matchExpr) return [];
     const limit = Math.max(1, Math.min(options.limit ?? 25, 500));
     const candidateLimit = Math.max(limit * 8, 64);
-    const kindSet = options.kinds && options.kinds.length > 0 ? new Set(options.kinds) : undefined;
+    const uniqueKinds = options.kinds && options.kinds.length > 0 ? [...new Set(options.kinds)] : undefined;
     const loweredQuery = query.trim().toLowerCase();
 
-    const rows = db
-      .prepare(
-        `SELECT d.blob_sha256, d.language, d.decl_ord, d.parent_decl_ord,
+    const kindClause = uniqueKinds
+      ? ` AND d.kind IN (${uniqueKinds.map(() => "?").join(",")})`
+      : "";
+    const baseSelect = `SELECT d.blob_sha256, d.language, d.decl_ord, d.parent_decl_ord,
                 d.name, d.qualified_name, d.kind,
                 d.start_line, d.end_line, d.start_col, d.end_col, d.is_exported,
                 bm25(blob_decl_fts) AS rank_score
@@ -963,18 +974,42 @@ export class CodeFactsBlobStore {
           AND d.extractor_version = CAST(blob_decl_fts.extractor_version AS INTEGER)
           AND d.decl_ord = CAST(blob_decl_fts.decl_ord AS INTEGER)
          WHERE blob_decl_fts MATCH ?
-           AND d.extractor_version = ?
-         LIMIT ?`
-      )
-      .all(matchExpr, options.extractorVersion, candidateLimit);
+           AND d.extractor_version = ?${kindClause}`;
+    const orderAndLimit = `
+         ORDER BY rank_score ASC, d.name ASC, d.blob_sha256 ASC, d.decl_ord ASC
+         LIMIT ?`;
+
+    let rows: Record<string, unknown>[];
+    if (options.allowedBlobs !== undefined) {
+      const allowedPairs = parseAllowedBlobPairs(options.allowedBlobs);
+      if (allowedPairs.length === 0) return [];
+      rows = [];
+      for (const chunk of chunkArray(allowedPairs)) {
+        const valueTuples = chunk.map(() => "(?, ?)").join(",");
+        const chunkParams: unknown[] = [matchExpr, options.extractorVersion];
+        if (uniqueKinds) chunkParams.push(...uniqueKinds);
+        for (const [blobSha256, language] of chunk) {
+          chunkParams.push(blobSha256, language);
+        }
+        chunkParams.push(candidateLimit);
+        rows.push(
+          ...db
+            .prepare(`${baseSelect} AND (d.blob_sha256, d.language) IN (VALUES ${valueTuples})${orderAndLimit}`)
+            .all(...chunkParams)
+        );
+      }
+    } else {
+      const params: unknown[] = [matchExpr, options.extractorVersion];
+      if (uniqueKinds) params.push(...uniqueKinds);
+      params.push(candidateLimit);
+      rows = db.prepare(`${baseSelect}${orderAndLimit}`).all(...params);
+    }
 
     const hits: DeclarationSearchHitV1[] = [];
     for (const row of rows) {
       const blobSha256 = String(row.blob_sha256);
       const language = String(row.language) as CodeFactsLanguageV1;
-      if (options.allowedBlobs && !options.allowedBlobs.has(`${blobSha256}|${language}`)) continue;
       const decl = mapDeclarationRow(row);
-      if (kindSet && !kindSet.has(decl.kind)) continue;
       const lowerName = decl.name.toLowerCase();
       const exactBonus = lowerName === loweredQuery ? 100 : lowerName.startsWith(loweredQuery) ? 25 : 0;
       const bm25Raw = Number(row.rank_score ?? 0);

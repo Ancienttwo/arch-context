@@ -415,4 +415,205 @@ describe("ADR-0059 Slice S1 contracts & content-addressed SQLite store", () => {
       rmSync(scratch, { recursive: true, force: true });
     }
   });
+
+  test("searchDeclarations orders by bm25 and filters allowedBlobs in SQL before LIMIT", () => {
+    const scratch = mkdtempSync(join(tmpdir(), "archctx-cf-search-"));
+    const dbPath = join(scratch, "code-facts.sqlite");
+    try {
+      const store = CodeFactsBlobStore.openWritable(dbPath);
+      try {
+        const batch: ExtractedBlobFactsV1[] = [];
+        // Insert 90 exact-match declarations (> candidateLimit=64 for limit=5) outside allowedBlobs so they
+        // outrank the allowed declaration on bm25 and would exhaust candidateLimit unless filtered in SQL.
+        for (let i = 0; i < 90; i += 1) {
+          const sha = i.toString(16).padStart(64, "0");
+          batch.push(
+            makeSampleBlob({
+              blobSha256: sha,
+              language: "typescript",
+              declarations: [
+                {
+                  declOrd: 0,
+                  parentDeclOrd: null,
+                  name: "TargetHandler",
+                  qualifiedName: "TargetHandler",
+                  kind: "function",
+                  startLine: 1,
+                  endLine: 3,
+                  startCol: 0,
+                  endCol: 1,
+                  isExported: true
+                }
+              ],
+              imports: [],
+              occurrences: []
+            })
+          );
+        }
+
+        // Insert the allowed blob (with a lower-bm25 longer qualified name) and a same-hash wrong-language sibling.
+        const allowedSha = "f".repeat(64);
+        batch.push(
+          makeSampleBlob({
+            blobSha256: allowedSha,
+            language: "javascript",
+            declarations: [
+              {
+                declOrd: 0,
+                parentDeclOrd: null,
+                name: "wrappedExtraContextTargetHandler",
+                qualifiedName: "DeepModule.ExtraContextWordsAlphaBeta.wrappedExtraContextTargetHandler",
+                kind: "function",
+                startLine: 1,
+                endLine: 4,
+                startCol: 0,
+                endCol: 1,
+                isExported: true
+              }
+            ],
+            imports: [],
+            occurrences: []
+          }),
+          makeSampleBlob({
+            blobSha256: allowedSha,
+            language: "typescript",
+            declarations: [
+              {
+                declOrd: 0,
+                parentDeclOrd: null,
+                name: "wrappedExtraContextTargetHandler",
+                qualifiedName: "DeepModule.ExtraContextWordsAlphaBeta.wrappedExtraContextTargetHandler",
+                kind: "function",
+                startLine: 1,
+                endLine: 4,
+                startCol: 0,
+                endCol: 1,
+                isExported: true
+              }
+            ],
+            imports: [],
+            occurrences: []
+          })
+        );
+
+        // Also insert 90 noisy declarations for a separate query BEFORE a concise exact match so SQL ORDER BY bm25
+        // is required before LIMIT candidateLimit even without allowedBlobs.
+        for (let i = 0; i < 90; i += 1) {
+          const sha = (0x2000 + i).toString(16).padStart(64, "0");
+          batch.push(
+            makeSampleBlob({
+              blobSha256: sha,
+              language: "typescript",
+              declarations: [
+                {
+                  declOrd: 0,
+                  parentDeclOrd: null,
+                  name: `noisyFillerOneTwoThreeFourFive${i}RankNeedle`,
+                  qualifiedName: `NoisyPackage.ExtraWordsAlphaBetaGammaDelta.noisyFillerOneTwoThreeFourFive${i}RankNeedle`,
+                  kind: "function",
+                  startLine: 1,
+                  endLine: 3,
+                  startCol: 0,
+                  endCol: 1,
+                  isExported: true
+                }
+              ],
+              imports: [],
+              occurrences: []
+            })
+          );
+        }
+        const bestRankSha = "e".repeat(64);
+        batch.push(
+          makeSampleBlob({
+            blobSha256: bestRankSha,
+            language: "typescript",
+            declarations: [
+              {
+                declOrd: 0,
+                parentDeclOrd: null,
+                name: "RankNeedle",
+                qualifiedName: "RankNeedle",
+                kind: "function",
+                startLine: 1,
+                endLine: 4,
+                startCol: 0,
+                endCol: 1,
+                isExported: true
+              }
+            ],
+            imports: [],
+            occurrences: []
+          })
+        );
+
+        store.upsertBlobFactsBatch(batch, 1_000);
+
+        // 1. Allowed blob is still returned despite 90 higher-bm25 disallowed matches,
+        //    and same-hash wrong-language sibling is excluded.
+        const filtered = store.searchDeclarations("TargetHandler", {
+          extractorVersion: 1,
+          allowedBlobs: new Set([`${allowedSha}|typescript`]),
+          limit: 5
+        });
+        expect(filtered.map((h) => `${h.blobSha256}|${h.language}#${h.name}`)).toEqual([
+          `${allowedSha}|typescript#wrappedExtraContextTargetHandler`
+        ]);
+
+        // 2. Chunked IN (> SQL_IN_CHUNK_SIZE=150) returns the allowed match even in a later chunk.
+        const largeAllowed = new Set<string>();
+        for (let i = 0; i < 165; i += 1) {
+          largeAllowed.add(`${(0x1000 + i).toString(16).padStart(64, "0")}|typescript`);
+        }
+        largeAllowed.add(`${allowedSha}|typescript`);
+        const chunkedHits = store.searchDeclarations("TargetHandler", {
+          extractorVersion: 1,
+          allowedBlobs: largeAllowed,
+          limit: 5
+        });
+        expect(chunkedHits.map((h) => `${h.blobSha256}|${h.language}#${h.name}`)).toEqual([
+          `${allowedSha}|typescript#wrappedExtraContextTargetHandler`
+        ]);
+
+        // 3. Empty allowedBlobs set returns no hits.
+        expect(
+          store.searchDeclarations("TargetHandler", {
+            extractorVersion: 1,
+            allowedBlobs: new Set(),
+            limit: 5
+          })
+        ).toEqual([]);
+
+        // 4. Unrestricted search orders by bm25 before LIMIT candidateLimit so the concise match inserted last wins.
+        const ranked = store.searchDeclarations("RankNeedle", {
+          extractorVersion: 1,
+          limit: 5
+        });
+        expect(ranked[0]).toMatchObject({
+          blobSha256: bestRankSha,
+          language: "typescript",
+          name: "RankNeedle"
+        });
+      } finally {
+        store.close();
+      }
+
+      // 5. Read-only handle runs the same SQL-filtered and ranked search without write permissions.
+      const ro = CodeFactsBlobStore.openReadOnly(dbPath)!;
+      try {
+        const roHits = ro.searchDeclarations("TargetHandler", {
+          extractorVersion: 1,
+          allowedBlobs: new Set([`${"f".repeat(64)}|typescript`]),
+          limit: 5
+        });
+        expect(roHits).toHaveLength(1);
+        expect(roHits[0]?.name).toBe("wrappedExtraContextTargetHandler");
+        expect(roHits[0]?.language).toBe("typescript");
+      } finally {
+        ro.close();
+      }
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
 });
