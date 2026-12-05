@@ -178,6 +178,7 @@ Object.assign(policies, {
   "runtime-writer-locked": {"code": "AC_PRECONDITION_FAILED", "message": "Runtime writer is locked.", "facts": {}},
   "runtime-ledger-mode-invalid": {"code": "AC_SCHEMA_INVALID", "message": "Runtime architecture ledger mode invalid.", "facts": {"field": "ledgerModeField"}},
   "runtime-writer-owned": {"code": "AC_PRECONDITION_FAILED", "message": "local-store-writer-owned: another live process owns this store.", "facts": {}},
+  "runtime-writer-lock-stale-cleanup-failed": {"code": "AC_PRECONDITION_FAILED", "message": "local-store-writer-lock-stale-cleanup-failed: stale writer lock could not be removed.", "facts": {}},
   "local-store-unproven-file": {"code": "AC_PRECONDITION_FAILED", "message": "Local store target is not an ArchContext SQLite cache; refusing to modify or delete it.", "facts": {}},
   "rpc-input-invalid": {"code": "AC_SCHEMA_INVALID", "message": "Runtime RPC input invalid.", "facts": {}},
   "rpc-method-invalid": {"code": "AC_SCHEMA_INVALID", "message": "Unknown runtime RPC method. Upgrade the client.", "facts": {}, "action":"upgrade-client"},
@@ -817,9 +818,9 @@ export function failureEnvelope<C extends FailureCode>(requestId: string, failur
 /** Public value readers retain their success signature and throw this typed failure. */
 export class FailureError<C extends FailureCode = ArchContextErrorCode> extends Error {
   readonly failure: StrictFailure<C>;
-  constructor(code: C, reasonCode: string, details: unknown = {}, attributes: Attributes = {}) {
+  constructor(code: C, reasonCode: string, details: unknown = {}, attributes: Attributes = {}, options?: ErrorOptions) {
     const failure = knownFailure(code, reasonCode, details, attributes);
-    super(failure.message);
+    super(failure.message, options);
     this.name = "FailureError";
     this.failure = failure;
   }

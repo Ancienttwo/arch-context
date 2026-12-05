@@ -9,21 +9,15 @@ import {
   type ExtractedOccurrenceFactV1,
   type GitOidMappingV1
 } from "@archcontext/contracts";
-import { randomUUID } from "node:crypto";
 import {
-  chmodSync,
   closeSync,
   lstatSync,
-  mkdirSync,
   openSync,
-  readFileSync,
-  readSync,
-  rmSync,
-  statSync,
-  writeSync
+  readSync
 } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
+import { acquireAdvisoryWriterLock, ensurePrivateDir } from "../../local-store-sqlite/src/writer-lock";
 import { runtimeStatePaths } from "../../runtime-state-paths/src/index";
 
 const runtimeRequire = createRequire(import.meta.url);
@@ -261,76 +255,14 @@ export function codeFactsWriterLockPath(databasePath: string): string {
   return `${databasePath}.write.lock`;
 }
 
-function ensurePrivateDir(dir: string): void {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (process.platform !== "win32") {
-    try { chmodSync(dir, 0o700); } catch { /* Best-effort directory chmod. */ }
-  }
-}
-
-function isProcessAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
-function sleepSync(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
-/** Acquires an exclusive advisory writer lock via `wx` with stale-holder cleanup. */
+/** Acquires an exclusive advisory writer lock via `wx` with bounded stale-holder cleanup. */
 export function acquireCodeFactsWriterLock(databasePath: string): CodeFactsWriterLock {
-  const lockPath = codeFactsWriterLockPath(databasePath);
-  ensurePrivateDir(dirname(lockPath));
-  const token = randomUUID();
-  const payload = JSON.stringify({
-    pid: process.pid,
+  return acquireAdvisoryWriterLock({
+    lockPath: codeFactsWriterLockPath(databasePath),
     databasePath,
-    acquiredAt: new Date().toISOString(),
-    token
+    maxAttempts: LOCK_ATTEMPTS,
+    retryMs: LOCK_RETRY_MS
   });
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      const fd = openSync(lockPath, "wx", 0o600);
-      try { writeSync(fd, payload, undefined, "utf8"); }
-      finally { closeSync(fd); }
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      let holderPid: number | undefined;
-      try {
-        const parsed = JSON.parse(readFileSync(lockPath, "utf8")) as { pid?: unknown };
-        if (typeof parsed.pid === "number") holderPid = parsed.pid;
-      } catch { /* Concurrent write or partial file. */ }
-      const staleMalformed = holderPid === undefined && (() => {
-        try { return statSync(lockPath).mtimeMs < Date.now() - 5_000; }
-        catch { return false; }
-      })();
-      if ((holderPid !== undefined && !isProcessAlive(holderPid)) || staleMalformed) {
-        try { rmSync(lockPath, { force: true }); } catch { /* Another contender removed it. */ }
-        continue;
-      }
-      if (attempt >= LOCK_ATTEMPTS) {
-        throw new FailureError("AC_PRECONDITION_FAILED", "runtime-writer-owned");
-      }
-      sleepSync(LOCK_RETRY_MS + Math.floor(Math.random() * LOCK_RETRY_MS));
-    }
-  }
-  let released = false;
-  return {
-    release() {
-      if (released) return;
-      released = true;
-      try {
-        const parsed = JSON.parse(readFileSync(lockPath, "utf8")) as { token?: unknown };
-        if (parsed.token === token) rmSync(lockPath, { force: true });
-      } catch { /* Already cleaned up. */ }
-    }
-  };
 }
 
 function inspectDatabaseFileHeader(
@@ -478,6 +410,16 @@ function chunkArray<T>(items: readonly T[], size = SQL_IN_CHUNK_SIZE): T[][] {
     out.push(items.slice(i, i + size));
   }
   return out;
+}
+
+function parseAllowedBlobPairs(allowedBlobs: ReadonlySet<string>): Array<[string, string]> {
+  const pairs: Array<[string, string]> = [];
+  for (const entry of allowedBlobs) {
+    const sep = entry.indexOf("|");
+    if (sep <= 0 || sep === entry.length - 1) continue;
+    pairs.push([entry.slice(0, sep), entry.slice(sep + 1)]);
+  }
+  return pairs;
 }
 
 /**
@@ -1015,12 +957,13 @@ export class CodeFactsBlobStore {
     if (!matchExpr) return [];
     const limit = Math.max(1, Math.min(options.limit ?? 25, 500));
     const candidateLimit = Math.max(limit * 8, 64);
-    const kindSet = options.kinds && options.kinds.length > 0 ? new Set(options.kinds) : undefined;
+    const uniqueKinds = options.kinds && options.kinds.length > 0 ? [...new Set(options.kinds)] : undefined;
     const loweredQuery = query.trim().toLowerCase();
 
-    const rows = db
-      .prepare(
-        `SELECT d.blob_sha256, d.language, d.decl_ord, d.parent_decl_ord,
+    const kindClause = uniqueKinds
+      ? ` AND d.kind IN (${uniqueKinds.map(() => "?").join(",")})`
+      : "";
+    const baseSelect = `SELECT d.blob_sha256, d.language, d.decl_ord, d.parent_decl_ord,
                 d.name, d.qualified_name, d.kind,
                 d.start_line, d.end_line, d.start_col, d.end_col, d.is_exported,
                 bm25(blob_decl_fts) AS rank_score
@@ -1031,18 +974,50 @@ export class CodeFactsBlobStore {
           AND d.extractor_version = CAST(blob_decl_fts.extractor_version AS INTEGER)
           AND d.decl_ord = CAST(blob_decl_fts.decl_ord AS INTEGER)
          WHERE blob_decl_fts MATCH ?
-           AND d.extractor_version = ?
-         LIMIT ?`
-      )
-      .all(matchExpr, options.extractorVersion, candidateLimit);
+           AND d.extractor_version = ?${kindClause}`;
+    const orderAndLimit = `
+         ORDER BY CASE
+                    WHEN lower(d.name) = ? THEN 0
+                    WHEN substr(lower(d.name), 1, ?) = ? THEN 1
+                    ELSE 2
+                  END ASC,
+                  rank_score ASC, d.name ASC, d.blob_sha256 ASC, d.decl_ord ASC
+         LIMIT ?`;
+    // The same exact-name and prefix tiers as the final score, so the candidate cut never drops an
+    // exact match that the score below would rank first.
+    const orderParams: unknown[] = [loweredQuery, loweredQuery.length, loweredQuery];
+
+    let rows: Record<string, unknown>[];
+    if (options.allowedBlobs !== undefined) {
+      const allowedPairs = parseAllowedBlobPairs(options.allowedBlobs);
+      if (allowedPairs.length === 0) return [];
+      rows = [];
+      for (const chunk of chunkArray(allowedPairs)) {
+        const valueTuples = chunk.map(() => "(?, ?)").join(",");
+        const chunkParams: unknown[] = [matchExpr, options.extractorVersion];
+        if (uniqueKinds) chunkParams.push(...uniqueKinds);
+        for (const [blobSha256, language] of chunk) {
+          chunkParams.push(blobSha256, language);
+        }
+        chunkParams.push(...orderParams, candidateLimit);
+        rows.push(
+          ...db
+            .prepare(`${baseSelect} AND (d.blob_sha256, d.language) IN (VALUES ${valueTuples})${orderAndLimit}`)
+            .all(...chunkParams)
+        );
+      }
+    } else {
+      const params: unknown[] = [matchExpr, options.extractorVersion];
+      if (uniqueKinds) params.push(...uniqueKinds);
+      params.push(...orderParams, candidateLimit);
+      rows = db.prepare(`${baseSelect}${orderAndLimit}`).all(...params);
+    }
 
     const hits: DeclarationSearchHitV1[] = [];
     for (const row of rows) {
       const blobSha256 = String(row.blob_sha256);
       const language = String(row.language) as CodeFactsLanguageV1;
-      if (options.allowedBlobs && !options.allowedBlobs.has(`${blobSha256}|${language}`)) continue;
       const decl = mapDeclarationRow(row);
-      if (kindSet && !kindSet.has(decl.kind)) continue;
       const lowerName = decl.name.toLowerCase();
       const exactBonus = lowerName === loweredQuery ? 100 : lowerName.startsWith(loweredQuery) ? 25 : 0;
       const bm25Raw = Number(row.rank_score ?? 0);
