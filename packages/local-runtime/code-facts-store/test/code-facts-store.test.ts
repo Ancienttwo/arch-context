@@ -616,4 +616,32 @@ describe("ADR-0059 Slice S1 contracts & content-addressed SQLite store", () => {
       rmSync(scratch, { recursive: true, force: true });
     }
   });
+
+  test("searchDeclarations keeps an exact-name match whose long qualified name ranks low on bm25", () => {
+    const scratch = mkdtempSync(join(tmpdir(), "archctx-cf-search-exact-"));
+    const dbPath = join(scratch, "code-facts.sqlite");
+    try {
+      const store = CodeFactsBlobStore.openWritable(dbPath);
+      try {
+        const decl = (name: string, qualifiedName: string) => ({
+          declOrd: 0, parentDeclOrd: null, name, qualifiedName, kind: "function" as const,
+          startLine: 1, endLine: 2, startCol: 0, endCol: 1, isExported: true
+        });
+        const batch: ExtractedBlobFactsV1[] = [
+          makeSampleBlob({ blobSha256: "e".repeat(64), language: "typescript", declarations: [decl("TargetHandler", "DeepModule.ManyExtraWordsHere.TargetHandler")], imports: [], occurrences: [] })
+        ];
+        for (let i = 0; i < 80; i += 1) {
+          batch.push(makeSampleBlob({ blobSha256: i.toString(16).padStart(64, "0"), language: "typescript", declarations: [decl("TargetHandlerExtra", "TargetHandlerExtra")], imports: [], occurrences: [] }));
+        }
+        store.upsertBlobFactsBatch(batch, 1_000);
+        const hits = store.searchDeclarations("TargetHandler", { extractorVersion: 1, limit: 5 });
+        expect(hits[0]?.name).toBe("TargetHandler");
+        expect(hits[0]?.blobSha256).toBe("e".repeat(64));
+      } finally {
+        store.close();
+      }
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
 });

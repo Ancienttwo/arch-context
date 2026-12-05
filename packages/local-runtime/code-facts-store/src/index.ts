@@ -976,8 +976,16 @@ export class CodeFactsBlobStore {
          WHERE blob_decl_fts MATCH ?
            AND d.extractor_version = ?${kindClause}`;
     const orderAndLimit = `
-         ORDER BY rank_score ASC, d.name ASC, d.blob_sha256 ASC, d.decl_ord ASC
+         ORDER BY CASE
+                    WHEN lower(d.name) = ? THEN 0
+                    WHEN substr(lower(d.name), 1, ?) = ? THEN 1
+                    ELSE 2
+                  END ASC,
+                  rank_score ASC, d.name ASC, d.blob_sha256 ASC, d.decl_ord ASC
          LIMIT ?`;
+    // The same exact-name and prefix tiers as the final score, so the candidate cut never drops an
+    // exact match that the score below would rank first.
+    const orderParams: unknown[] = [loweredQuery, loweredQuery.length, loweredQuery];
 
     let rows: Record<string, unknown>[];
     if (options.allowedBlobs !== undefined) {
@@ -991,7 +999,7 @@ export class CodeFactsBlobStore {
         for (const [blobSha256, language] of chunk) {
           chunkParams.push(blobSha256, language);
         }
-        chunkParams.push(candidateLimit);
+        chunkParams.push(...orderParams, candidateLimit);
         rows.push(
           ...db
             .prepare(`${baseSelect} AND (d.blob_sha256, d.language) IN (VALUES ${valueTuples})${orderAndLimit}`)
@@ -1001,7 +1009,7 @@ export class CodeFactsBlobStore {
     } else {
       const params: unknown[] = [matchExpr, options.extractorVersion];
       if (uniqueKinds) params.push(...uniqueKinds);
-      params.push(candidateLimit);
+      params.push(...orderParams, candidateLimit);
       rows = db.prepare(`${baseSelect}${orderAndLimit}`).all(...params);
     }
 
