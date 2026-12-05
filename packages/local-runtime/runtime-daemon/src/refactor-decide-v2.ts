@@ -17,7 +17,7 @@ import { readHeadCommitterDate } from "@archcontext/local-runtime/git-adapter";
 import { buildRefactorDecision, readRefactorDecisionSet, refactorDecisionWrite } from "./refactor-decisions";
 import { refactorClassifierRulesetDigest } from "./refactor-recording";
 import { runRefactorScan } from "./refactor-scan";
-import { runScanV2 } from "./refactor-radar-v2";
+import { V2_SCAN_OBSERVATION_KINDS, runScanV2 } from "./refactor-radar-v2";
 import { pureGitScope, runVerifyV2 } from "./refactor-verify-v2";
 
 export type V2DecideAction = "list" | "show" | "accept" | "defer" | "reject" | "waive" | "acknowledge" | "resolve";
@@ -113,7 +113,10 @@ export function runDecideV2(root: string, input: RunDecideV2Input) {
     const decision = decisions.byId.get(recommendationId) ?? null;
     let finding: RefactorScanFindingV2 | null = null;
     try {
-      finding = runScanV2(root, { importNodeLimit: input.importNodeLimit }).findings
+      finding = runScanV2(root, {
+        importNodeLimit: input.importNodeLimit,
+        maxRecommendationsPerRun: Number.MAX_SAFE_INTEGER
+      }).findings
         .find((entry) => entry.recommendationId === recommendationId) ?? null;
     } catch {
       finding = null;
@@ -218,7 +221,9 @@ export function runDecideV2(root: string, input: RunDecideV2Input) {
     sourceFiles: gitScope.sourceFiles,
     previousRecommendations: [],
     decisions,
-    catalogDigest: refactorClassifierRulesetDigest(RECOMMENDATION_SCHEDULER_ENGINE_VERSION)
+    catalogDigest: refactorClassifierRulesetDigest(RECOMMENDATION_SCHEDULER_ENGINE_VERSION),
+    allowedObservationKinds: V2_SCAN_OBSERVATION_KINDS,
+    schedulerPolicy: { budgets: { maxRecommendationsPerRun: Number.MAX_SAFE_INTEGER } }
   });
   const candidate = scan.proposedRecommendations.find((rec) => rec.recommendationId === recommendationId);
   if (!candidate || candidate.category !== "structural_observation") {

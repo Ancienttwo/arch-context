@@ -30,7 +30,7 @@ import { MockCodeGraphProvider } from "@archcontext/local-runtime/test/codegraph
 import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-factories";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
 import { REPOSITORY_REFACTOR_REQUEST, refactorRequestId } from "../src/refactor-scan";
-import { createStartedDaemon } from "../src/index";
+import { createStartedDaemon, runDecideV2, runScanV2 } from "../src/index";
 import { publishedSchemaIssues as publishedRuntimeSchemaIssues } from "../../../contracts/test/published-schemas";
 
 const PREVIOUS_STATE_DIR = process.env.ARCHCONTEXT_STATE_DIR;
@@ -1178,6 +1178,21 @@ describe("refactor scan limits", () => {
       expect(data.recording).toMatchObject({ recordable: true, reasonCode: null, limitBytes: 262_144 });
       expect(data.recording.measuredBytes).toBeLessThanOrEqual(data.recording.limitBytes);
       expect((data as { recordCommand?: string }).recordCommand).toStartWith("archctx refactor record --assessment-digest ");
+
+      // V2 scan filters non-V2 observations (such as undeclared-footprint) before the cap and
+      // reports limits honestly; V2 decide rejects non-V2 recommendation IDs consistently.
+      const v2Scan = runScanV2(root);
+      expect(v2Scan.findings).toEqual([]);
+      expect(v2Scan.limits).toEqual({
+        maxRecommendationsPerRun: 25,
+        candidateCount: 0,
+        keptCandidateCount: 0,
+        omittedCandidateCount: 0,
+        evidenceSampleLimit: 20,
+        maxEvidenceSampleLimit: 20
+      });
+      const nonV2Id = (data.proposedRecommendations[0] as { recommendationId: string }).recommendationId;
+      expect(() => runDecideV2(root, { action: "waive", recommendationId: nonV2Id, reason: "non-v2 must not be decidable in v2" })).toThrow();
     } finally {
       await daemon.stop();
     }
