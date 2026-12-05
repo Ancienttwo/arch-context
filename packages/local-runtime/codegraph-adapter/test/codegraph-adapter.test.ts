@@ -1003,9 +1003,8 @@ describe("base index seed and refresh (#608)", () => {
       moveHead(1);
       expect(refresh()).toBe("published");
       const second = join(repo.baseDir, pointed());
-      // The reporting refresh runs an hour later; `second` stays young by an mtime in that hour.
+      // The reporting refresh runs an hour later; `second` stays young because its grace starts when `third` supersedes it.
       const later = Date.now() + 60 * 60_000;
-      utimesSync(second, new Date(later), new Date(later));
       const old = (path: string) => { writeFileSync(path, "x"); return path; };
       const otherVersion = join(dirname(repo.baseDir), "0.0.0-other");
       mkdirSync(otherVersion);
@@ -1016,7 +1015,7 @@ describe("base index seed and refresh (#608)", () => {
       const kept: CodeGraphKeptPathV1[] = [];
       expect(refreshCodeGraphBase(repo.primary, { provider: fakeReadProvider(repo.primary), snapshot: (_source, target) => writeFileSync(target, "snapshot"), report: (path) => kept.push(path), now: () => later })).toBe("published");
       const third = join(repo.baseDir, pointed());
-      // `first` is proven and aged >= 10m so it is reaped; young `second`, active `third`, and unproven/foreign files stay.
+      // `first` was superseded an hour ago so it is reaped; just-superseded `second`, active `third`, and unproven/foreign files stay.
       expect([first, second, third, otherOld, foreignName, foreignVersion].map(path => existsSync(path))).toEqual([false, true, true, true, true, true]);
       expect(kept.map(({ path, kind }) => [path, kind])).toEqual([[otherOld, "unreferenced-snapshot"]]);
       // Only one active `current.json@*` marker and the two remaining proven snapshots' markers remain in `records/`.
@@ -1039,6 +1038,54 @@ describe("base index seed and refresh (#608)", () => {
       const keptCurrentLive: CodeGraphKeptPathV1[] = [];
       expect(refreshCodeGraphBase(repo.primary, { provider: fakeReadProvider(repo.primary), snapshot: (_source, target) => writeFileSync(target, "snapshot"), report: (path) => keptCurrentLive.push(path), now: () => evenLater })).toBe("current");
       expect(keptCurrentLive.map(({ path, kind }) => [path, kind])).toEqual([[otherOld, "unreferenced-snapshot"]]);
+    } finally {
+      repo.cleanup();
+    }
+  });
+
+  test("a just-superseded old snapshot is kept for 10 minutes from when current.json moved away from it", () => {
+    const repo = baseIndexRepository("archctx-base-supersede-grace-");
+    try {
+      const snapshotOf = (_source: string, target: string) => writeFileSync(target, "snapshot");
+      const pointed = () => JSON.parse(readFileSync(join(repo.baseDir, "current.json"), "utf8")).snapshot as string;
+      const refreshAt = (at: number, kept: CodeGraphKeptPathV1[]) => refreshCodeGraphBase(repo.primary, {
+        provider: fakeReadProvider(repo.primary),
+        snapshot: snapshotOf,
+        report: (item) => kept.push(item),
+        now: () => at
+      });
+
+      const keptAtPublish: CodeGraphKeptPathV1[] = [];
+      expect(refreshAt(Date.now(), keptAtPublish)).toBe("published");
+      const first = join(repo.baseDir, pointed());
+      const firstMtimeMs = statSync(first).mtimeMs;
+      const supersedeAt = Math.ceil(firstMtimeMs / 1000) * 1000 + 60 * 60_000;
+
+      writeFileSync(join(repo.primary, "src/a.ts"), "export const moved = 1;\n");
+      repo.commit("move HEAD");
+      const keptAtSupersede: CodeGraphKeptPathV1[] = [];
+      expect(refreshAt(supersedeAt, keptAtSupersede)).toBe("published");
+      const second = join(repo.baseDir, pointed());
+      expect(second).not.toBe(first);
+      // `first` has an hour-old file mtime, yet stays available immediately after being superseded.
+      expect(existsSync(first)).toBe(true);
+      expect(statSync(first).mtimeMs).toBe(firstMtimeMs);
+      expect(supersedeAt - firstMtimeMs).toBeGreaterThanOrEqual(60 * 60_000);
+      expect(keptAtSupersede).toEqual([]);
+
+      // Still kept just before the 10-minute grace elapses.
+      const keptBeforeGrace: CodeGraphKeptPathV1[] = [];
+      expect(refreshAt(supersedeAt + 9 * 60_000 + 59_000, keptBeforeGrace)).toBe("current");
+      expect(existsSync(first)).toBe(true);
+      expect(keptBeforeGrace).toEqual([]);
+
+      // Reaped along with its provenance marker once 10 minutes have elapsed since supersede.
+      const keptAfterGrace: CodeGraphKeptPathV1[] = [];
+      expect(refreshAt(supersedeAt + 10 * 60_000, keptAfterGrace)).toBe("current");
+      expect(existsSync(first)).toBe(false);
+      expect(existsSync(second)).toBe(true);
+      expect(readdirSync(join(repo.baseDir, "records")).some(name => name.startsWith(`${basename(first)}@`))).toBe(false);
+      expect(keptAfterGrace).toEqual([]);
     } finally {
       repo.cleanup();
     }
