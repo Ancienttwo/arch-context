@@ -42,6 +42,18 @@ describe("shared lossless document regions", () => {
     const result = analyzeNativeDocument(body, "docs/demo.md", TARGET_ID);
     expect(result.markerState).toBe("absent"); expect(result.humanRegions.map(region => region.text).join("")).toBe(body);
   });
+  test.each(["``", "```"])("escaping the first backtick of %j with no matching closing run keeps literal text (#662)", ticks => {
+    const body = `Example \\${ticks}unmatched\n## 3. Real\nhuman\n`;
+    const result = analyzeNativeDocument(body, "docs/demo.md", TARGET_ID);
+    expect(result.markerState).toBe("absent");
+    expect(result.humanRegions.map(region => region.text).join("")).toBe(body);
+    expect(result.section3.body).toBe("human\n");
+
+    const withMarker = `Example \\${ticks}literal\n${begin()}\ngenerated\n${end}\n`;
+    const marked = analyzeNativeDocument(withMarker, "docs/demo.md", TARGET_ID);
+    expect(marked.markerState).toBe("present");
+    expect(marked.humanRegions.map(region => region.text).join("")).toBe(`Example \\${ticks}literal\n`);
+  });
   test("a closed ordinary HTML comment block allows the following indented code block", () => {
     const body = `<!-- ordinary -->\n    ${begin()}\n    generated\n    ${end}\n`;
     const result = analyzeNativeDocument(body, "docs/demo.md", TARGET_ID);

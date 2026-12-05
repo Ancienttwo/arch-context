@@ -74,7 +74,8 @@ export function scanDocumentRegions(body: string, options: { generatedBodyLitera
     if (/^\s*$/.test(lines[index]!.raw) || /^ {0,3}(?:#{1,6}[ \t]|`{3,}|~{3,}|<!--)/.test(lines[index]!.raw.replace(/^\uFEFF/, ""))) nextBlock = lines[index]!.start;
   }
   const closingBacktick = (start: number, length: number, boundary: number): number | undefined => {
-    const positions = backticks.get(length)!;
+    const positions = backticks.get(length);
+    if (!positions) return undefined;
     let low = 0, high = positions.length;
     while (low < high) { const middle = (low + high) >>> 1; if (positions[middle]! <= start) low = middle + 1; else high = middle; }
     const closing = positions[low];

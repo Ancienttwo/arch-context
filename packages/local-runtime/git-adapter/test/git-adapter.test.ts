@@ -410,6 +410,43 @@ describe("@archcontext/local-runtime/git-adapter", () => {
     }
   });
 
+  test("reads object-form workspaces with packages and catalog (#663)", () => {
+    const root = createGitFixture();
+    try {
+      mkdirSync(join(root, "packages/alpha"), { recursive: true });
+      mkdirSync(join(root, "tools/cli"), { recursive: true });
+      writeFileSync(join(root, "packages/alpha/package.json"), JSON.stringify({
+        name: "@fixture/alpha",
+        exports: { ".": "./src/index.ts" }
+      }));
+      writeFileSync(join(root, "tools/cli/package.json"), JSON.stringify({ name: "@fixture/cli" }));
+
+      writeFileSync(join(root, "package.json"), JSON.stringify({
+        workspaces: {
+          packages: ["packages/*", "tools/cli"],
+          catalog: { react: "^19.0.0" }
+        }
+      }));
+      expect(readWorkspacePackages(root)).toEqual([
+        { name: "@fixture/alpha", root: "packages/alpha", exports: { ".": "./src/index.ts" } },
+        { name: "@fixture/cli", root: "tools/cli", exports: {} }
+      ]);
+
+      writeFileSync(join(root, "package.json"), JSON.stringify({
+        workspaces: { catalog: { react: "^19.0.0" } }
+      }));
+      expect(readWorkspacePackages(root)).toEqual([]);
+
+      // A declared but malformed field is an error, never an empty workspace list.
+      for (const workspaces of [{ packages: "packages/*" }, { packages: ["packages/*", 1] }, "packages/*", ["packages/*", null], null]) {
+        writeFileSync(join(root, "package.json"), JSON.stringify({ workspaces }));
+        expect(() => readWorkspacePackages(root)).toThrow("workspace-manifest-invalid");
+      }
+    } finally {
+      removeTempRoot(root);
+    }
+  });
+
   test("refuses option-shaped revisions before any Git process can read them as flags (#159)", () => {
     const root = createGitFixture();
     try {
