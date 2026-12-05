@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stableYaml, type Json } from "@archcontext/contracts";
 import * as modelStore from "@archcontext/local-runtime/model-store-yaml";
+import { ARCHCONTEXT_CODE_FACTS_STORE_PATH_ENV, defaultCodeFactsStorePath } from "../../../local-runtime/code-facts-store/src/index";
 import { buildArchitectureDocsProjection } from "../../../local-runtime/runtime-daemon/src/projection-service";
 import { indexCodeGraphFixture, syncCodeGraphFixture } from "../../../local-runtime/codegraph-adapter/test/real-index";
 import { commitFixture, fixtureGit, writeFixtureFile } from "../../../local-runtime/model-store-yaml/test/fixtures/native-context/fixture";
@@ -15,10 +16,13 @@ const CLI_LAUNCHER = join(import.meta.dir, "../bin/archctx");
 const SUBPROCESS_TIMEOUT_MS = 60_000;
 
 function runArchctx(cwd: string, args: string[], env: Record<string, string | undefined>) {
+  // The index fixtures seed the repository's code-facts store under this process's state dir; pin the
+  // subprocess to that store so an isolated ARCHCONTEXT_STATE_DIR/HOME still reads the seeded facts.
+  const codeFactsStore = defaultCodeFactsStorePath(cwd, process.env);
   const result = spawnSync(process.execPath, [CLI_LAUNCHER, ...args], {
     cwd,
     encoding: "utf8",
-    env: { ...process.env, DO_NOT_TRACK: "1", CODEGRAPH_NO_DOWNLOAD: "1", ...env },
+    env: { ...process.env, DO_NOT_TRACK: "1", [ARCHCONTEXT_CODE_FACTS_STORE_PATH_ENV]: codeFactsStore, ...env },
     timeout: SUBPROCESS_TIMEOUT_MS
   });
   return {
