@@ -4,6 +4,11 @@ import type { ArchitectureDebtEvidence } from "@archcontext/core/review-engine";
 import {
   inspectRepositoryCodeFacts, loadCapabilityCodeGraphProjectionInputs, type RepositoryCodeFactsV1
 } from "@archcontext/local-runtime/codegraph-adapter";
+import {
+  inspectBuiltinRepositoryCodeFacts,
+  loadBuiltinCapabilityProjectionInputs,
+  resolveEffectiveRepositoryProvider
+} from "@archcontext/local-runtime/builtin-code-facts";
 import { listGitVisibleFiles } from "@archcontext/local-runtime/git-adapter";
 import { projectionArchitectureDebt } from "./projection-architecture-debt";
 
@@ -18,22 +23,36 @@ type ReadOptions = Pick<NonNullable<Parameters<typeof loadCapabilityCodeGraphPro
  */
 export function readArchitectureDebtCodeFacts(root: string, model: NativeModel, options: ReadOptions = {}): CodeFactsDebtEvidence {
   const { provider } = options;
+  const useBuiltin = resolveEffectiveRepositoryProvider(root, {
+    forceCodeGraph: Boolean(provider || options.selectorIndexFactory)
+  }) === "builtin";
   const inspection = provider ? { provider } : {};
   const sourceFiles = listGitVisibleFiles(root);
   const worktreeDigest = computeWorktreeDigest(root, sourceFiles);
-  const before = inspectRepositoryCodeFacts(root, inspection);
+  const before = useBuiltin
+    ? inspectBuiltinRepositoryCodeFacts(root, { tier: "freshness" })
+    : inspectRepositoryCodeFacts(root, inspection);
   if (before.state !== "ready") return unavailable(inspectionReasons(before));
   let inputs: ReturnType<typeof loadCapabilityCodeGraphProjectionInputs>;
   try {
-    inputs = loadCapabilityCodeGraphProjectionInputs(root, model, {
-      ...options, sourceFiles,
-      footprints: loadCapabilitySourceFootprints(root, model, sourceFiles)
-    });
+    const footprints = loadCapabilitySourceFootprints(root, model, sourceFiles);
+    inputs = useBuiltin
+      ? loadBuiltinCapabilityProjectionInputs(root, model, {
+          sourceFiles,
+          footprints,
+          ...(options.importNodeLimit !== undefined ? { importNodeLimit: options.importNodeLimit } : {})
+        })
+      : loadCapabilityCodeGraphProjectionInputs(root, model, {
+          ...options, sourceFiles,
+          footprints
+        });
   } catch {
     // Read-only open/query refusal is observable. Never retry with a writable handle or sync.
     return unavailable(["codegraph-read-failed"]);
   }
-  const after = inspectRepositoryCodeFacts(root, inspection);
+  const after = useBuiltin
+    ? inspectBuiltinRepositoryCodeFacts(root, { tier: "freshness" })
+    : inspectRepositoryCodeFacts(root, inspection);
   if (after.state !== "ready") return unavailable(inspectionReasons(after));
   if (worktreeDigest !== computeWorktreeDigest(root, listGitVisibleFiles(root))) {
     return unavailable(["worktree-changed-during-read"]);

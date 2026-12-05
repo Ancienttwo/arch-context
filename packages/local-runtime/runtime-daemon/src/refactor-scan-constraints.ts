@@ -17,6 +17,7 @@ import { parseJsonOrStableYaml, readDependencyConstraints } from "@archcontext/c
 import { evaluateDependencyConstraints } from "@archcontext/core/module-statistics";
 import type { NativeNode } from "@archcontext/core/projection-engine";
 import { CODEGRAPH_IMPORT_NODE_READ_LIMIT, repositoryImportPairs } from "@archcontext/local-runtime/codegraph-adapter";
+import { builtinRepositoryImportPairs, resolveEffectiveRepositoryProvider } from "@archcontext/local-runtime/builtin-code-facts";
 import { normalizePackageExports, readWorkspacePackages } from "@archcontext/local-runtime/git-adapter";
 
 /** The default request: measure the whole repository and classify nothing beyond it. */
@@ -82,7 +83,10 @@ export function evaluateWorktreeDependencyConstraints(input: {
   const edgeLimit = input.edgeLimit ?? CODEGRAPH_IMPORT_NODE_READ_LIMIT;
   let imports: ReturnType<typeof repositoryImportPairs>;
   try {
-    imports = (input.readImports ?? repositoryImportPairs)(input.root, edgeLimit, input.worktreeDigest, input.sourceFiles);
+    const defaultReadImports = resolveEffectiveRepositoryProvider(input.root) === "builtin"
+      ? builtinRepositoryImportPairs
+      : repositoryImportPairs;
+    imports = (input.readImports ?? defaultReadImports)(input.root, edgeLimit, input.worktreeDigest, input.sourceFiles);
   } catch {
     imports = {
       pairs: [],

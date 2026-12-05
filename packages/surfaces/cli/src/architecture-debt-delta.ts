@@ -7,6 +7,12 @@ import {
   readArchitectureDebt, readCompleteTaskArchitectureDebt, selectedProducerFailureEnvelope, unadoptedDebt
 } from "@archcontext/local-runtime/architecture-debt";
 import { REQUIRED_CODEGRAPH_VERSION, initCodeGraphIndex, seedCodeGraphIndexFromBase } from "@archcontext/local-runtime/codegraph-adapter";
+import {
+  ARCHCONTEXT_CODE_FACTS_PROVIDER_ENV,
+  builtinCodeFactsStorePresent,
+  preloadCodeFactsGrammars,
+  syncBuiltinTreeFacts
+} from "@archcontext/local-runtime/builtin-code-facts";
 import { hasSkippedWorktreePaths, readGitBlobTree, readNativeGitRoot, resolveNativeGitSnapshot, withDetachedGitWorktree } from "@archcontext/local-runtime/git-adapter";
 import { runtimeStatePaths, SqliteLocalStore, type ArchitectureDebtBaseCacheKey } from "@archcontext/local-runtime/local-store-sqlite";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -74,8 +80,17 @@ function hasCodeGraphMissingGap(report: ArchitectureDebtReportV1): boolean {
   return report.checks.some(check => check.reasonCodes.some(reason => CODEGRAPH_MISSING_REASONS.has(reason)));
 }
 
-async function coldIndexDetachedWorktree(worktree: string, signal?: AbortSignal): Promise<void> {
+async function coldIndexDetachedWorktree(worktree: string, useBuiltin: boolean, signal?: AbortSignal): Promise<void> {
   signal?.throwIfAborted();
+  if (useBuiltin) {
+    try {
+      await preloadCodeFactsGrammars();
+      await syncBuiltinTreeFacts(worktree);
+    } catch {
+      if (signal?.aborted) signal.throwIfAborted();
+    }
+    return;
+  }
   const indexDir = join(worktree, ".codegraph");
   // Pre-seed a self-ignoring `.gitignore` before `codegraph init` so `.codegraph/.gitignore`
   // never becomes Git-visible in repositories whose root `.gitignore` does not exclude `.codegraph/`.
@@ -94,6 +109,8 @@ async function coldIndexDetachedWorktree(worktree: string, signal?: AbortSignal)
 }
 
 async function readBaseDebt(root: string, cachePath: string, key: ArchitectureDebtBaseCacheKey, signal?: AbortSignal): Promise<ArchitectureDebtReportV1> {
+  const rawEnv = process.env[ARCHCONTEXT_CODE_FACTS_PROVIDER_ENV]?.trim().toLowerCase();
+  const useBuiltin = rawEnv === "builtin" || (rawEnv !== "codegraph" && builtinCodeFactsStorePresent(root));
   const store = new SqliteLocalStore(cachePath);
   try {
     const cached = existsSync(cachePath) ? await store.readArchitectureDebtBase(key) : undefined;
@@ -104,16 +121,16 @@ async function readBaseDebt(root: string, cachePath: string, key: ArchitectureDe
       if (!existsSync(join(worktree, ".archcontext/manifest.yaml"))) {
         return readDebtForDelta(worktree, key.measurementProfile);
       }
-      const seeded = seedCodeGraphIndexFromBase(worktree);
-      const indexReady = seeded === "seeded" || seeded === "present";
+      const seeded = useBuiltin ? "missing" : seedCodeGraphIndexFromBase(worktree);
+      const indexReady = useBuiltin ? false : (seeded === "seeded" || seeded === "present");
       if (key.measurementProfile === "complete") {
-        if (!indexReady) await coldIndexDetachedWorktree(worktree, signal);
+        if (!indexReady) await coldIndexDetachedWorktree(worktree, useBuiltin, signal);
         signal?.throwIfAborted();
         return readDebtForDelta(worktree, "complete");
       }
       const editTime = readDebtForDelta(worktree, "edit-time");
       if (!indexReady && hasCodeGraphMissingGap(editTime)) {
-        await coldIndexDetachedWorktree(worktree, signal);
+        await coldIndexDetachedWorktree(worktree, useBuiltin, signal);
         signal?.throwIfAborted();
         return readDebtForDelta(worktree, "edit-time");
       }

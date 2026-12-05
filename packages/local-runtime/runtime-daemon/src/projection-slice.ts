@@ -1,6 +1,12 @@
 import { FailureError, PROJECTION_SLICE_SCHEMA_VERSION, isRepoRelativePosixPath, okEnvelope, type Json, type JsonEnvelope, type ProjectionSliceV1 } from "@archcontext/contracts";
 import { isSemanticModelPath, loadNativeModelFromModelFiles, parseArchitectureDocumentationProfile, renderArchitectureProjectionSlice } from "@archcontext/core/projection-engine";
 import { assertReadyCodeGraphIndexWithoutWorktreeWrites } from "@archcontext/local-runtime/codegraph-adapter";
+import {
+  assertBuiltinRepositoryCodeFactsReady,
+  inspectBuiltinRepositoryCodeFactsReadiness,
+  resolveEffectiveRepositoryProvider
+} from "@archcontext/local-runtime/builtin-code-facts";
+import { codeFactsReadFailure } from "../../codegraph-adapter/src/ready-index-read";
 import { decodeUtf8, isGitRevisionArgument, localGitEnv, readGitBlobTree, readGitBlobs, readNativeGitRoot, readOnlyGit, resolveNativeGitSnapshot } from "@archcontext/local-runtime/git-adapter";
 import { execFileSync, spawnSync } from "node:child_process";
 import { ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH } from "@archcontext/contracts";
@@ -43,7 +49,13 @@ export function runProjectionSliceCommand(options: { cwd: string; base: string; 
     assertClean();
     const diffPaths = git("diff", "--name-only", "-z", "--no-renames", `${mergeBase}..${headSha}`, "--").split("\0").filter(Boolean);
     const changedPaths = [...new Set([...diffPaths, ...options.changedPaths])].sort();
-    assertReadyCodeGraphIndexWithoutWorktreeWrites(root);
+    if (resolveEffectiveRepositoryProvider(root) === "builtin") {
+      assertBuiltinRepositoryCodeFactsReady(root, { tier: "compatibility" });
+      const readiness = inspectBuiltinRepositoryCodeFactsReadiness(root, { tier: "freshness" });
+      if (readiness.facts.state !== "ready") throw codeFactsReadFailure(readiness);
+    } else {
+      assertReadyCodeGraphIndexWithoutWorktreeWrites(root);
+    }
     assertClean();
     const after = readProjectionSliceModel(root, head.treeOid);
     const before = mergeBase === headSha ? after : readProjectionSliceModel(root, mergeBase);

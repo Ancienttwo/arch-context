@@ -19,6 +19,7 @@ import { ancestorChain, bindRepository, type NativeNode } from "@archcontext/cor
 import { resolveOwnership } from "@archcontext/core/module-statistics";
 import { deriveObservationOutcomes, readSnapshotMetric, type RefactorResolutionMetric } from "@archcontext/core/refactor-assessment";
 import { verifySymbolKillList } from "@archcontext/local-runtime/codegraph-adapter";
+import { resolveEffectiveRepositoryProvider, verifyBuiltinSymbolKillList } from "@archcontext/local-runtime/builtin-code-facts";
 import { listGitVisibleFiles, localGitEnv, readCurrentBranch, readGitBlobTree, readHeadSha, resolveNativeGitSnapshot } from "@archcontext/local-runtime/git-adapter";
 import { runtimeStatePaths } from "@archcontext/local-runtime/local-store-sqlite";
 import { readRefactorDecisionSet } from "./refactor-decisions";
@@ -274,12 +275,19 @@ export function runVerifyV2(root: string, recommendationId: string, options: { i
     snapshot.codeFacts.coverage !== "unknown" &&
     snapshot.codeFacts.indexedWorktreeDigest === snapshot.worktree.worktreeDigest;
   const symbolResults = new Map(
-    verifySymbolKillList(root, symbolTargets, {
-      codeFactsReady,
-      trackedFiles: trackedSet,
-      caseInsensitive,
-      ...(caseAliasedUnknownPaths.size > 0 ? { caseAliasedUnknownPaths } : {})
-    })
+    (resolveEffectiveRepositoryProvider(root) === "builtin"
+      ? verifyBuiltinSymbolKillList(root, symbolTargets, {
+          codeFactsReady,
+          trackedFiles: trackedSet,
+          caseInsensitive,
+          ...(caseAliasedUnknownPaths.size > 0 ? { caseAliasedUnknownPaths } : {})
+        })
+      : verifySymbolKillList(root, symbolTargets, {
+          codeFactsReady,
+          trackedFiles: trackedSet,
+          caseInsensitive,
+          ...(caseAliasedUnknownPaths.size > 0 ? { caseAliasedUnknownPaths } : {})
+        }))
       .map((entry) => [entry.target, entry])
   );
 

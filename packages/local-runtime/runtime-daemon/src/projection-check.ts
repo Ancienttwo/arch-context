@@ -22,6 +22,13 @@ import {
   assertReadyCodeGraphIndexWithoutWorktreeWrites,
   codeGraphIndexAvailable
 } from "@archcontext/local-runtime/codegraph-adapter";
+import {
+  assertBuiltinRepositoryCodeFactsReady,
+  builtinCodeFactsStorePresent,
+  inspectBuiltinRepositoryCodeFactsReadiness,
+  resolveEffectiveRepositoryProvider
+} from "@archcontext/local-runtime/builtin-code-facts";
+import { codeFactsReadFailure } from "../../codegraph-adapter/src/ready-index-read";
 import { findRepositoryRoot } from "@archcontext/local-runtime/git-adapter";
 import { listModelFiles, planGeneratedProjection, validateModelFiles } from "@archcontext/local-runtime/model-store-yaml";
 import { projectionFreshnessContract } from "./projection-freshness";
@@ -64,7 +71,15 @@ export function runSyncCheckCommand(cwd: string, options: { noInstructions?: boo
     if (profile === REPO_HARNESS_PROJECTION_PROFILE || existsSync(resolve(root, ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH))) {
       let projection: BuiltArchitectureDocsProjection;
       try {
-        if (codeGraphIndexAvailable(root)) assertReadyCodeGraphIndexWithoutWorktreeWrites(root);
+        if (resolveEffectiveRepositoryProvider(root) === "builtin") {
+          if (builtinCodeFactsStorePresent(root)) {
+            assertBuiltinRepositoryCodeFactsReady(root, { tier: "compatibility" });
+            const readiness = inspectBuiltinRepositoryCodeFactsReadiness(root, { tier: "freshness" });
+            if (readiness.facts.state !== "ready") throw codeFactsReadFailure(readiness);
+          }
+        } else if (codeGraphIndexAvailable(root)) {
+          assertReadyCodeGraphIndexWithoutWorktreeWrites(root);
+        }
         projection = buildArchitectureDocsProjection(undefined, root, profile, undefined, undefined, {
           includeInstructions,
           indexSynced: true

@@ -9,6 +9,11 @@ import {
   readRepositoryStructuralFacts,
   repositoryImportPairs
 } from "@archcontext/local-runtime/codegraph-adapter";
+import {
+  builtinRepositoryImportPairs,
+  readBuiltinRepositoryStructuralFacts,
+  resolveEffectiveRepositoryProvider
+} from "@archcontext/local-runtime/builtin-code-facts";
 import { readHeadSha, readTrackedTreeEntries, listGitVisibleFiles } from "@archcontext/local-runtime/git-adapter";
 import { declaredWorkspacePackages } from "./refactor-scan";
 
@@ -70,9 +75,12 @@ function readCapabilityDependenciesUnchecked(root: string, request: CapabilityDe
   const sourceFiles = listGitVisibleFiles(root);
   const worktreeDigest = computeWorktreeDigest(root, sourceFiles);
   const files = readTrackedTreeEntries(root).filter((entry) => entry.type === "blob").map((entry) => entry.path);
-  const imports = readImports(root, importNodeLimit, worktreeDigest, sourceFiles);
+  const provider = resolveEffectiveRepositoryProvider(root);
+  const imports = readImports(root, importNodeLimit, worktreeDigest, sourceFiles, provider);
   const structuralFacts = imports.availability === "ready" && imports.indexedWorktreeDigest === worktreeDigest
-    ? readRepositoryStructuralFacts(root, files, { callEdgeLimit: CAPABILITY_DEPENDENCIES_CALL_EDGE_LIMIT })
+    ? (provider === "builtin"
+        ? readBuiltinRepositoryStructuralFacts(root, files, { callEdgeLimit: CAPABILITY_DEPENDENCIES_CALL_EDGE_LIMIT })
+        : readRepositoryStructuralFacts(root, files, { callEdgeLimit: CAPABILITY_DEPENDENCIES_CALL_EDGE_LIMIT }))
     : undefined;
   const matrix = measureCapabilityDependencies({
     nodes: model.nodes,
@@ -142,9 +150,17 @@ function loadModel(root: string): NativeModel {
 }
 
 /** A failed index read is the `unavailable` answer, never a guessed edge set. */
-function readImports(root: string, limit: number, worktreeDigest: string, sourceFiles: readonly string[]): ReturnType<typeof repositoryImportPairs> {
+function readImports(
+  root: string,
+  limit: number,
+  worktreeDigest: string,
+  sourceFiles: readonly string[],
+  provider: "builtin" | "codegraph" = resolveEffectiveRepositoryProvider(root)
+): ReturnType<typeof repositoryImportPairs> {
   try {
-    return repositoryImportPairs(root, limit, worktreeDigest, sourceFiles);
+    return provider === "builtin"
+      ? builtinRepositoryImportPairs(root, limit, worktreeDigest, sourceFiles)
+      : repositoryImportPairs(root, limit, worktreeDigest, sourceFiles);
   } catch {
     return {
       pairs: [],

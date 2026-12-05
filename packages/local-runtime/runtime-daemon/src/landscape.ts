@@ -11,6 +11,7 @@ import { compileLandscapeTaskContext } from "@archcontext/core/context-compiler"
 import { defaultJiebaSearchTokenizer } from "@archcontext/local-runtime/search-tokenizer";
 import { errorEnvelope, okEnvelope, type Json, type JsonEnvelope, type ModelStorePort, type WorkspaceRef } from "@archcontext/contracts";
 import { MultiRepoCodeGraphAdapter, type CodeGraphProvider } from "@archcontext/local-runtime/codegraph-adapter";
+import { MultiRepoBuiltinCodeFactsAdapter, resolveCodeFactsProviderId } from "@archcontext/local-runtime/builtin-code-facts";
 import type { RuntimeLocalStore } from "@archcontext/local-runtime/local-store-sqlite";
 
 interface LandscapeContext {
@@ -20,6 +21,7 @@ interface LandscapeContext {
   sessions: Pick<Map<string, unknown>, "has" | "delete" | "keys">;
   openSession(root: string): Promise<{ workspace: WorkspaceRef }>;
   codeGraphProviderFactory: (repository: RepositoryRegistration) => CodeGraphProvider;
+  codeGraphProviderFactoryInjected?: boolean;
   readModelStore: ModelStorePort;
 }
 
@@ -183,7 +185,9 @@ export class LandscapeService {
       relations: await this.context.localStore.listCrossRepoRelations(this.landscape),
       workspaces,
       task,
-      codeFacts: new MultiRepoCodeGraphAdapter(this.createLandscapeCodeGraphProviders()),
+      codeFacts: (!this.context.codeGraphProviderFactoryInjected && resolveCodeFactsProviderId() === "builtin")
+        ? new MultiRepoBuiltinCodeFactsAdapter()
+        : new MultiRepoCodeGraphAdapter(this.createLandscapeCodeGraphProviders()),
       modelStore: this.context.readModelStore,
       tokenizer: defaultJiebaSearchTokenizer(),
       budget: { maxBytes: 12_288, maxItems: maxSymbols }

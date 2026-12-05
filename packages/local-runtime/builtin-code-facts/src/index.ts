@@ -27,6 +27,21 @@ export {
   type ReadBuiltinRefImpactOptions
 } from "./ref-impact";
 export {
+  assertBuiltinRepositoryCodeFactsReady,
+  builtinCodeFactsStorePresent,
+  effectiveCodeFactsAvailable,
+  inspectBuiltinRepositoryCodeFacts,
+  inspectBuiltinRepositoryCodeFactsReadiness,
+  legacyCodeGraphDirPresent,
+  prepareBuiltinArchitectureDocumentationProjectionSnapshot,
+  prepareBuiltinProjectionCodeFacts,
+  readManifestCodeFactsProvider,
+  resolveEffectiveRepositoryProvider,
+  runBuiltinIndexSeed,
+  type BuiltinRepositoryCodeFactsOptions,
+  type EffectiveRepositoryProviderOptions
+} from "./repository-facts";
+export {
   ARCHCONTEXT_CODE_FACTS_PROVIDER_ENV,
   AUTO_PRUNE_STORE_BYTES,
   buildRefTreeManifest,
@@ -36,6 +51,7 @@ export {
   resolveManifestBlobFactsSync,
   streamGitBlobsChunked,
   syncBuiltinTreeFacts,
+  syncBuiltinTreeFactsSync,
   type BuiltinTreeManifestBuildResult,
   type BuiltinTreeManifestV1,
   type SyncBuiltinTreeResult,

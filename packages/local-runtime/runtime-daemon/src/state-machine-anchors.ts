@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import type { StateMachineAnchor, StateMachineCodeSource, StateMachineV1 } from "@archcontext/contracts";
 import { matchingDeclarations, sourceContentDigest, splitSymbol } from "@archcontext/core/projection-engine";
 import { openCodeGraphSymbolReader, type CodeGraphCallee, type CodeGraphIndexedDeclaration, type CodeGraphSymbolReaderResult } from "@archcontext/local-runtime/codegraph-adapter";
+import { openBuiltinSymbolReader, resolveEffectiveRepositoryProvider } from "@archcontext/local-runtime/builtin-code-facts";
 
 export interface StateMachineAnchorScope {
   /** The Git-visible files of this invocation. */
@@ -47,7 +48,13 @@ export function stateMachineAnchors(root: string, machines: readonly StateMachin
   const symbolAnchors = anchors.flat().filter((anchor) => anchor.source.symbol !== undefined && scope.files.has(anchor.source.path));
   let opened: CodeGraphSymbolReaderResult | undefined;
   try {
-    if (symbolAnchors.length > 0) opened = scope.symbols ?? openCodeGraphSymbolReader(root);
+    if (symbolAnchors.length > 0) {
+      opened = scope.symbols ?? (
+        resolveEffectiveRepositoryProvider(root) === "builtin"
+          ? openBuiltinSymbolReader(root)
+          : openCodeGraphSymbolReader(root)
+      );
+    }
     const reader = opened?.availability === "ready" ? opened.reader : undefined;
     const files = new Map<string, AnchorFile>();
     const fileAt = (path: string): AnchorFile => {
