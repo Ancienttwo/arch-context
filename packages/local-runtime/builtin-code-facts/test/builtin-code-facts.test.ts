@@ -482,4 +482,35 @@ describe("ADR-0059 Slice S3 builtin code-facts overlay, L2 graph & CodeFactsPort
       rmSync(scratch, { recursive: true, force: true });
     }
   });
+
+  test("each linked worktree reads the symbols of its own last sync from the shared store", async () => {
+    await preloadCodeFactsGrammars();
+    const scratch = mkdtempSync(join(tmpdir(), "builtin-wt-manifest-"));
+    const primary = join(scratch, "primary");
+    const linked = join(scratch, "linked");
+    const dbPath = join(scratch, "code-facts.sqlite");
+    try {
+      mkdirSync(primary);
+      git(primary, "init", "-q", "-b", "main");
+      writeFiles(primary, { "src/a.ts": "export function alphaOnlyInMain(): number { return 1; }\n" });
+      git(primary, "add", ".");
+      git(primary, "commit", "-q", "-m", "init");
+      git(primary, "worktree", "add", "-q", "-b", "side", linked);
+      writeFiles(linked, { "src/a.ts": "export function betaOnlyInLinked(): number { return 2; }\n" });
+      git(linked, "commit", "-q", "-am", "side");
+
+      await syncBuiltinTreeFacts(primary, { databasePath: dbPath });
+      await syncBuiltinTreeFacts(linked, { databasePath: dbPath });
+
+      const fromPrimary = openBuiltinSymbolReader(primary, { databasePath: dbPath });
+      const fromLinked = openBuiltinSymbolReader(linked, { databasePath: dbPath });
+      if (fromPrimary.availability !== "ready" || fromLinked.availability !== "ready") throw new Error("reader unavailable");
+      expect(fromPrimary.reader.declarationsNamed("alphaOnlyInMain").map((d) => d.name)).toEqual(["alphaOnlyInMain"]);
+      expect(fromPrimary.reader.declarationsNamed("betaOnlyInLinked")).toEqual([]);
+      expect(fromLinked.reader.declarationsNamed("betaOnlyInLinked").map((d) => d.name)).toEqual(["betaOnlyInLinked"]);
+      expect(fromLinked.reader.declarationsNamed("alphaOnlyInMain")).toEqual([]);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
 });

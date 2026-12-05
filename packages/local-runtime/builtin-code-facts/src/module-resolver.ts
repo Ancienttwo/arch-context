@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import {
   CAPABILITY_DEPENDENCIES_CALL_EDGE_LIMIT,
@@ -46,6 +46,7 @@ import {
 import { listGitVisibleFiles, normalizePackageExports, type WorkspacePackageV1 } from "../../git-adapter/src/index";
 import {
   buildWorktreeTreeManifest,
+  lastSyncedManifestKey,
   resolveManifestBlobFactsSync,
   type BuiltinTreeManifestV1
 } from "./tree-manifest";
@@ -1249,8 +1250,46 @@ export function openBuiltinSymbolReader(
 
   let graph: ResolvedL2GraphV1;
   try {
-    // Build from the current worktree: the store is shared by every linked worktree of the repository.
-    const manifest = buildWorktreeTreeManifest(workspaceRoot, store).manifest;
+    let manifest: BuiltinTreeManifestV1 | undefined;
+    const rawSynced = store.readEngineMeta(lastSyncedManifestKey(workspaceRoot));
+    if (rawSynced) {
+      try {
+        const parsed = JSON.parse(rawSynced) as {
+          source: "ref" | "worktree";
+          commitSha: string;
+          treeOid: string | null;
+          visiblePaths: string[];
+          entries: BuiltinTreeManifestV1["entries"];
+          unindexedSupportedPaths: string[];
+          treeFactsDigest: string;
+        };
+        if (parsed && Array.isArray(parsed.entries) && Array.isArray(parsed.visiblePaths)) {
+          const manifestVisiblePaths = new Set(parsed.visiblePaths);
+          manifest = {
+            source: parsed.source,
+            root: workspaceRoot,
+            commitSha: parsed.commitSha,
+            treeOid: parsed.treeOid,
+            visiblePaths: manifestVisiblePaths,
+            entries: parsed.entries,
+            unindexedSupportedPaths: new Set(parsed.unindexedSupportedPaths ?? []),
+            treeFactsDigest: parsed.treeFactsDigest,
+            readTextFile: (repoPath: string) => {
+              if (!manifestVisiblePaths.has(repoPath)) return undefined;
+              try {
+                const abs = join(workspaceRoot, repoPath);
+                return lstatSync(abs).isFile() ? readFileSync(abs, "utf8") : undefined;
+              } catch { return undefined; }
+            }
+          };
+        }
+      } catch {
+        manifest = undefined;
+      }
+    }
+    if (!manifest) {
+      manifest = buildWorktreeTreeManifest(workspaceRoot, store).manifest;
+    }
     const blobsByPath = new Map<string, ExtractedBlobFactsV1>();
     for (const entry of manifest.entries) {
       const facts = store.readBlobFacts({

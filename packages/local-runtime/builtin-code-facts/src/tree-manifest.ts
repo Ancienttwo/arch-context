@@ -395,6 +395,14 @@ function readBoundedDiskFile(absPath: string, size: number): Buffer {
  * - Modified and non-ignored untracked regular files read bounded bytes from the worktree.
  * - Never writes or refreshes `.git/index` (`GIT_OPTIONAL_LOCKS=0`).
  */
+/**
+ * Engine-meta key of the manifest the last worktree sync of `root` indexed. The store is shared by
+ * every linked worktree of a repository, so each worktree keeps its own row.
+ */
+export function lastSyncedManifestKey(root: string): string {
+  return `last_synced_manifest:${createHash("sha256").update(resolve(root)).digest("hex")}`;
+}
+
 export function buildWorktreeTreeManifest(
   root: string,
   store?: CodeFactsBlobStore
@@ -751,6 +759,17 @@ export async function syncBuiltinTreeFacts(
     store.writeEngineMeta("extractor_version", String(EXTRACTION_VERSION));
     store.writeEngineMeta("index_state", "complete");
     store.writeEngineMeta("pending_refs", "0");
+    if (options.ref === undefined) {
+      store.writeEngineMeta(lastSyncedManifestKey(built.manifest.root), JSON.stringify({
+        source: built.manifest.source,
+        commitSha: built.manifest.commitSha,
+        treeOid: built.manifest.treeOid,
+        visiblePaths: [...built.manifest.visiblePaths],
+        entries: built.manifest.entries,
+        unindexedSupportedPaths: [...built.manifest.unindexedSupportedPaths],
+        treeFactsDigest: built.manifest.treeFactsDigest
+      }));
+    }
 
     let prunedBlobs = 0;
     const shouldPrune = options.prune === true || (() => {
@@ -862,6 +881,17 @@ export function syncBuiltinTreeFactsSync(
     store.writeEngineMeta("extractor_version", String(EXTRACTION_VERSION));
     store.writeEngineMeta("index_state", "complete");
     store.writeEngineMeta("pending_refs", "0");
+    if (options.ref === undefined) {
+      store.writeEngineMeta(lastSyncedManifestKey(built.manifest.root), JSON.stringify({
+        source: built.manifest.source,
+        commitSha: built.manifest.commitSha,
+        treeOid: built.manifest.treeOid,
+        visiblePaths: [...built.manifest.visiblePaths],
+        entries: built.manifest.entries,
+        unindexedSupportedPaths: [...built.manifest.unindexedSupportedPaths],
+        treeFactsDigest: built.manifest.treeFactsDigest
+      }));
+    }
 
     let prunedBlobs = 0;
     const shouldPrune = options.prune === true || (() => {
