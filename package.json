@@ -37,6 +37,8 @@
     "preflight:archctx:npm": "node scripts/publish-archctx.mjs",
     "publish:archctx": "node scripts/publish-archctx.mjs --confirm-publish",
     "apply:model-proposal": "bun scripts/apply-model-proposal.ts",
+    "pin:projection": "bun scripts/projection-golden.ts",
+    "pin:cli": "bun scripts/cli-behavior-snapshot.ts",
     "readback:release": "bun scripts/release-provenance-readback.ts run --out docs/verification/release-provenance-readback.json --report docs/verification/release-provenance.md --json",
     "verify:explorer": "bun scripts/explorer-view-compiler-readback.mjs --check",
     "verify": "bun scripts/check-bun-version.mjs && bun run typecheck && node scripts/package-boundary-audit.mjs && node scripts/production-mock-reachability-audit.mjs && bun run verify:architecture-mermaid && bun run check:architecture-mermaid && bun run verify:practices && bun run test:codegraph-selector-node && bun test --timeout 60000 && bun run verify:explorer && node scripts/packaged-cli-smoke.mjs && bun evals/run.ts --check",
