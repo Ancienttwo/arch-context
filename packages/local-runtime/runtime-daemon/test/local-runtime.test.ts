@@ -1856,7 +1856,7 @@ describe("local runtime foundation", () => {
         mode: "production",
         productionSafe: true,
         adapters: {
-          codeFacts: "codegraph-cli",
+          codeFacts: "builtin",
           codeGraphProviderFactory: "codegraph-cli",
           modelStore: "yaml",
           localStore: "sqlite",

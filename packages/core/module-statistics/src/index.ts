@@ -4,6 +4,7 @@ import {
   CAPABILITY_DEPENDENCIES_SCHEMA_VERSION,
   CAPABILITY_DEPENDENCY_DECLARING_RELATION_KINDS,
   MODULE_STATISTICS_SCHEMA_VERSION,
+  type CodeFactsProviderIdV1,
   digestJson,
   type CapabilityDependenciesV1,
   type CapabilityDependencyCellV1,
@@ -109,6 +110,7 @@ export interface ModuleStatisticsWorkspacePackageV1 {
 }
 
 export interface ModuleStatisticsCodeFactsInputV1 {
+  provider?: CodeFactsProviderIdV1;
   version: string;
   binaryDigest: string;
   /**
@@ -676,7 +678,7 @@ export function measureModuleStatistics(input: ModuleStatisticsInputV1): ModuleS
   }));
 
   const codeFacts = {
-    provider: "codegraph" as const,
+    provider: input.codeFacts.provider ?? ("codegraph" as const),
     version: input.codeFacts.version,
     binaryDigest: input.codeFacts.binaryDigest,
     // Emitted only when the index attested to the tree that was measured; the frozen validator

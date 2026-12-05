@@ -11,6 +11,7 @@ import {
 } from "@archcontext/contracts";
 import { manifestDecisionDiagnostics, repositoryFingerprint } from "@archcontext/core/architecture-domain";
 import { inspectRepositoryCodeFacts } from "@archcontext/local-runtime/codegraph-adapter";
+import { inspectBuiltinRepositoryCodeFacts, resolveEffectiveRepositoryProvider } from "@archcontext/local-runtime/builtin-code-facts";
 import { localEgressStatus } from "@archcontext/local-runtime/egress";
 import { localEgressAdmission, withLocalEgress } from "@archcontext/local-runtime/egress-admission";
 import { findRepositoryRoot, readHeadSha } from "@archcontext/local-runtime/git-adapter";
@@ -202,7 +203,10 @@ export async function doctorReport(cwd: string, args: string[] = []) {
   const git = doctorGit(cwd);
   const sqlite = doctorSqlite(cwd);
   const permissions = doctorPermissions(cwd);
-  const codeFacts = inspectRepositoryCodeFacts(("root" in git && git.root) || cwd);
+  const targetRoot = ("root" in git && git.root) || cwd;
+  const codeFacts = resolveEffectiveRepositoryProvider(targetRoot) === "builtin"
+    ? inspectBuiltinRepositoryCodeFacts(targetRoot)
+    : inspectRepositoryCodeFacts(targetRoot);
   const hardening = diagnostics(localEgressStatus(process.env, {
     updateCheckRequested: args.includes("--check-updates") || process.env[UPDATE_CHECK_ENV] === "1"
   }));

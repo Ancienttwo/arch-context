@@ -211,7 +211,7 @@ function runRuntimeProductionAssertion() {
       if (report.mode !== "production") throw new Error("expected production composition mode");
       if (report.productionSafe !== true) throw new Error("expected productionSafe=true");
       const expectedAdapters = {
-        codeFacts: "codegraph-cli",
+        codeFacts: "builtin",
         codeGraphProviderFactory: "codegraph-cli",
         modelStore: "yaml",
         localStore: "sqlite",

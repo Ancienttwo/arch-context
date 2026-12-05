@@ -19,7 +19,7 @@ export function createDefaultManifest(productId: string, productName: string, op
   const disableInstructions = options.modelOnly === true || options.noInstructions === true;
   return {
     schemaVersion: "archcontext.manifest/v1",
-    codeFacts: { provider: "codegraph", mode: "embedded", required: true },
+    codeFacts: { provider: "builtin", mode: "embedded", required: true },
     content: {
       decisions: "docs/adr",
       generated: ".archcontext/generated",

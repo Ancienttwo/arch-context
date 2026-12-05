@@ -38,6 +38,15 @@ import {
   repositoryImportPairs
 } from "@archcontext/local-runtime/codegraph-adapter";
 import {
+  BUILTIN_CODE_FACTS_SCHEMA_DIGEST,
+  BUILTIN_CODE_FACTS_VERSION,
+  builtinCodeFactsStorePresent,
+  builtinRepositoryImportPairs,
+  readBuiltinRepositoryStructuralFacts,
+  resolveEffectiveRepositoryProvider
+} from "@archcontext/local-runtime/builtin-code-facts";
+import type { CodeFactsProviderIdV1 } from "@archcontext/contracts";
+import {
   readGitCoChangeHistory,
   readHeadCommitterDate,
   readTrackedSourceFiles,
@@ -277,6 +286,7 @@ function loadModel(root: string): ReturnType<typeof loadNativeModelFromArchConte
 }
 
 interface RefactorScanCodeFactsV1 {
+  provider: CodeFactsProviderIdV1;
   pairs: { from: string; specifier: string; to: string | null; line?: number }[];
   truncated: boolean;
   importNodeCount: number | null;
@@ -294,10 +304,29 @@ function readCodeFacts(
   edgeLimit: number,
   scope?: NonNullable<Parameters<typeof repositoryImportPairs>[4]>["scope"]
 ): RefactorScanCodeFactsV1 {
+  const provider = resolveEffectiveRepositoryProvider(root);
+  if (provider === "builtin") {
+    const indexed = builtinCodeFactsStorePresent(root);
+    const imports = builtinRepositoryImportPairs(root, edgeLimit, worktreeDigest, sourceFiles, { scope });
+    const attestation = indexed
+      ? { version: BUILTIN_CODE_FACTS_VERSION, binaryDigest: BUILTIN_CODE_FACTS_SCHEMA_DIGEST }
+      : { version: "", binaryDigest: "" };
+    return {
+      provider: "builtin",
+      pairs: imports.pairs,
+      truncated: imports.truncated,
+      importNodeCount: imports.importNodeCount,
+      importNodeLimitExceeded: imports.importNodeLimitExceeded,
+      availability: imports.availability,
+      indexedWorktreeDigest: imports.indexedWorktreeDigest,
+      ...attestation
+    };
+  }
   const indexed = codeGraphIndexAvailable(root);
   const imports = repositoryImportPairs(root, edgeLimit, worktreeDigest, sourceFiles, { scope });
   const attestation = indexed ? attestCodeGraphRuntime() : { version: "", binaryDigest: "" };
   return {
+    provider: "codegraph",
     pairs: imports.pairs,
     truncated: imports.truncated,
     importNodeCount: imports.importNodeCount,
@@ -336,7 +365,9 @@ export function measureRefactorSnapshot(input: {
     ])
   });
   const structuralFacts = codeFacts.availability === "ready" && codeFacts.indexedWorktreeDigest === input.worktree.worktreeDigest
-    ? readRepositoryStructuralFacts(input.root, trackedFiles.map((file) => file.path))
+    ? (codeFacts.provider === "builtin"
+        ? readBuiltinRepositoryStructuralFacts(input.root, trackedFiles.map((file) => file.path))
+        : readRepositoryStructuralFacts(input.root, trackedFiles.map((file) => file.path)))
     : undefined;
   const gitHistory = readGitCoChangeHistory(input.root);
 
@@ -353,6 +384,7 @@ export function measureRefactorSnapshot(input: {
     importNodeCount: codeFacts.importNodeCount,
     importNodeLimitExceeded: codeFacts.importNodeLimitExceeded,
     codeFacts: {
+      provider: codeFacts.provider,
       version: codeFacts.version,
       binaryDigest: codeFacts.binaryDigest,
       availability: codeFacts.availability,

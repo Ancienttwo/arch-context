@@ -17,6 +17,7 @@ import {
   type ProseAnchorTree
 } from "@archcontext/core/projection-engine";
 import { memoizedSourceDeclarations, openCodeGraphSymbolReader, type CodeGraphSymbolReader } from "@archcontext/local-runtime/codegraph-adapter";
+import { openBuiltinSymbolReader, resolveEffectiveRepositoryProvider } from "@archcontext/local-runtime/builtin-code-facts";
 import { findRepositoryRoot, listGitVisibleFiles } from "@archcontext/local-runtime/git-adapter";
 import { committedArchitectureDocsProfile } from "./projection-service";
 import { selectedProducerFailureEnvelope } from "./producer-failure";
@@ -50,7 +51,11 @@ export function runDocsAnchorsCommand(cwd: string, options: { profile?: Architec
     const footprints = new Map(loadCapabilitySourceFootprints(root, model, files).map((footprint) => [footprint.nodeId, footprint.files]));
     const contents = fileContentReader(root);
     const tree = gitVisibleTree(root, files, contents);
-    opened = inputs?.symbols ?? openCodeGraphSymbolReader(root);
+    opened = inputs?.symbols ?? (
+      resolveEffectiveRepositoryProvider(root) === "builtin"
+        ? openBuiltinSymbolReader(root)
+        : openCodeGraphSymbolReader(root)
+    );
     const codeGraph: ProseAnchorCodeGraph = opened.availability === "ready"
       ? { availability: "ready", symbols: proseAnchorSymbols(opened.reader, files, contents) }
       : { availability: "unavailable", reasonCode: opened.reasonCode };

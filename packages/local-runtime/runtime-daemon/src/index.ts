@@ -32,7 +32,14 @@ import {
   type RepositorySnapshot,
   type WorkspaceRef
 } from "@archcontext/contracts";
-import { BuiltinCodeFactsAdapter, resolveCodeFactsProviderId } from "@archcontext/local-runtime/builtin-code-facts";
+import {
+  BuiltinCodeFactsAdapter,
+  inspectBuiltinRepositoryCodeFacts,
+  preloadCodeFactsGrammars,
+  resolveCodeFactsProviderId,
+  resolveEffectiveRepositoryProvider,
+  runBuiltinIndexSeed
+} from "@archcontext/local-runtime/builtin-code-facts";
 import {
   CodeGraphAdapter,
   CodeGraphSdkProvider,
@@ -53,6 +60,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { ArchitectureDebtReadError, readCompleteTaskArchitectureDebt, selectedProducerFailureEnvelope } from "./architecture-debt";
 import { ChangeSetAuthorityService } from "./changeset-authority";
+import { RoutingCodeFactsAdapter } from "./routing-code-facts";
 import { localEgressStatus } from "./egress";
 import { ExplorerProjectionService } from "./explorer-projection-service";
 import { ExplorerServerService, type ExplorerServerOptions } from "./explorer-server";
@@ -135,6 +143,13 @@ export { runConstraintCheckCommand } from "./constraints-check";
 export { runFlowSelectorCheckCommand } from "./flow-selector-check";
 export { runStateMachineCheckCommand } from "./state-machine-check";
 export { runCodeGraphIndexSeed } from "@archcontext/local-runtime/codegraph-adapter";
+export {
+  inspectBuiltinRepositoryCodeFacts,
+  preloadCodeFactsGrammars,
+  resolveCodeFactsProviderId,
+  resolveEffectiveRepositoryProvider,
+  runBuiltinIndexSeed
+} from "@archcontext/local-runtime/builtin-code-facts";
 
 export interface RuntimeStatus {
   running: boolean;
@@ -222,7 +237,10 @@ export class ArchctxDaemon implements LocalRuntimeClient {
       if (options.compositionMode === "production") assertProductionRuntimeDeps(deps);
       this.codeFacts = deps.codeFacts ?? (
         resolveCodeFactsProviderId() === "builtin"
-          ? new BuiltinCodeFactsAdapter()
+          ? new RoutingCodeFactsAdapter(
+              () => new BuiltinCodeFactsAdapter(),
+              () => new CodeGraphAdapter(new CodeGraphSdkProvider())
+            )
           : new CodeGraphAdapter(new CodeGraphSdkProvider())
       );
       this.codeGraphProviderFactory = deps.codeGraphProviderFactory ?? (() => new CodeGraphSdkProvider());
@@ -268,6 +286,7 @@ export class ArchctxDaemon implements LocalRuntimeClient {
         sessions: this.sessions,
         openSession: (root) => this.openSession(root),
         codeGraphProviderFactory: this.codeGraphProviderFactory,
+        codeGraphProviderFactoryInjected: Boolean(deps.codeGraphProviderFactory),
         readModelStore: this.modelStore
       });
       this.recommendationsService = new RecommendationsService({
@@ -329,6 +348,9 @@ export class ArchctxDaemon implements LocalRuntimeClient {
     try {
       this.localStore.acquireWriterOwnership?.();
       try {
+        if (this.composition.adapters.codeFacts === "builtin") {
+          await preloadCodeFactsGrammars();
+        }
         await this.localStore.migrate();
         await this.landscapes.restore();
         await this.restoreRepositorySessions();

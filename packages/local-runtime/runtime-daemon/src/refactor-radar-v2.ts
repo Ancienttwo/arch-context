@@ -304,6 +304,7 @@ export function runRefactorSimulate(root: string, request: RefactorSimulationReq
     importNodeCount: measured.codeFacts.importNodeCount,
     importNodeLimitExceeded: measured.codeFacts.importNodeLimitExceeded,
     codeFacts: {
+      provider: measured.codeFacts.provider,
       version: measured.codeFacts.version,
       binaryDigest: measured.codeFacts.binaryDigest,
       availability: measured.codeFacts.availability,

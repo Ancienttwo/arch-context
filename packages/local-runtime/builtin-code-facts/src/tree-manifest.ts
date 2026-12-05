@@ -61,8 +61,8 @@ export function resolveCodeFactsProviderId(
   env: Record<string, string | undefined> = process.env
 ): CodeFactsProviderIdV1 {
   const raw = env[ARCHCONTEXT_CODE_FACTS_PROVIDER_ENV]?.trim().toLowerCase();
-  if (raw === "builtin") return "builtin";
-  return "codegraph";
+  if (raw === "codegraph") return "codegraph";
+  return "builtin";
 }
 
 export interface TreeSourceBlobEntryV1 extends TreeBlobEntryV1 {
@@ -808,6 +808,108 @@ export async function syncBuiltinTreeFacts(
  * `web-tree-sitter` grammars for any uncached in-memory blobs. Returns `undefined` if a missing
  * blob requires a grammar that has not been preloaded yet.
  */
+
+/**
+ * Synchronous variant of `syncBuiltinTreeFacts` for in-process projection and flow commands where
+ * `preloadCodeFactsGrammars()` has already initialized the `web-tree-sitter` runtime.
+ */
+export function syncBuiltinTreeFactsSync(
+  root: string,
+  options: {
+    ref?: string | { commitSha: string; treeOid: string };
+    databasePath?: string;
+    nowMs?: number;
+    prune?: boolean;
+  } = {}
+): SyncBuiltinTreeResult {
+  const resolvedRoot = resolve(root);
+  const databasePath = options.databasePath ?? defaultCodeFactsStorePath(resolvedRoot);
+  const nowMs = options.nowMs ?? Date.now();
+
+  const store = CodeFactsBlobStore.openWritable(databasePath);
+  try {
+    const built = options.ref !== undefined
+      ? buildRefTreeManifest(resolvedRoot, options.ref, store)
+      : buildWorktreeTreeManifest(resolvedRoot, store);
+
+    const mappedGitOids = store.putGitOidMappings(built.newOidMappings);
+
+    const allKeys: BlobFactKeyV1[] = [...built.pendingBlobs.values()].map((item) => ({
+      blobSha256: item.blobSha256,
+      language: item.language,
+      extractorVersion: EXTRACTION_VERSION
+    }));
+
+    const missingKeys = store.missingBlobKeys(allKeys);
+    const missingSet = new Set(missingKeys.map((k) => `${k.blobSha256}|${k.language}`));
+
+    const needGitBackfill: { objectId: string; byteLength: number | null }[] = [];
+    for (const key of missingKeys) {
+      const pending = built.pendingBlobs.get(`${key.blobSha256}|${key.language}`);
+      if (pending && !pending.oversize && !pending.bytes && pending.gitOid) {
+        needGitBackfill.push({ objectId: pending.gitOid, byteLength: pending.byteLength });
+      }
+    }
+    const backfilled = needGitBackfill.length > 0
+      ? streamGitBlobsChunked(resolvedRoot, needGitBackfill)
+      : new Map<string, StreamedGitBlobMeasurement>();
+
+    const extractedBatch: ExtractedBlobFactsV1[] = [];
+    for (const key of missingKeys) {
+      const pending = built.pendingBlobs.get(`${key.blobSha256}|${key.language}`);
+      if (!pending) continue;
+      if (pending.oversize) {
+        extractedBatch.push({
+          blobSha256: pending.blobSha256,
+          language: pending.language,
+          extractorVersion: EXTRACTION_VERSION,
+          byteLength: pending.byteLength,
+          lineCount: 0,
+          oversize: true,
+          parseErrors: 0,
+          declarations: [],
+          imports: [],
+          occurrences: []
+        });
+        continue;
+      }
+      const bytes = pending.bytes ?? (pending.gitOid ? backfilled.get(pending.gitOid)?.bytes ?? null : null);
+      if (!bytes) continue;
+      extractedBatch.push(extractBlobFactsForLanguageSync(pending.language, bytes));
+    }
+
+    const upsertRes = store.upsertBlobFactsBatch(extractedBatch, nowMs);
+    const presentKeys = allKeys.filter((k) => !missingSet.has(`${k.blobSha256}|${k.language}`));
+    const touchedExisting = store.touchBlobs(presentKeys, nowMs);
+
+    let prunedBlobs = 0;
+    const shouldPrune = options.prune === true || (() => {
+      if (databasePath === ":memory:") return false;
+      try { return statSync(databasePath).size > AUTO_PRUNE_STORE_BYTES; }
+      catch { return false; }
+    })();
+    if (shouldPrune) {
+      const retain = new Set(built.manifest.entries.map((e) => e.blobSha256));
+      prunedBlobs = store.pruneExpiredBlobs({
+        activeExtractorVersion: EXTRACTION_VERSION,
+        nowMs,
+        retainBlobHashes: retain
+      }).deletedBlobs;
+    }
+
+    return {
+      manifest: built.manifest,
+      databasePath,
+      insertedBlobs: upsertRes.inserted,
+      touchedBlobs: upsertRes.touched + touchedExisting,
+      mappedGitOids,
+      prunedBlobs
+    };
+  } finally {
+    store.close();
+  }
+}
+
 export function resolveManifestBlobFactsSync(
   root: string,
   built: BuiltinTreeManifestBuildResult,

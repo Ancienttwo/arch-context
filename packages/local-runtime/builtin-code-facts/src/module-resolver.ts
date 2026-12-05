@@ -868,17 +868,7 @@ function loadReadyWorktreeFacts(
       blobsByPath.set(entry.path, facts);
     }
 
-    // Optionally resolve in-memory if grammars are preloaded for uncached files in read-only helpers
-    if (!complete) {
-      const fallback = resolveManifestBlobFactsSync(root, built, store);
-      if (fallback && built.manifest.unindexedSupportedPaths.size === 0) {
-        for (const entry of built.manifest.entries) {
-          const f = fallback.get(`${entry.blobSha256}|${entry.language}`);
-          if (f) blobsByPath.set(entry.path, f);
-        }
-        complete = built.manifest.entries.every((e) => blobsByPath.has(e.path));
-      }
-    }
+    // Strict freshness attestation: any supported file missing from `code-facts.sqlite` leaves `complete = false`.
 
     return { manifest: built.manifest, blobsByPath, complete };
   } finally {

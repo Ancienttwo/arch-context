@@ -3,7 +3,7 @@ audit:
     enabled: false
 codeFacts:
   mode: "embedded"
-  provider: "codegraph"
+  provider: "builtin"
   required: true
 content:
   decisions: "docs/adr"

@@ -1,4 +1,4 @@
-import { CODE_FACTS_ISSUE_MESSAGES, FailureError } from "@archcontext/contracts";
+import { CODE_FACTS_ISSUE_MESSAGES, FailureError, type CodeFactsProviderIdV1 } from "@archcontext/contracts";
 import { existsSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -35,6 +35,7 @@ export interface RepositoryCodeFactsPendingChangesV1 {
 export type RepositoryCodeFactsV1 =
   | {
       schemaVersion: "archcontext.repository-code-facts/v1";
+      provider?: CodeFactsProviderIdV1;
       state: "unavailable";
       requiredVersion: typeof REQUIRED_CODEGRAPH_VERSION;
       reasonCode: "codegraph-unavailable" | "index-open-failed";
@@ -42,6 +43,7 @@ export type RepositoryCodeFactsV1 =
     }
   | {
       schemaVersion: "archcontext.repository-code-facts/v1";
+      provider?: CodeFactsProviderIdV1;
       state: "index-missing";
       indexPresent: false;
       requiredVersion: typeof REQUIRED_CODEGRAPH_VERSION;
@@ -50,6 +52,7 @@ export type RepositoryCodeFactsV1 =
     }
   | {
       schemaVersion: "archcontext.repository-code-facts/v1";
+      provider?: CodeFactsProviderIdV1;
       state: "ready" | "not-ready";
       indexPresent: true;
       requiredVersion: typeof REQUIRED_CODEGRAPH_VERSION;

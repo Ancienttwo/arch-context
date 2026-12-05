@@ -71,6 +71,7 @@ import {
 } from "./commands/projection";
 import { runDecideCommand, runScanCommand, runVerifyV2Command } from "./commands/radar";
 import { installMarker, uninstallMarker } from "./local-hardening";
+import { preloadCodeFactsGrammars } from "@archcontext/local-runtime/builtin-code-facts";
 import { runNativeContextCommand } from "./native-context";
 import { runRefImpactCommand } from "./ref-impact";
 
@@ -132,7 +133,12 @@ export async function runCli(command = "help", args: string[] = [], cwd = proces
   }
 }
 
+const GRAMMAR_SKIP_COMMANDS = new Set(["help", "--version", "capabilities", "paths", "install", "uninstall", "hooks", "update"]);
+
 async function runCliUnchecked(command = "help", args: string[] = [], cwd: string, deps: CliRuntimeDeps = {}) {
+  if (!GRAMMAR_SKIP_COMMANDS.has(command) && !args.includes("--help") && !args.includes("-h")) {
+    await preloadCodeFactsGrammars();
+  }
   if (command === "impact") return runRefImpactCommand(args, cwd);
   if (command === "verify" && (args.includes("--base") || args.includes("--help") || args.includes("-h") || args.length === 0)) {
     return runRuntimeVerifyCliCommand(args, cwd);

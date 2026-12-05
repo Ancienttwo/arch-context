@@ -135,6 +135,8 @@ test("D6-B one anchors boundary closes once and preserves the primary refusal fo
       close() { closes++; throw new Error(${JSON.stringify(privateText)}); }
     };
     mock.module("@archcontext/local-runtime/codegraph-adapter", () => ({ ...original, openCodeGraphSymbolReader: () => ({ availability: "ready", reader }) }));
+    const originalBuiltin = await import("@archcontext/local-runtime/builtin-code-facts");
+    mock.module("@archcontext/local-runtime/builtin-code-facts", () => ({ ...originalBuiltin, openBuiltinSymbolReader: () => ({ availability: "ready", reader }) }));
     const { runDocsAnchorsCommand } = await import(${JSON.stringify(resolve(import.meta.dir, "../src/docs-anchors.ts"))});
     const { runArchitectureDebtCommand } = await import(${JSON.stringify(resolve(import.meta.dir, "../src/architecture-debt.ts"))});
     const outcomes = [], nested = [], closeCounts = [];

@@ -1,8 +1,15 @@
 import { FailureError, okEnvelope, type Json, type JsonEnvelope } from "@archcontext/contracts";
 import { architectureDocumentationSourceTreeDigest, checkArchitectureFlowSelectors, loadNativeModelFromArchContext, type NativeModel } from "@archcontext/core/projection-engine";
 import { assertProjectionCodeFactsAvailable, loadCapabilityCodeGraphProjectionInputs, prepareProjectionCodeFacts, REQUIRED_CODEGRAPH_VERSION, seedProjectionCodeGraphIndex } from "@archcontext/local-runtime/codegraph-adapter";
+import {
+  assertBuiltinRepositoryCodeFactsReady,
+  inspectBuiltinRepositoryCodeFactsReadiness,
+  loadBuiltinCapabilityProjectionInputs,
+  prepareBuiltinProjectionCodeFacts,
+  resolveEffectiveRepositoryProvider
+} from "@archcontext/local-runtime/builtin-code-facts";
 import type { CodeGraphReadSession } from "../../codegraph-adapter/src/read-session";
-import { withReadyCodeGraphIndex } from "../../codegraph-adapter/src/ready-index-read";
+import { codeFactsReadFailure, withReadyCodeGraphIndex } from "../../codegraph-adapter/src/ready-index-read";
 import { findRepositoryRoot, listGitVisibleFiles } from "@archcontext/local-runtime/git-adapter";
 import { selectedProducerFailureEnvelope } from "./producer-failure";
 
@@ -17,39 +24,65 @@ import { selectedProducerFailureEnvelope } from "./producer-failure";
 export function runFlowSelectorCheckCommand(cwd: string, options: { binary?: string; noSync?: boolean } = {}, inputs?: {
   model: NativeModel;
   files: readonly string[];
-  readySession(): CodeGraphReadSession;
+  readySession?(): CodeGraphReadSession;
+  builtinReadySelectors?(): ReturnType<typeof loadBuiltinCapabilityProjectionInputs>["selectorEvidence"];
 }): JsonEnvelope {
   try {
     let root: string;
     try { root = findRepositoryRoot(cwd); }
     catch { throw new FailureError("AC_REPO_NOT_FOUND", "git-worktree-required"); }
     const model = inputs?.model ?? loadNativeModelFromArchContext(root);
+    const useBuiltin = !options.binary && !inputs?.readySession && (
+      Boolean(inputs?.builtinReadySelectors) ||
+      resolveEffectiveRepositoryProvider(root, { forceCodeGraph: Boolean(options.binary) }) === "builtin"
+    );
     if (inputs || options.noSync) {
-      const selectorEvidence = inputs ? loadCapabilityCodeGraphProjectionInputs(root, model, {
-        sourceFiles: inputs.files, importGraphs: false, session: inputs.readySession()
-      }).selectorEvidence : withReadyCodeGraphIndex(root, graph => loadCapabilityCodeGraphProjectionInputs(root, model, {
-        importGraphs: false,
-        // The read session owns the handle, including the post-read revision check.
-        selectorIndexFactory: () => ({
-          getNodesByName: name => graph.getNodesByName(name),
-          getNodesInFile: path => graph.getNodesInFile(path),
-          getNode: id => graph.getNode(id),
-          getOutgoingEdges: id => graph.getOutgoingEdges(id),
-          close: () => undefined
-        })
-      }).selectorEvidence);
+      let selectorEvidence;
+      if (inputs?.builtinReadySelectors) {
+        selectorEvidence = inputs.builtinReadySelectors();
+      } else if (useBuiltin) {
+        assertBuiltinRepositoryCodeFactsReady(root, { tier: "compatibility" });
+        const readiness = inspectBuiltinRepositoryCodeFactsReadiness(root, { tier: "freshness" });
+        if (readiness.facts.state !== "ready") throw codeFactsReadFailure(readiness);
+        selectorEvidence = loadBuiltinCapabilityProjectionInputs(root, model, { importGraphs: false }).selectorEvidence;
+      } else if (inputs?.readySession) {
+        selectorEvidence = loadCapabilityCodeGraphProjectionInputs(root, model, {
+          sourceFiles: inputs.files, importGraphs: false, session: inputs.readySession()
+        }).selectorEvidence;
+      } else {
+        selectorEvidence = withReadyCodeGraphIndex(root, graph => loadCapabilityCodeGraphProjectionInputs(root, model, {
+          importGraphs: false,
+          // The read session owns the handle, including the post-read revision check.
+          selectorIndexFactory: () => ({
+            getNodesByName: name => graph.getNodesByName(name),
+            getNodesInFile: path => graph.getNodesInFile(path),
+            getNode: id => graph.getNode(id),
+            getOutgoingEdges: id => graph.getOutgoingEdges(id),
+            close: () => undefined
+          })
+        }).selectorEvidence);
+      }
       return okEnvelope("flows.check", checkArchitectureFlowSelectors({
         model, selectorEvidence, codeGraph: { availability: "ready", version: REQUIRED_CODEGRAPH_VERSION }
       }) as unknown as Json);
     }
-    seedProjectionCodeGraphIndex(root, options.binary ? { binary: options.binary } : {});
     const sourceFiles = listGitVisibleFiles(root);
-    const prepared = prepareProjectionCodeFacts(root, model, {
-      sourceTreeDigest: architectureDocumentationSourceTreeDigest(root, model, sourceFiles),
-      sourceFiles,
-      importGraphs: false,
-      ...(options.binary ? { binary: options.binary } : {})
-    });
+    const prepared = useBuiltin
+      ? prepareBuiltinProjectionCodeFacts(root, model, {
+          sourceTreeDigest: architectureDocumentationSourceTreeDigest(root, model, sourceFiles),
+          sourceFiles,
+          importGraphs: false
+        })
+      : (() => {
+          seedProjectionCodeGraphIndex(root, options.binary ? { binary: options.binary } : {});
+          const refreshedFiles = listGitVisibleFiles(root);
+          return prepareProjectionCodeFacts(root, model, {
+            sourceTreeDigest: architectureDocumentationSourceTreeDigest(root, model, refreshedFiles),
+            sourceFiles: refreshedFiles,
+            importGraphs: false,
+            ...(options.binary ? { binary: options.binary } : {})
+          });
+        })();
     assertProjectionCodeFactsAvailable(root, prepared);
     return okEnvelope("flows.check", checkArchitectureFlowSelectors({
       model,
