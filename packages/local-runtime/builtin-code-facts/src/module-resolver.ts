@@ -1249,42 +1249,8 @@ export function openBuiltinSymbolReader(
 
   let graph: ResolvedL2GraphV1;
   try {
-    let manifest: BuiltinTreeManifestV1 | undefined;
-    const rawSynced = store.readEngineMeta("last_synced_manifest");
-    if (rawSynced) {
-      try {
-        const parsed = JSON.parse(rawSynced) as {
-          source: "ref" | "worktree";
-          commitSha: string;
-          treeOid: string | null;
-          visiblePaths: string[];
-          entries: BuiltinTreeManifestV1["entries"];
-          unindexedSupportedPaths: string[];
-          treeFactsDigest: string;
-        };
-        if (parsed && Array.isArray(parsed.entries) && Array.isArray(parsed.visiblePaths)) {
-          manifest = {
-            source: parsed.source,
-            root: workspaceRoot,
-            commitSha: parsed.commitSha,
-            treeOid: parsed.treeOid,
-            visiblePaths: new Set(parsed.visiblePaths),
-            entries: parsed.entries,
-            unindexedSupportedPaths: new Set(parsed.unindexedSupportedPaths ?? []),
-            treeFactsDigest: parsed.treeFactsDigest,
-            readTextFile: (repoPath: string) => {
-              try { return readFileSync(join(workspaceRoot, repoPath), "utf8"); }
-              catch { return undefined; }
-            }
-          };
-        }
-      } catch {
-        manifest = undefined;
-      }
-    }
-    if (!manifest) {
-      manifest = buildWorktreeTreeManifest(workspaceRoot, store).manifest;
-    }
+    // Build from the current worktree: the store is shared by every linked worktree of the repository.
+    const manifest = buildWorktreeTreeManifest(workspaceRoot, store).manifest;
     const blobsByPath = new Map<string, ExtractedBlobFactsV1>();
     for (const entry of manifest.entries) {
       const facts = store.readBlobFacts({

@@ -751,17 +751,6 @@ export async function syncBuiltinTreeFacts(
     store.writeEngineMeta("extractor_version", String(EXTRACTION_VERSION));
     store.writeEngineMeta("index_state", "complete");
     store.writeEngineMeta("pending_refs", "0");
-    if (options.ref === undefined) {
-      store.writeEngineMeta("last_synced_manifest", JSON.stringify({
-        source: built.manifest.source,
-        commitSha: built.manifest.commitSha,
-        treeOid: built.manifest.treeOid,
-        visiblePaths: [...built.manifest.visiblePaths],
-        entries: built.manifest.entries,
-        unindexedSupportedPaths: [...built.manifest.unindexedSupportedPaths],
-        treeFactsDigest: built.manifest.treeFactsDigest
-      }));
-    }
 
     let prunedBlobs = 0;
     const shouldPrune = options.prune === true || (() => {
@@ -873,17 +862,6 @@ export function syncBuiltinTreeFactsSync(
     store.writeEngineMeta("extractor_version", String(EXTRACTION_VERSION));
     store.writeEngineMeta("index_state", "complete");
     store.writeEngineMeta("pending_refs", "0");
-    if (options.ref === undefined) {
-      store.writeEngineMeta("last_synced_manifest", JSON.stringify({
-        source: built.manifest.source,
-        commitSha: built.manifest.commitSha,
-        treeOid: built.manifest.treeOid,
-        visiblePaths: [...built.manifest.visiblePaths],
-        entries: built.manifest.entries,
-        unindexedSupportedPaths: [...built.manifest.unindexedSupportedPaths],
-        treeFactsDigest: built.manifest.treeFactsDigest
-      }));
-    }
 
     let prunedBlobs = 0;
     const shouldPrune = options.prune === true || (() => {

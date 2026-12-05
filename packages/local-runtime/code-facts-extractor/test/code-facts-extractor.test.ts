@@ -21,7 +21,7 @@ describe("ADR-0059 Slice S2 web-tree-sitter multi-language extractor", () => {
     for (const vocab of [CODE_FACTS_LANGUAGES, CODE_FACTS_DECLARATION_KINDS, CODE_FACTS_OCCURRENCE_KINDS]) {
       expect([...vocab]).toEqual([...new Set(vocab)].sort());
     }
-    expect(EXTRACTION_VERSION).toBe(1);
+    expect(EXTRACTION_VERSION).toBe(2);
     expect(Object.keys(PINNED_WASM_ARTIFACT_DIGESTS).sort()).toEqual([
       "tree-sitter-go.wasm",
       "tree-sitter-javascript.wasm",

@@ -48,7 +48,7 @@ export const CODE_FACTS_OCCURRENCE_KINDS = [
   "references"
 ] as const satisfies readonly CodeFactsOccurrenceKindV1[];
 
-export const EXTRACTION_VERSION = 1 as const;
+export const EXTRACTION_VERSION = 2 as const;
 
 /** ADR-0059 §3.1: blobs larger than 1 MiB receive an `oversize` stamp without parsing. */
 export const MAX_EXTRACTION_SOURCE_BYTES = 1024 * 1024;
