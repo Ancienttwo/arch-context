@@ -1,11 +1,11 @@
 import { digestJson, FailureError, type ArchitectureDebtReportV1, type ExternalDocumentationCacheEntry, type ExternalDocumentationProvider, type Json, type LocalStorePort } from "@archcontext/contracts";
 import type { CrossRepoRelation, Landscape } from "@archcontext/core/architecture-domain";
-import { randomUUID } from "node:crypto";
-import { chmodSync, closeSync, constants as fsConstants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, constants as fsConstants, copyFileSync, existsSync, lstatSync, mkdtempSync, openSync, readSync, realpathSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ARCHCONTEXT_LOCAL_STORE_PATH_ENV, runtimeStatePaths } from "../../runtime-state-paths/src/index";
+import { acquireAdvisoryWriterLock, ensurePrivateDir } from "./writer-lock";
 export { ARCHCONTEXT_STATE_DIR_ENV, ARCHCONTEXT_LOCAL_STORE_PATH_ENV, defaultArchContextStateRoot, runtimeStatePaths, type RuntimeStatePaths } from "../../runtime-state-paths/src/index";
 
 const runtimeRequire = createRequire(import.meta.url);
@@ -96,64 +96,14 @@ export function localStoreWriterOwnershipPath(databasePath: string): string {
   return `${databasePath}.cache.lock`;
 }
 
-function isProcessAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
-function ensurePrivateDir(dir: string): void {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (process.platform !== "win32") try { chmodSync(dir, 0o700); } catch {}
-}
-
-function sleepSync(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
-/** Acquires an exclusive advisory lock file via atomic O_CREAT|O_EXCL (`wx`) with stale-PID cleanup. */
+/** Acquires an exclusive advisory lock file via atomic O_CREAT|O_EXCL (`wx`) with bounded stale-PID cleanup. */
 export function acquireLocalStoreWriterOwnership(databasePath: string): LocalStoreWriterOwnership {
-  const lockPath = localStoreWriterOwnershipPath(databasePath);
-  ensurePrivateDir(dirname(lockPath));
-  const token = randomUUID();
-  const payload = JSON.stringify({ pid: process.pid, databasePath, acquiredAt: new Date().toISOString(), token });
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      const fd = openSync(lockPath, "wx", 0o600);
-      try { writeSync(fd, payload, undefined, "utf8"); }
-      finally { closeSync(fd); }
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      let holderPid: number | undefined;
-      try {
-        const parsed = JSON.parse(readFileSync(lockPath, "utf8")) as { pid?: unknown };
-        if (typeof parsed.pid === "number") holderPid = parsed.pid;
-      } catch {}
-      const staleUnreadable = holderPid === undefined && (() => { try { return statSync(lockPath).mtimeMs < Date.now() - 5_000; } catch { return false; } })();
-      if ((holderPid !== undefined && !isProcessAlive(holderPid)) || staleUnreadable) {
-        try { rmSync(lockPath, { force: true }); } catch {}
-        continue;
-      }
-      if (attempt >= LOCK_ATTEMPTS) throw new FailureError("AC_PRECONDITION_FAILED", "runtime-writer-owned");
-      sleepSync(LOCK_RETRY_MS + Math.floor(Math.random() * LOCK_RETRY_MS));
-    }
-  }
-  let released = false;
-  return {
-    release() {
-      if (released) return;
-      released = true;
-      try {
-        const parsed = JSON.parse(readFileSync(lockPath, "utf8")) as { token?: unknown };
-        if (parsed.token === token) rmSync(lockPath, { force: true });
-      } catch {}
-    }
-  };
+  return acquireAdvisoryWriterLock({
+    lockPath: localStoreWriterOwnershipPath(databasePath),
+    databasePath,
+    maxAttempts: LOCK_ATTEMPTS,
+    retryMs: LOCK_RETRY_MS
+  });
 }
 
 interface SqliteStatement {
