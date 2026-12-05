@@ -56,8 +56,15 @@ const EXPORT_CONDITIONS = ["types", "import", "default", "require"] as const;
  * glob shape fails loudly here rather than silently measure nothing.
  */
 export function readWorkspacePackages(root: string): WorkspacePackageV1[] {
-  const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { workspaces?: string[] };
-  return (manifest.workspaces ?? [])
+  const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
+    workspaces?: string[] | { packages?: string[] };
+  };
+  const workspaces = Array.isArray(manifest.workspaces)
+    ? manifest.workspaces
+    : manifest.workspaces && typeof manifest.workspaces === "object" && Array.isArray(manifest.workspaces.packages)
+      ? manifest.workspaces.packages
+      : [];
+  return workspaces
     .flatMap((entry) => expandWorkspaceEntry(root, entry))
     .map((directory) => {
       const path = join(root, ...directory.split("/"), "package.json");
