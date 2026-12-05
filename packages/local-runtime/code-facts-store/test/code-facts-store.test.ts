@@ -1,0 +1,338 @@
+import { describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  CODE_FACTS_DECLARATION_KINDS,
+  CODE_FACTS_LANGUAGES,
+  CODE_FACTS_OCCURRENCE_KINDS,
+  CODE_FACTS_PROVIDERS,
+  FailureError,
+  validateJsonSchema,
+  type ExtractedBlobFactsV1,
+  type Json
+} from "@archcontext/contracts";
+import { readFileSync } from "node:fs";
+import { publishedSchemaResolver } from "../../../contracts/test/published-schemas";
+import {
+  ARCHCONTEXT_CODE_FACTS_APPLICATION_ID,
+  CODE_FACTS_STORE_SCHEMA_VERSION,
+  CodeFactsBlobStore,
+  defaultCodeFactsStorePath,
+  tokenizeIdentifierForFts
+} from "../src/index";
+
+function makeSampleBlob(overrides: Partial<ExtractedBlobFactsV1> = {}): ExtractedBlobFactsV1 {
+  return {
+    blobSha256: "a".repeat(64),
+    language: "typescript",
+    extractorVersion: 1,
+    byteLength: 420,
+    lineCount: 18,
+    oversize: false,
+    parseErrors: 0,
+    declarations: [
+      {
+        declOrd: 0,
+        parentDeclOrd: null,
+        name: "McpSidecarServer",
+        qualifiedName: "McpSidecarServer",
+        kind: "class",
+        startLine: 3,
+        endLine: 16,
+        startCol: 0,
+        endCol: 1,
+        isExported: true
+      },
+      {
+        declOrd: 1,
+        parentDeclOrd: 0,
+        name: "createRepoHarnessSession",
+        qualifiedName: "McpSidecarServer.createRepoHarnessSession",
+        kind: "method",
+        startLine: 5,
+        endLine: 14,
+        startCol: 2,
+        endCol: 3,
+        isExported: false
+      }
+    ],
+    imports: [
+      {
+        impOrd: 0,
+        specifier: "./transport",
+        importedName: "openTransport",
+        localName: "openTransport",
+        isReexport: false,
+        isNamespace: false,
+        isTypeOnly: false,
+        line: 1
+      }
+    ],
+    occurrences: [
+      {
+        occOrd: 0,
+        enclosingDeclOrd: 1,
+        calleeName: "openTransport",
+        receiverName: null,
+        kind: "calls",
+        line: 8,
+        col: 11
+      }
+    ],
+    ...overrides
+  };
+}
+
+describe("ADR-0059 Slice S1 contracts & content-addressed SQLite store", () => {
+  test("closed code-facts vocabularies are alphabetically sorted and accepted by runtime schemas", () => {
+    for (const vocab of [
+      CODE_FACTS_PROVIDERS,
+      CODE_FACTS_LANGUAGES,
+      CODE_FACTS_DECLARATION_KINDS,
+      CODE_FACTS_OCCURRENCE_KINDS
+    ]) {
+      expect([...vocab]).toEqual([...new Set(vocab)].sort());
+    }
+
+    const repoRoot = join(import.meta.dir, "../../../..");
+    const scanSchema = JSON.parse(readFileSync(join(repoRoot, "schemas/runtime/runtime-refactor-scan.schema.json"), "utf8"));
+    const showSchema = JSON.parse(readFileSync(join(repoRoot, "schemas/runtime/runtime-recommendation-show.schema.json"), "utf8"));
+    const scanFixture = JSON.parse(readFileSync(join(repoRoot, "packages/contracts/fixtures/valid/runtime-refactor-scan.json"), "utf8"));
+    expect(showSchema.$defs).toEqual(scanSchema.$defs);
+
+    const builtinScan = {
+      ...scanFixture,
+      snapshot: {
+        ...scanFixture.snapshot,
+        codeFacts: {
+          ...scanFixture.snapshot.codeFacts,
+          provider: "builtin"
+        }
+      }
+    };
+    expect(validateJsonSchema(scanSchema, builtinScan as Json, { resolveSchema: publishedSchemaResolver() }).issues).toEqual([]);
+    const invalidScan = {
+      ...scanFixture,
+      snapshot: {
+        ...scanFixture.snapshot,
+        codeFacts: {
+          ...scanFixture.snapshot.codeFacts,
+          provider: "unknown-provider"
+        }
+      }
+    };
+    expect(validateJsonSchema(scanSchema, invalidScan as Json, { resolveSchema: publishedSchemaResolver() }).issues.length).toBeGreaterThan(0);
+  });
+
+  test("primary checkout and linked worktrees share one repository-scoped code-facts.sqlite with zero worktree files", () => {
+    const scratch = mkdtempSync(join(tmpdir(), "archctx-cf-paths-"));
+    const primary = join(scratch, "primary");
+    const linkedA = join(scratch, "linked-a");
+    const linkedB = join(scratch, "linked-b");
+    const stateDir = join(scratch, "state");
+    try {
+      mkdirSync(primary, { recursive: true });
+      writeFileSync(join(primary, "index.ts"), "export const v = 1;\n");
+      execFileSync("git", ["init", "-q"], { cwd: primary });
+      execFileSync("git", ["add", "."], { cwd: primary });
+      execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "init"], { cwd: primary });
+      execFileSync("git", ["worktree", "add", "-q", "-b", "wt-a", linkedA], { cwd: primary });
+      execFileSync("git", ["worktree", "add", "-q", "-b", "wt-b", linkedB], { cwd: primary });
+
+      const env = { ARCHCONTEXT_STATE_DIR: stateDir };
+      const primaryDb = defaultCodeFactsStorePath(primary, env);
+      const linkedADb = defaultCodeFactsStorePath(linkedA, env);
+      const linkedBDb = defaultCodeFactsStorePath(linkedB, env);
+
+      expect(primaryDb).toBe(linkedADb);
+      expect(primaryDb).toBe(linkedBDb);
+      expect(primaryDb.startsWith(stateDir)).toBe(true);
+
+      const store = CodeFactsBlobStore.openWritable(primaryDb);
+      store.upsertBlobFactsBatch([makeSampleBlob()], 1_000);
+      store.close();
+
+      // Zero `.codegraph` or runtime artifacts inside any checkout directory.
+      for (const wt of [primary, linkedA, linkedB]) {
+        expect(readdirSync(wt).filter((name) => name !== ".git")).toEqual(["index.ts"]);
+      }
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("deduplicates blobs across trees, maps git OIDs, searches via FTS5, and prunes expired/superseded blobs cleanly", () => {
+    const dir = mkdtempSync(join(tmpdir(), "archctx-cf-store-"));
+    const dbPath = join(dir, "code-facts.sqlite");
+    try {
+      const store = CodeFactsBlobStore.openWritable(dbPath);
+      try {
+        expect(
+          store.putGitOidMappings([
+            { gitOid: "1".repeat(40), blobSha256: "a".repeat(64), byteLength: 420, utf8Valid: true },
+            { gitOid: "2".repeat(40), blobSha256: "b".repeat(64), byteLength: 120, utf8Valid: true }
+          ])
+        ).toBe(2);
+        const oidMap = store.lookupGitOids(["1".repeat(40), "missing"]);
+        expect(oidMap.size).toBe(1);
+        expect(oidMap.get("1".repeat(40))).toEqual({
+          gitOid: "1".repeat(40),
+          blobSha256: "a".repeat(64),
+          byteLength: 420,
+          utf8Valid: true
+        });
+
+        const blobA = makeSampleBlob({ blobSha256: "a".repeat(64) });
+        const blobB = makeSampleBlob({
+          blobSha256: "b".repeat(64),
+          language: "go",
+          declarations: [
+            {
+              declOrd: 0,
+              parentDeclOrd: null,
+              name: "ServeHTTP",
+              qualifiedName: "Router.ServeHTTP",
+              kind: "method",
+              startLine: 10,
+              endLine: 22,
+              startCol: 0,
+              endCol: 1,
+              isExported: true
+            }
+          ],
+          imports: [],
+          occurrences: []
+        });
+        const oldVersionBlob = makeSampleBlob({ blobSha256: "c".repeat(64), extractorVersion: 0 });
+
+        expect(
+          store.missingBlobKeys([
+            { blobSha256: blobA.blobSha256, language: "typescript", extractorVersion: 1 },
+            { blobSha256: blobB.blobSha256, language: "go", extractorVersion: 1 }
+          ])
+        ).toHaveLength(2);
+
+        const firstBatch = store.upsertBlobFactsBatch([blobA, blobB, oldVersionBlob], 10_000);
+        expect(firstBatch).toEqual({ inserted: 3, touched: 0 });
+
+        // Re-upserting an identical blob touches `last_seen_at` without duplicating rows.
+        const secondBatch = store.upsertBlobFactsBatch([blobA], 25_000);
+        expect(secondBatch).toEqual({ inserted: 0, touched: 1 });
+        expect(
+          store.missingBlobKeys([{ blobSha256: blobA.blobSha256, language: "typescript", extractorVersion: 1 }])
+        ).toEqual([]);
+
+        expect(store.readBlobFacts({ blobSha256: blobA.blobSha256, language: "typescript", extractorVersion: 1 })).toEqual(blobA);
+
+        // Two paths in a tree pointing at the same blob project path-bound facts deterministically.
+        const treeEntries = [
+          { path: "src/z-copy.ts", blobSha256: blobA.blobSha256, language: "typescript" as const },
+          { path: "src/a-main.ts", blobSha256: blobA.blobSha256, language: "typescript" as const },
+          { path: "cmd/router.go", blobSha256: blobB.blobSha256, language: "go" as const }
+        ];
+        const treeDecls = store.readTreeDeclarations(treeEntries, 1);
+        expect(treeDecls.map((d) => `${d.path}#${d.qualifiedName}`)).toEqual([
+          "cmd/router.go#Router.ServeHTTP",
+          "src/a-main.ts#McpSidecarServer",
+          "src/a-main.ts#McpSidecarServer.createRepoHarnessSession",
+          "src/z-copy.ts#McpSidecarServer",
+          "src/z-copy.ts#McpSidecarServer.createRepoHarnessSession"
+        ]);
+        expect(store.readTreeImports(treeEntries, 1).map((i) => `${i.path}->${i.specifier}`)).toEqual([
+          "src/a-main.ts->./transport",
+          "src/z-copy.ts->./transport"
+        ]);
+        expect(store.readTreeOccurrences(treeEntries, 1).map((o) => `${o.path}:${o.calleeName}`)).toEqual([
+          "src/a-main.ts:openTransport",
+          "src/z-copy.ts:openTransport"
+        ]);
+
+        // CamelCase subtoken search via FTS5 (`harness session` matches `createRepoHarnessSession`).
+        expect(tokenizeIdentifierForFts("createRepoHarnessSession")).toContain("harness");
+        const hits = store.searchDeclarations("harness session", { extractorVersion: 1 });
+        expect(hits.map((h) => h.qualifiedName)).toEqual(["McpSidecarServer.createRepoHarnessSession"]);
+        const kindFiltered = store.searchDeclarations("McpSidecarServer", {
+          extractorVersion: 1,
+          kinds: ["class"]
+        });
+        expect(kindFiltered.map((h) => h.name)).toEqual(["McpSidecarServer"]);
+
+        // Prune: removes `oldVersionBlob` (extractorVersion 0 != 1) and aged `blobB` (seen at 10_000),
+        // keeping fresh `blobA` (seen at 25_000).
+        const pruned = store.pruneExpiredBlobs({
+          activeExtractorVersion: 1,
+          maxAgeMs: 10_000,
+          nowMs: 25_000
+        });
+        expect(pruned).toEqual({ deletedBlobs: 2 });
+        expect(store.readBlobFacts({ blobSha256: blobB.blobSha256, language: "go", extractorVersion: 1 })).toBeUndefined();
+        expect(store.searchDeclarations("ServeHTTP", { extractorVersion: 1 })).toEqual([]);
+        expect(store.readBlobFacts({ blobSha256: blobA.blobSha256, language: "typescript", extractorVersion: 1 })).toEqual(blobA);
+      } finally {
+        store.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("refuses foreign SQLite files and symlinks fail-closed, and reads concurrently from Node 22 node:sqlite without copying", () => {
+    const dir = mkdtempSync(join(tmpdir(), "archctx-cf-safety-"));
+    const dbPath = join(dir, "code-facts.sqlite");
+    const foreignPath = join(dir, "foreign.sqlite");
+    const linkPath = join(dir, "linked.sqlite");
+    try {
+      expect(CodeFactsBlobStore.openReadOnly(join(dir, "absent.sqlite"))).toBeUndefined();
+
+      writeFileSync(foreignPath, "not-an-archctx-code-facts-db");
+      expect(() => CodeFactsBlobStore.openWritable(foreignPath)).toThrow(FailureError);
+      expect(readFileSync(foreignPath, "utf8")).toBe("not-an-archctx-code-facts-db");
+
+      const writer = CodeFactsBlobStore.openWritable(dbPath);
+      writer.upsertBlobFactsBatch([makeSampleBlob()], 5_000);
+      writer.close();
+
+      symlinkSync(dbPath, linkPath);
+      expect(() => CodeFactsBlobStore.openReadOnly(linkPath)).toThrow(FailureError);
+
+      // Verify in-process read-only open under Node 22 `node:sqlite` sees the exact headers and rows.
+      const nodeOut = JSON.parse(
+        execFileSync(
+          "node",
+          [
+            "--no-warnings",
+            "--input-type=module",
+            "-e",
+            `
+              import { DatabaseSync } from "node:sqlite";
+              const db = new DatabaseSync(${JSON.stringify(dbPath)}, { readOnly: true });
+              const appId = Number(db.prepare("PRAGMA application_id").get().application_id);
+              const userVersion = Number(db.prepare("PRAGMA user_version").get().user_version);
+              const decls = db.prepare("SELECT qualified_name, kind, is_exported FROM blob_declarations ORDER BY decl_ord ASC").all();
+              db.close();
+              console.log(JSON.stringify({ appId, userVersion, decls }));
+            `
+          ],
+          { encoding: "utf8" }
+        )
+      );
+      expect(nodeOut).toEqual({
+        appId: ARCHCONTEXT_CODE_FACTS_APPLICATION_ID,
+        userVersion: CODE_FACTS_STORE_SCHEMA_VERSION,
+        decls: [
+          { qualified_name: "McpSidecarServer", kind: "class", is_exported: 1 },
+          { qualified_name: "McpSidecarServer.createRepoHarnessSession", kind: "method", is_exported: 0 }
+        ]
+      });
+
+      const ro = CodeFactsBlobStore.openReadOnly(dbPath)!;
+      expect(ro.isReadOnly).toBe(true);
+      expect(() => ro.putGitOidMappings([{ gitOid: "f".repeat(40), blobSha256: "a".repeat(64), byteLength: 1, utf8Valid: true }])).toThrow();
+      ro.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
