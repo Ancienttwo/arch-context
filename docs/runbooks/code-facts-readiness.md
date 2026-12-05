@@ -91,9 +91,12 @@ base is already `current`.
 
 The snapshot is `VACUUM INTO` on a read-only handle (the ADR-0058 exception). It is published only
 when no provider build ran during it and neither the index revision nor `HEAD` moved; otherwise it
-is discarded. Unreferenced snapshots older than ten minutes whose creation identity matches a `records/` marker
-are reaped automatically along with their marker ([ADR-0059](../adr/ADR-0059-builtin-blob-code-facts-engine.md)
-Slice S0); unproven snapshots stay untouched and are listed in `codeGraphKept` for hand cleanup.
+is discarded. Unreferenced snapshots whose creation identity matches a `records/` marker are reaped
+automatically along with their marker ten minutes after being superseded
+([ADR-0059](../adr/ADR-0059-builtin-blob-code-facts-engine.md) Slice S0); unproven snapshots stay
+untouched and are listed in `codeGraphKept` for hand cleanup. Snapshots and seed folders created
+before S0 have no `records/` marker and are never auto-reaped; delete them once by hand after
+upgrading.
 
 With no base published, a sync-owning command keeps the `index-missing` answer, whose message names
 `archctx sync` in the primary checkout. While the first base is still being written, it returns
