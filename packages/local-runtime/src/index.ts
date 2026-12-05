@@ -1,3 +1,5 @@
+export * from "../builtin-code-facts/src/index";
+export * from "../code-facts-store/src/index";
 export * from "../codegraph-adapter/src/index";
 export * from "../git-adapter/src/index";
 export * from "../local-store-sqlite/src/index";
