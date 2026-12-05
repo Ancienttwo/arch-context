@@ -2,7 +2,6 @@ import { FailureError, okEnvelope, type Json, type JsonEnvelope } from "@archcon
 import { architectureDocumentationSourceTreeDigest, checkArchitectureFlowSelectors, loadNativeModelFromArchContext, type NativeModel } from "@archcontext/core/projection-engine";
 import {
   REQUIRED_CODEGRAPH_VERSION,
-  assertBuiltinRepositoryCodeFactsReady,
   assertProjectionCodeFactsAvailable,
   codeFactsReadFailure,
   inspectBuiltinRepositoryCodeFactsReadiness,
@@ -38,7 +37,11 @@ export function runFlowSelectorCheckCommand(
       if (inputs) {
         selectorEvidence = inputs.builtinReadySelectors();
       } else {
-        assertBuiltinRepositoryCodeFactsReady(root, { ...dbOpt, tier: "compatibility" });
+        // A read-only read refuses a store it cannot use as `code-facts-read-not-ready` with the
+        // readiness issues, exactly like a stale one; `AC_CODE_FACTS_NOT_READY` is the
+        // complete/prepare refusal that points at `doctor` and a reindex (ADR-0058).
+        const compatibility = inspectBuiltinRepositoryCodeFactsReadiness(root, { ...dbOpt, tier: "compatibility" });
+        if (compatibility.facts.state !== "ready") throw codeFactsReadFailure(compatibility);
         const before = inspectBuiltinRepositoryCodeFactsReadiness(root, { ...dbOpt, tier: "freshness" });
         if (before.facts.state !== "ready") throw codeFactsReadFailure(before);
         selectorEvidence = loadBuiltinCapabilityProjectionInputs(root, model, {
