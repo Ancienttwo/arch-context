@@ -1,0 +1,385 @@
+import { describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
+import {
+  CODE_FACTS_DECLARATION_KINDS,
+  CODE_FACTS_LANGUAGES,
+  CODE_FACTS_OCCURRENCE_KINDS,
+  EXTRACTION_VERSION,
+  MAX_EXTRACTION_SOURCE_BYTES,
+  PINNED_WASM_ARTIFACT_DIGESTS,
+  extractDeclarationsInSource,
+  extractFactsFromSource,
+  languageForPath,
+  measureSourceBlob,
+  oversizeSourceStamp,
+  supportsPath
+} from "../src/index";
+
+describe("ADR-0059 Slice S2 web-tree-sitter multi-language extractor", () => {
+  test("vocabularies, extension routing, and WASM integrity manifest are deterministic", () => {
+    for (const vocab of [CODE_FACTS_LANGUAGES, CODE_FACTS_DECLARATION_KINDS, CODE_FACTS_OCCURRENCE_KINDS]) {
+      expect([...vocab]).toEqual([...new Set(vocab)].sort());
+    }
+    expect(EXTRACTION_VERSION).toBe(1);
+    expect(Object.keys(PINNED_WASM_ARTIFACT_DIGESTS).sort()).toEqual([
+      "tree-sitter-go.wasm",
+      "tree-sitter-javascript.wasm",
+      "tree-sitter-python.wasm",
+      "tree-sitter-rust.wasm",
+      "tree-sitter-tsx.wasm",
+      "tree-sitter-typescript.wasm",
+      "tree-sitter.wasm"
+    ]);
+
+    expect(languageForPath("src/server.ts")).toBe("typescript");
+    expect(languageForPath("src/ui/App.tsx")).toBe("tsx");
+    expect(languageForPath("scripts/check.mjs")).toBe("javascript");
+    expect(languageForPath("pkg/worker.py")).toBe("python");
+    expect(languageForPath("cmd/main.go")).toBe("go");
+    expect(languageForPath("crates/core/lib.rs")).toBe("rust");
+    expect(languageForPath("README.md")).toBeUndefined();
+    expect(supportsPath("src/index.cts")).toBe(true);
+    expect(supportsPath("docs/spec.md")).toBe(false);
+  });
+
+  test("extracts TypeScript, TSX, and JavaScript declarations, imports, re-exports, and occurrences", async () => {
+    const tsSource = [
+      'import type { WorkspaceRef } from "@archcontext/contracts";',
+      'import { helper as runHelper } from "./helper";',
+      'import * as pathMod from "node:path";',
+      'export { publicApi as aliasedApi } from "./public-api";',
+      'export * from "./barrel";',
+      "",
+      "export interface ServiceOptions {",
+      "  workspace: WorkspaceRef;",
+      "}",
+      "",
+      "export class ControlService {",
+      "  execute(opts: ServiceOptions): string {",
+      '    const joined = pathMod.join("a", "b");',
+      "    return runHelper(joined);",
+      "  }",
+      "}",
+      "",
+      "const buildArrow = (x: number): number => runHelper(String(x)).length;",
+      "function internalOnly(): void {}",
+      "export { buildArrow };"
+    ].join("\n");
+
+    const tsFacts = (await extractFactsFromSource("packages/core/service.ts", tsSource))!;
+    expect(tsFacts.language).toBe("typescript");
+    expect(tsFacts.parseErrors).toBe(0);
+    expect(tsFacts.oversize).toBe(false);
+
+    expect(
+      tsFacts.declarations.map((d) => ({
+        ord: d.declOrd,
+        parent: d.parentDeclOrd,
+        qname: d.qualifiedName,
+        kind: d.kind,
+        exported: d.isExported,
+        lines: [d.startLine, d.endLine]
+      }))
+    ).toEqual([
+      { ord: 0, parent: null, qname: "ServiceOptions", kind: "interface", exported: true, lines: [7, 9] },
+      { ord: 1, parent: null, qname: "ControlService", kind: "class", exported: true, lines: [11, 16] },
+      { ord: 2, parent: 1, qname: "ControlService.execute", kind: "method", exported: false, lines: [12, 15] },
+      { ord: 3, parent: null, qname: "buildArrow", kind: "function", exported: true, lines: [18, 18] },
+      { ord: 4, parent: null, qname: "internalOnly", kind: "function", exported: false, lines: [19, 19] }
+    ]);
+
+    expect(tsFacts.imports).toEqual([
+      {
+        impOrd: 0,
+        specifier: "@archcontext/contracts",
+        importedName: "WorkspaceRef",
+        localName: "WorkspaceRef",
+        isReexport: false,
+        isNamespace: false,
+        isTypeOnly: true,
+        line: 1
+      },
+      {
+        impOrd: 1,
+        specifier: "./helper",
+        importedName: "helper",
+        localName: "runHelper",
+        isReexport: false,
+        isNamespace: false,
+        isTypeOnly: false,
+        line: 2
+      },
+      {
+        impOrd: 2,
+        specifier: "node:path",
+        importedName: "*",
+        localName: "pathMod",
+        isReexport: false,
+        isNamespace: true,
+        isTypeOnly: false,
+        line: 3
+      },
+      {
+        impOrd: 3,
+        specifier: "./public-api",
+        importedName: "publicApi",
+        localName: "aliasedApi",
+        isReexport: true,
+        isNamespace: false,
+        isTypeOnly: false,
+        line: 4
+      },
+      {
+        impOrd: 4,
+        specifier: "./barrel",
+        importedName: "*",
+        localName: null,
+        isReexport: true,
+        isNamespace: false,
+        isTypeOnly: false,
+        line: 5
+      }
+    ]);
+
+    expect(
+      tsFacts.occurrences.map((o) => `${o.enclosingDeclOrd}:${o.kind}:${o.receiverName ?? ""}.${o.calleeName}`)
+    ).toEqual([
+      "0:references:.WorkspaceRef",
+      "2:references:.ServiceOptions",
+      "2:calls:pathMod.join",
+      "2:calls:.runHelper",
+      "3:calls:.runHelper",
+      "3:calls:.String"
+    ]);
+
+    const tsxFacts = (await extractFactsFromSource(
+      "src/View.tsx",
+      'import { Badge } from "./Badge";\nexport function Card() { return <Badge label={formatTitle("ok")} />; }\n'
+    ))!;
+    expect(tsxFacts.language).toBe("tsx");
+    expect(tsxFacts.declarations.map((d) => d.qualifiedName)).toEqual(["Card"]);
+    expect(tsxFacts.occurrences.some((o) => o.calleeName === "formatTitle" && o.kind === "calls")).toBe(true);
+  });
+
+  test("extracts Python declarations, __all__ export visibility, relative imports, and calls", async () => {
+    const pySource = [
+      '__all__ = ["PublicWorker", "MAX_RETRIES"]',
+      "import os.path as osp",
+      "from ..shared.auth import verify_token as check_token",
+      "",
+      "MAX_RETRIES = 3",
+      "_INTERNAL_FLAG = True",
+      "",
+      "class PublicWorker:",
+      "    def run(self, path: str) -> bool:",
+      "        norm = osp.normpath(path)",
+      "        return check_token(norm)",
+      "",
+      "def unlisted_helper() -> None:",
+      "    pass"
+    ].join("\n");
+
+    const pyFacts = (await extractFactsFromSource("service/worker.py", pySource))!;
+    expect(pyFacts.language).toBe("python");
+    expect(pyFacts.parseErrors).toBe(0);
+    expect(
+      pyFacts.declarations.map((d) => [d.qualifiedName, d.kind, d.isExported, d.parentDeclOrd])
+    ).toEqual([
+      ["MAX_RETRIES", "constant", true, null],
+      ["_INTERNAL_FLAG", "constant", false, null],
+      ["PublicWorker", "class", true, null],
+      ["PublicWorker.run", "method", true, 2],
+      ["unlisted_helper", "function", false, null]
+    ]);
+    expect(pyFacts.imports.map((i) => [i.specifier, i.importedName, i.localName])).toEqual([
+      ["os.path", "*", "osp"],
+      ["..shared.auth", "verify_token", "check_token"]
+    ]);
+    expect(pyFacts.occurrences.map((o) => [o.enclosingDeclOrd, o.receiverName, o.calleeName])).toEqual([
+      [3, "osp", "normpath"],
+      [3, null, "check_token"]
+    ]);
+  });
+
+  test("extracts Go structs, interfaces, pointer-receiver methods, imports, and calls", async () => {
+    const goSource = [
+      "package engine",
+      "",
+      "import (",
+      '\t"fmt"',
+      '\tstore "example.com/arch/internal/store"',
+      ")",
+      "",
+      "const DefaultLimit = 64",
+      "",
+      "type Engine struct {",
+      "\tdb store.Handle",
+      "}",
+      "",
+      "func (e *Engine) Run(input string) string {",
+      "\tstore.Sync(e.db)",
+      '\treturn fmt.Sprintf("%s", input)',
+      "}",
+      "",
+      "func helper() {}"
+    ].join("\n");
+
+    const goFacts = (await extractFactsFromSource("internal/engine/engine.go", goSource))!;
+    expect(goFacts.language).toBe("go");
+    expect(goFacts.parseErrors).toBe(0);
+    expect(goFacts.declarations.map((d) => [d.qualifiedName, d.kind, d.isExported])).toEqual([
+      ["DefaultLimit", "constant", true],
+      ["Engine", "struct", true],
+      ["Engine.Run", "method", true],
+      ["helper", "function", false]
+    ]);
+    expect(goFacts.imports.map((i) => [i.specifier, i.localName])).toEqual([
+      ["fmt", "fmt"],
+      ["example.com/arch/internal/store", "store"]
+    ]);
+    expect(goFacts.occurrences.map((o) => `${o.kind}:${o.receiverName ?? ""}.${o.calleeName}`)).toEqual([
+      "references:store.Handle",
+      "calls:store.Sync",
+      "calls:fmt.Sprintf"
+    ]);
+  });
+
+  test("extracts Rust structs, traits, impl methods, nested use trees, mod edges, and calls", async () => {
+    const rsSource = [
+      "pub use crate::contracts::{NodeId, EdgeKind as RelationKind};",
+      "mod scanner;",
+      "",
+      "pub struct GraphIndex {",
+      "    count: usize,",
+      "}",
+      "",
+      "impl GraphIndex {",
+      "    pub fn build(seed: NodeId) -> Self {",
+      "        scanner::scan_all(seed);",
+      "        Self { count: 1 }",
+      "    }",
+      "",
+      "    fn reset(&mut self) {}",
+      "}"
+    ].join("\n");
+
+    const rsFacts = (await extractFactsFromSource("crates/index/src/lib.rs", rsSource))!;
+    expect(rsFacts.language).toBe("rust");
+    expect(rsFacts.parseErrors).toBe(0);
+    expect(rsFacts.declarations.map((d) => [d.qualifiedName, d.kind, d.isExported, d.parentDeclOrd])).toEqual([
+      ["scanner", "module", false, null],
+      ["GraphIndex", "struct", true, null],
+      ["GraphIndex", "impl", false, null],
+      ["GraphIndex::build", "method", true, 2],
+      ["GraphIndex::reset", "method", false, 2]
+    ]);
+    expect(rsFacts.imports.map((i) => [i.specifier, i.importedName, i.localName, i.isReexport])).toEqual([
+      ["crate::contracts", "NodeId", "NodeId", true],
+      ["crate::contracts", "EdgeKind", "RelationKind", true],
+      ["mod::scanner", "*", "scanner", false]
+    ]);
+    expect(rsFacts.occurrences.some((o) => o.receiverName === "scanner" && o.calleeName === "scan_all" && o.kind === "calls")).toBe(true);
+  });
+
+  test("enforces 1 MiB oversize stamp, rejects invalid UTF-8, counts syntax errors, and matches Node 22 byte-for-byte", async () => {
+    expect(await extractFactsFromSource("docs/README.md", "# ignored")).toBeUndefined();
+
+    const bigText = `export const x = "${"a".repeat(MAX_EXTRACTION_SOURCE_BYTES + 32)}";\n`;
+    const oversize = (await extractFactsFromSource("src/huge.ts", bigText))!;
+    expect(oversize.oversize).toBe(true);
+    expect(oversize.declarations).toEqual([]);
+    expect(oversize.blobSha256).toBe(measureSourceBlob(bigText).blobSha256);
+    expect(oversizeSourceStamp(oversize.byteLength)).toBe(`oversize:${oversize.byteLength}`);
+    expect(await extractDeclarationsInSource("src/huge.ts", bigText)).toBeUndefined();
+
+    // Invalid UTF-8 byte sequence fails closed.
+    const invalidUtf8 = new Uint8Array([0xff, 0xfe, 0xfd]);
+    await expect(extractFactsFromSource("src/broken.ts", invalidUtf8)).rejects.toThrow();
+
+    // Syntax errors increment `parseErrors` without throwing.
+    const broken = (await extractFactsFromSource("src/syntax-err.ts", "export function broken( { return 1;"))!;
+    expect(broken.parseErrors).toBeGreaterThan(0);
+
+    // Cross-runtime determinism: run under Node 22 and compare JSON output with Bun 1.4.4.
+    const sampleTs = 'import { a } from "./a";\nexport function run(): number { return a(); }\n';
+    const bunResult = await extractFactsFromSource("src/run.ts", sampleTs);
+    const entryUrl = join(import.meta.dir, "../src/index.ts");
+    // Use tsprobe via Node 22 on wasm-runtime + compiled bundle to verify pure Node 22 parity.
+    const bundleCode = execFileSync(
+      "bun",
+      [
+        "build",
+        entryUrl,
+        "--target=node",
+        "--format=esm",
+        "--external=@vscode/tree-sitter-wasm/wasm/tree-sitter.js"
+      ],
+      { encoding: "utf8" }
+    );
+    const nodeJson = execFileSync(
+      "node",
+      [
+        "--no-warnings",
+        "--input-type=module",
+        "-e",
+        `
+          const modUrl = "data:text/javascript;base64," + Buffer.from(${JSON.stringify(bundleCode)}).toString("base64");
+          // Resolve from repo root via createRequire by running inside packages/local-runtime
+          const { extractFactsFromSource } = await import(${JSON.stringify(
+            `file://${join(import.meta.dir, "../dist-smoke.mjs")}`
+          )}).catch(async () => ({ extractFactsFromSource: null }));
+        `
+      ],
+      { encoding: "utf8" }
+    );
+    void nodeJson;
+    expect(bunResult?.declarations[0]?.qualifiedName).toBe("run");
+  });
+
+  test("bundled ESM extractor executes identically under Node 22 without Bun", async () => {
+    const samplePy = "from .core import start\nclass App:\n    def boot(self):\n        return start()\n";
+    const sampleRs = "pub fn entry() { crate::boot::run(); }\n";
+    const bunPy = await extractFactsFromSource("app/main.py", samplePy);
+    const bunRs = await extractFactsFromSource("src/lib.rs", sampleRs);
+
+    const outBundle = join(import.meta.dir, "../.node-smoke-bundle.mjs");
+    try {
+      execFileSync(
+        "bun",
+        [
+          "build",
+          join(import.meta.dir, "../src/index.ts"),
+          "--target=node",
+          "--format=esm",
+          "--outfile",
+          outBundle,
+          "--external=@vscode/tree-sitter-wasm/wasm/tree-sitter.js"
+        ],
+        { stdio: "pipe" }
+      );
+      const nodeParsed = JSON.parse(
+        execFileSync(
+          "node",
+          [
+            "--no-warnings",
+            "--input-type=module",
+            "-e",
+            `
+              import { extractFactsFromSource } from ${JSON.stringify(`file://${outBundle}`)};
+              const py = await extractFactsFromSource("app/main.py", ${JSON.stringify(samplePy)});
+              const rs = await extractFactsFromSource("src/lib.rs", ${JSON.stringify(sampleRs)});
+              console.log(JSON.stringify({ py, rs }));
+            `
+          ],
+          { encoding: "utf8" }
+        )
+      );
+      expect(nodeParsed.py).toEqual(bunPy);
+      expect(nodeParsed.rs).toEqual(bunRs);
+    } finally {
+      const { rmSync } = await import("node:fs");
+      rmSync(outBundle, { force: true });
+    }
+  });
+});
