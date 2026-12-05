@@ -60,6 +60,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { ArchitectureDebtReadError, readCompleteTaskArchitectureDebt, selectedProducerFailureEnvelope } from "./architecture-debt";
 import { ChangeSetAuthorityService } from "./changeset-authority";
+import { RoutingCodeFactsAdapter } from "./routing-code-facts";
 import { localEgressStatus } from "./egress";
 import { ExplorerProjectionService } from "./explorer-projection-service";
 import { ExplorerServerService, type ExplorerServerOptions } from "./explorer-server";
@@ -236,7 +237,10 @@ export class ArchctxDaemon implements LocalRuntimeClient {
       if (options.compositionMode === "production") assertProductionRuntimeDeps(deps);
       this.codeFacts = deps.codeFacts ?? (
         resolveCodeFactsProviderId() === "builtin"
-          ? new BuiltinCodeFactsAdapter()
+          ? new RoutingCodeFactsAdapter(
+              () => new BuiltinCodeFactsAdapter(),
+              () => new CodeGraphAdapter(new CodeGraphSdkProvider())
+            )
           : new CodeGraphAdapter(new CodeGraphSdkProvider())
       );
       this.codeGraphProviderFactory = deps.codeGraphProviderFactory ?? (() => new CodeGraphSdkProvider());

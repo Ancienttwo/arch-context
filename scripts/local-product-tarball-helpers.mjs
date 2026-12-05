@@ -105,6 +105,7 @@ export function createSmokeHarness(timeoutMs) {
       dependencies: {
         "@colbymchenry/codegraph": rootManifest.dependencies?.["@colbymchenry/codegraph"],
         "@node-rs/jieba": localRuntimeManifest.dependencies?.["@node-rs/jieba"],
+        "@vscode/tree-sitter-wasm": localRuntimeManifest.dependencies?.["@vscode/tree-sitter-wasm"],
         koffi: localRuntimeManifest.dependencies?.koffi
       }
     }, null, 2), "utf8");
@@ -218,6 +219,7 @@ function assertNodeOnlyReleaseRuntime(stageDir, binPath) {
   assert(manifest.dependencies?.["@colbymchenry/codegraph"] === rootManifest.dependencies?.["@colbymchenry/codegraph"], "release package must preserve the exact CodeGraph dependency");
   assert(manifest.dependencies?.["@node-rs/jieba"] === localRuntimeManifest.dependencies?.["@node-rs/jieba"], "release package must declare native tokenizer dependency");
   assert(manifest.dependencies?.koffi === localRuntimeManifest.dependencies?.koffi, "release package must declare descriptor-relative filesystem dependency");
+  assert(manifest.dependencies?.["@vscode/tree-sitter-wasm"] === localRuntimeManifest.dependencies?.["@vscode/tree-sitter-wasm"], "release package must declare the code-facts WASM grammar dependency");
 }
 
 function assertReleaseSupportFiles(packageDir) {

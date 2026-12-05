@@ -553,6 +553,8 @@ function runNativePackagedSmoke() {
       assert(installed.manifest.optionalDependencies?.[binding], `native smoke has no declared platform binding: ${binding}`);
       stagePackage(binding, createRequire(installed.entry));
     }
+    // The built-in code-facts engine loads its pinned WASM runtime and grammars at run time (ADR-0059).
+    stagePackage("@vscode/tree-sitter-wasm", localRuntimeRequire);
     assert(!existsSync(join(moduleDir, "@colbymchenry/codegraph")), "native staged runtime must have no CodeGraph package");
     assert(!existsSync(join(moduleDir, "typescript")), "native staged runtime must have no development compiler");
     git(["init", "--quiet"]); git(["config", "core.autocrlf", "false"]);

@@ -415,6 +415,7 @@ export function buildReleaseManifest(rootManifest: Record<string, unknown>, runt
     dependencies: {
       "@colbymchenry/codegraph": readRecord(rootManifest.dependencies)["@colbymchenry/codegraph"],
       "@node-rs/jieba": readRecord(runtimeManifest.dependencies)["@node-rs/jieba"],
+      "@vscode/tree-sitter-wasm": readRecord(runtimeManifest.dependencies)["@vscode/tree-sitter-wasm"],
       koffi: readRecord(runtimeManifest.dependencies)["koffi"]
     }
   };
