@@ -23,7 +23,7 @@ import {
   writeSync
 } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { runtimeStatePaths } from "../../runtime-state-paths/src/index";
 
 const runtimeRequire = createRequire(import.meta.url);
@@ -262,9 +262,18 @@ export function codeFactsWriterLockPath(databasePath: string): string {
 }
 
 function ensurePrivateDir(dir: string): void {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (process.platform !== "win32") {
-    try { chmodSync(dir, 0o700); } catch { /* Best-effort directory chmod. */ }
+  const target = resolve(dir);
+  const firstCreated = mkdirSync(target, { recursive: true, mode: 0o700 });
+  if (firstCreated === undefined || process.platform === "win32") return;
+  const boundary = resolve(firstCreated);
+  const rel = relative(boundary, target);
+  if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return;
+  for (let current = target; ; ) {
+    try { chmodSync(current, 0o700); } catch { /* Best-effort directory chmod. */ }
+    if (current === boundary) break;
+    const parent = dirname(current);
+    if (parent === current) break;
+    current = parent;
   }
 }
 

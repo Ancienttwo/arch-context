@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { digestJson, type ArchitectureDebtReportV1 } from "@archcontext/contracts";
@@ -326,5 +326,58 @@ describe("@archcontext/local-runtime/local-store-sqlite discardable cache", () =
     expect(body.pid).toBe(process.pid);
     recovered.release();
     expect(existsSync(lockPath)).toBe(false);
+  });
+
+  test("preserves existing parent directory mode while tightening newly created directories (#660)", async () => {
+    if (process.platform === "win32") return;
+    const baseDir = mkdtempSync(join(tmpdir(), "archctx-sqlite-dirmode-"));
+    tempDirs.push(baseDir);
+
+    // 1. Pre-existing 0775 parent directory keeps its mode when creating a custom SQLite store and lock.
+    const sharedDir = join(baseDir, "shared");
+    mkdirSync(sharedDir, { mode: 0o775 });
+    chmodSync(sharedDir, 0o775);
+    const customDbPath = join(sharedDir, "custom.sqlite");
+    const ownership = acquireLocalStoreWriterOwnership(customDbPath);
+    try {
+      expect(statSync(sharedDir).mode & 0o777).toBe(0o775);
+      expect(statSync(localStoreWriterOwnershipPath(customDbPath)).mode & 0o777).toBe(0o600);
+      const store = new SqliteLocalStore(customDbPath);
+      openStores.push(store);
+      await store.writeCacheEntry("ns", "k", { ok: true });
+      store.close();
+      expect(statSync(sharedDir).mode & 0o777).toBe(0o775);
+      expect(statSync(customDbPath).mode & 0o777).toBe(0o600);
+    } finally {
+      ownership.release();
+    }
+
+    // 2. Pre-existing 0775 parent directory also keeps its mode when an incompatible file is refused.
+    const refusedDir = join(baseDir, "shared-refused");
+    mkdirSync(refusedDir, { mode: 0o775 });
+    chmodSync(refusedDir, 0o775);
+    const foreignPath = join(refusedDir, "foreign.sqlite");
+    writeFileSync(foreignPath, "not-sqlite", "utf8");
+    const refusedStore = new SqliteLocalStore(foreignPath);
+    openStores.push(refusedStore);
+    refusedStore.acquireWriterOwnership();
+    await expect(refusedStore.migrate()).rejects.toMatchObject({
+      code: "AC_PRECONDITION_FAILED",
+      reasonCode: "local-store-unproven-file"
+    });
+    refusedStore.close();
+    expect(statSync(refusedDir).mode & 0o777).toBe(0o775);
+
+    // 3. Newly created nested directories under a 0775 parent get 0700 without altering the existing parent.
+    const nestedParent = join(sharedDir, "created-root", "nested-leaf");
+    const nestedDbPath = join(nestedParent, "local-cache-v2.sqlite");
+    const nestedStore = new SqliteLocalStore(nestedDbPath);
+    openStores.push(nestedStore);
+    nestedStore.acquireWriterOwnership();
+    await nestedStore.migrate();
+    nestedStore.close();
+    expect(statSync(sharedDir).mode & 0o777).toBe(0o775);
+    expect(statSync(join(sharedDir, "created-root")).mode & 0o777).toBe(0o700);
+    expect(statSync(nestedParent).mode & 0o777).toBe(0o700);
   });
 });

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -333,6 +334,44 @@ describe("ADR-0059 Slice S1 contracts & content-addressed SQLite store", () => {
       ro.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("preserves existing parent directory mode while tightening newly created directories (#660)", () => {
+    if (process.platform === "win32") return;
+    const scratch = mkdtempSync(join(tmpdir(), "archctx-cf-dirmode-"));
+    try {
+      const sharedDir = join(scratch, "shared");
+      mkdirSync(sharedDir, { mode: 0o775 });
+      chmodSync(sharedDir, 0o775);
+
+      // 1. Creating a custom code-facts store in an existing 0775 directory preserves 0775.
+      const customDbPath = join(sharedDir, "custom-code-facts.sqlite");
+      const store = CodeFactsBlobStore.openWritable(customDbPath);
+      store.upsertBlobFactsBatch([makeSampleBlob()], 1_000);
+      store.close();
+      expect(statSync(sharedDir).mode & 0o777).toBe(0o775);
+
+      // 2. Rejecting an incompatible SQLite file in an existing 0775 directory preserves 0775.
+      const refusedDir = join(scratch, "shared-refused");
+      mkdirSync(refusedDir, { mode: 0o775 });
+      chmodSync(refusedDir, 0o775);
+      const foreignDbPath = join(refusedDir, "foreign.sqlite");
+      const foreignDb = new Database(foreignDbPath);
+      foreignDb.exec("CREATE TABLE other (id INTEGER PRIMARY KEY);");
+      foreignDb.close();
+      expect(() => CodeFactsBlobStore.openWritable(foreignDbPath)).toThrow(FailureError);
+      expect(statSync(refusedDir).mode & 0o777).toBe(0o775);
+
+      // 3. Newly created nested directories under a 0775 parent receive 0700 without altering the parent.
+      const nestedLeaf = join(sharedDir, "created-root", "nested-leaf");
+      const nestedStore = CodeFactsBlobStore.openWritable(join(nestedLeaf, "code-facts.sqlite"));
+      nestedStore.close();
+      expect(statSync(sharedDir).mode & 0o777).toBe(0o775);
+      expect(statSync(join(sharedDir, "created-root")).mode & 0o777).toBe(0o700);
+      expect(statSync(nestedLeaf).mode & 0o777).toBe(0o700);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
     }
   });
 });

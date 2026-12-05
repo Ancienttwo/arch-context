@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, closeSync, constants as fsConstants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ARCHCONTEXT_LOCAL_STORE_PATH_ENV, runtimeStatePaths } from "../../runtime-state-paths/src/index";
 export { ARCHCONTEXT_STATE_DIR_ENV, ARCHCONTEXT_LOCAL_STORE_PATH_ENV, defaultArchContextStateRoot, runtimeStatePaths, type RuntimeStatePaths } from "../../runtime-state-paths/src/index";
 
@@ -107,8 +107,19 @@ function isProcessAlive(pid: number): boolean {
 }
 
 function ensurePrivateDir(dir: string): void {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (process.platform !== "win32") try { chmodSync(dir, 0o700); } catch {}
+  const target = resolve(dir);
+  const firstCreated = mkdirSync(target, { recursive: true, mode: 0o700 });
+  if (firstCreated === undefined || process.platform === "win32") return;
+  const boundary = resolve(firstCreated);
+  const rel = relative(boundary, target);
+  if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return;
+  for (let current = target; ; ) {
+    try { chmodSync(current, 0o700); } catch {}
+    if (current === boundary) break;
+    const parent = dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
 }
 
 function sleepSync(ms: number): void {
