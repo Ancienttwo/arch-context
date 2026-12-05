@@ -1,5 +1,6 @@
 import {
   REFACTOR_NAMESPACE_PATTERN,
+  REFACTOR_OBSERVATION_EVIDENCE_LIMIT,
   REFACTOR_OBSERVATION_KINDS,
   REFACTOR_DETECTOR_EXTRA_KINDS,
   REFACTOR_KILL_LIST_SYMBOL_TARGET_REGEX,
@@ -389,6 +390,16 @@ export const RefactorScanV2BodySchema = StrictObject({
       detector: StringEnum(V2_REFACTOR_DETECTOR_KINDS),
       decisionStatus: StringEnum(["deferred", "rejected", "waived", "resolved"] as const),
       reason: BoundedStringSchema
+    })
+  ),
+  limits: Type.Optional(
+    StrictObject({
+      maxRecommendationsPerRun: CountSchema,
+      candidateCount: CountSchema,
+      keptCandidateCount: CountSchema,
+      omittedCandidateCount: CountSchema,
+      evidenceSampleLimit: Type.Integer({ minimum: 0, maximum: REFACTOR_OBSERVATION_EVIDENCE_LIMIT }),
+      maxEvidenceSampleLimit: Const(REFACTOR_OBSERVATION_EVIDENCE_LIMIT)
     })
   )
 });
