@@ -436,6 +436,12 @@ describe("@archcontext/local-runtime/git-adapter", () => {
         workspaces: { catalog: { react: "^19.0.0" } }
       }));
       expect(readWorkspacePackages(root)).toEqual([]);
+
+      // A declared but malformed field is an error, never an empty workspace list.
+      for (const workspaces of [{ packages: "packages/*" }, { packages: ["packages/*", 1] }, "packages/*", ["packages/*", null], null]) {
+        writeFileSync(join(root, "package.json"), JSON.stringify({ workspaces }));
+        expect(() => readWorkspacePackages(root)).toThrow("workspace-manifest-invalid");
+      }
     } finally {
       removeTempRoot(root);
     }
