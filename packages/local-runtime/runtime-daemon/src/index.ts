@@ -55,7 +55,6 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { ArchitectureDebtReadError, readCompleteTaskArchitectureDebt, selectedProducerFailureEnvelope } from "./architecture-debt";
 import { ChangeSetAuthorityService } from "./changeset-authority";
-import { RoutingCodeFactsAdapter } from "./routing-code-facts";
 import { localEgressStatus } from "./egress";
 import { ExplorerProjectionService } from "./explorer-projection-service";
 import { ExplorerServerService, type ExplorerServerOptions } from "./explorer-server";

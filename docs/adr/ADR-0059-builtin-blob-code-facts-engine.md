@@ -11,7 +11,9 @@ appliesTo:
   - component.architecture-context.local-runtime.runtime-state-paths
   - module.architecture-context.contracts
   - component.architecture-context.surfaces.cli
-supersedes: []
+supersedes:
+  - adr.0002.codegraph-required-code-facts-engine
+  - adr.0058.codegraph-reads-in-process-read-only
 ---
 
 # ADR-0059: Built-In Content-Addressed Code Facts Engine with web-tree-sitter
