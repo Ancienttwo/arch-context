@@ -50,14 +50,37 @@ export interface WorkspacePackageV1 {
 const EXPORT_CONDITIONS = ["types", "import", "default", "require"] as const;
 
 /**
+ * The root `package.json` workspace entries: the array form, or the Bun/Yarn object form's
+ * `packages` (#663). A missing field, or an object without `packages` (catalog only), declares no
+ * workspaces. A field that is present but malformed fails loudly, so a typo is never read as
+ * "no workspaces".
+ */
+function declaredWorkspaceEntries(workspaces: unknown): string[] {
+  if (workspaces === undefined) return [];
+  const isStringArray = (value: unknown): value is string[] => Array.isArray(value) && value.every((entry) => typeof entry === "string");
+  if (Array.isArray(workspaces)) {
+    if (!isStringArray(workspaces)) throw new Error("workspace-manifest-invalid: package.json workspaces must be an array of strings");
+    return workspaces;
+  }
+  if (workspaces !== null && typeof workspaces === "object") {
+    const packages = (workspaces as { packages?: unknown }).packages;
+    if (packages === undefined) return [];
+    if (!isStringArray(packages)) throw new Error("workspace-manifest-invalid: package.json workspaces.packages must be an array of strings");
+    return packages;
+  }
+  throw new Error("workspace-manifest-invalid: package.json workspaces must be an array or an object with packages");
+}
+
+/**
  * Workspace manifests as declared by the root `package.json`, so a consumer can resolve a bare
  * workspace specifier through the owning package's `exports` map. An entry is a literal directory
  * or `dir/*`, which names every direct subdirectory of `dir` that has a `package.json`. Any other
  * glob shape fails loudly here rather than silently measure nothing.
  */
 export function readWorkspacePackages(root: string): WorkspacePackageV1[] {
-  const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { workspaces?: string[] };
-  return (manifest.workspaces ?? [])
+  const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { workspaces?: unknown };
+  const workspaces = declaredWorkspaceEntries(manifest.workspaces);
+  return workspaces
     .flatMap((entry) => expandWorkspaceEntry(root, entry))
     .map((directory) => {
       const path = join(root, ...directory.split("/"), "package.json");
