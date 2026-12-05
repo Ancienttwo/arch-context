@@ -992,7 +992,7 @@ describe("base index seed and refresh (#608)", () => {
     }
   });
 
-  test("old unreferenced snapshots of its own version are reported for hand cleanup, never deleted", () => {
+  test("proven old unreferenced snapshots and superseded pointer records are reaped automatically, while unproven ones stay and are reported", () => {
     const repo = baseIndexRepository("archctx-base-gc-");
     try {
       const refresh = () => refreshCodeGraphBase(repo.primary, { provider: fakeReadProvider(repo.primary), snapshot: (_source, target) => writeFileSync(target, "snapshot") });
@@ -1016,23 +1016,73 @@ describe("base index seed and refresh (#608)", () => {
       const kept: CodeGraphKeptPathV1[] = [];
       expect(refreshCodeGraphBase(repo.primary, { provider: fakeReadProvider(repo.primary), snapshot: (_source, target) => writeFileSync(target, "snapshot"), report: (path) => kept.push(path), now: () => later })).toBe("published");
       const third = join(repo.baseDir, pointed());
-      // Every file stays; only the old unreferenced snapshots of this version are reported.
-      expect([first, second, third, otherOld, foreignName, foreignVersion].map(path => existsSync(path))).toEqual([true, true, true, true, true, true]);
-      expect(kept.map(({ path, kind }) => [path, kind]).sort()).toEqual([first, otherOld].map(path => [path, "unreferenced-snapshot"]).sort());
+      // `first` is proven and aged >= 10m so it is reaped; young `second`, active `third`, and unproven/foreign files stay.
+      expect([first, second, third, otherOld, foreignName, foreignVersion].map(path => existsSync(path))).toEqual([false, true, true, true, true, true]);
+      expect(kept.map(({ path, kind }) => [path, kind])).toEqual([[otherOld, "unreferenced-snapshot"]]);
+      // Only one active `current.json@*` marker and the two remaining proven snapshots' markers remain in `records/`.
+      const recordsAtLater = readdirSync(join(repo.baseDir, "records"));
+      expect(recordsAtLater.filter(name => name.startsWith("current.json@"))).toHaveLength(1);
+      expect(recordsAtLater.some(name => name.startsWith(`${basename(first)}@`))).toBe(false);
 
-      // CG-610-N1: repeated syncs on the same HEAD (`current`) still report snapshots that aged past
-      // ten minutes and a stale refresh.lock, without reporting a live lock or the current snapshot.
+      // CG-610-N1: repeated syncs on the same HEAD (`current`) reap proven snapshots that aged past
+      // ten minutes (`second`) while still reporting unproven ones (`otherOld`) and a stale refresh.lock.
       const evenLater = later + 20 * 60_000;
       const lock = join(repo.baseDir, "refresh.lock");
       writeFileSync(lock, "999999999");
       const keptCurrentStale: CodeGraphKeptPathV1[] = [];
       expect(refreshCodeGraphBase(repo.primary, { provider: fakeReadProvider(repo.primary), snapshot: (_source, target) => writeFileSync(target, "snapshot"), report: (path) => keptCurrentStale.push(path), now: () => evenLater })).toBe("current");
-      expect(keptCurrentStale.map(({ path, kind }) => [path, kind]).sort()).toEqual([[first, "unreferenced-snapshot"], [second, "unreferenced-snapshot"], [otherOld, "unreferenced-snapshot"], [lock, "stale-refresh-lock"]].sort());
+      expect(existsSync(second)).toBe(false);
+      expect(existsSync(third)).toBe(true);
+      expect(keptCurrentStale.map(({ path, kind }) => [path, kind]).sort()).toEqual([[otherOld, "unreferenced-snapshot"], [lock, "stale-refresh-lock"]].sort());
 
       writeFileSync(lock, String(process.pid));
       const keptCurrentLive: CodeGraphKeptPathV1[] = [];
       expect(refreshCodeGraphBase(repo.primary, { provider: fakeReadProvider(repo.primary), snapshot: (_source, target) => writeFileSync(target, "snapshot"), report: (path) => keptCurrentLive.push(path), now: () => evenLater })).toBe("current");
-      expect(keptCurrentLive.map(({ path, kind }) => [path, kind]).sort()).toEqual([[first, "unreferenced-snapshot"], [second, "unreferenced-snapshot"], [otherOld, "unreferenced-snapshot"]].sort());
+      expect(keptCurrentLive.map(({ path, kind }) => [path, kind])).toEqual([[otherOld, "unreferenced-snapshot"]]);
+    } finally {
+      repo.cleanup();
+    }
+  });
+
+  test("a killed seed's proven staging folder is reaped automatically on the next sweep, unless modified with foreign entries", () => {
+    if (process.platform === "win32") return; // The seed is off on Windows.
+    const repo = baseIndexRepository("archctx-base-proven-reaper-");
+    try {
+      const worktree = join(dirname(repo.primary), "linked");
+      repo.git("worktree", "add", "-q", worktree);
+      const deadPid = spawnSync(process.execPath, ["-e", ""]).pid!;
+      mkdirSync(join(repo.baseDir, "records"), { recursive: true });
+      const identityOf = (path: string) => {
+        const stat = lstatSync(path, { bigint: true });
+        return `${stat.dev}-${stat.ino}-${stat.birthtimeNs}`;
+      };
+
+      const provenKilled = join(worktree, `.codegraph-seed-${deadPid}-${randomUUID()}`);
+      mkdirSync(provenKilled);
+      writeFileSync(join(provenKilled, ".gitignore"), "*\n");
+      writeFileSync(join(provenKilled, "codegraph.db"), "partial-copy");
+      writeFileSync(join(provenKilled, "codegraph.db-wal"), "wal-frames");
+      writeFileSync(join(provenKilled, "codegraph.lock"), String(deadPid));
+      const provenRecord = join(repo.baseDir, "records", `${basename(provenKilled)}@${identityOf(provenKilled)}`);
+      writeFileSync(provenRecord, "");
+
+      const provenWithForeignFile = join(worktree, `.codegraph-seed-${deadPid}-${randomUUID()}`);
+      mkdirSync(provenWithForeignFile);
+      writeFileSync(join(provenWithForeignFile, ".gitignore"), "*\n");
+      writeFileSync(join(provenWithForeignFile, "notes.txt"), "keep user note");
+      const foreignRecord = join(repo.baseDir, "records", `${basename(provenWithForeignFile)}@${identityOf(provenWithForeignFile)}`);
+      writeFileSync(foreignRecord, "");
+
+      mkdirSync(join(worktree, ".codegraph"));
+      writeFileSync(join(worktree, ".codegraph", "codegraph.db"), "live index");
+
+      const kept: CodeGraphKeptPathV1[] = [];
+      expect(seedCodeGraphIndexFromBase(worktree, { report: (item) => kept.push(item) })).toBe("present");
+      expect(existsSync(provenKilled)).toBe(false);
+      expect(existsSync(provenRecord)).toBe(false);
+      expect(existsSync(provenWithForeignFile)).toBe(true);
+      expect(readFileSync(join(provenWithForeignFile, "notes.txt"), "utf8")).toBe("keep user note");
+      expect(kept.map(({ path, kind }) => [path, kind])).toEqual([[provenWithForeignFile, "abandoned-staging"]]);
     } finally {
       repo.cleanup();
     }
