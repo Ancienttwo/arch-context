@@ -134,6 +134,13 @@
         "issues"
       ],
       "properties": {
+        "provider": {
+          "type": "string",
+          "enum": [
+            "builtin",
+            "codegraph"
+          ]
+        },
         "state": {
           "type": "string",
           "enum": [

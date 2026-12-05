@@ -2147,7 +2147,11 @@
           ],
           "properties": {
             "provider": {
-              "const": "codegraph"
+              "type": "string",
+              "enum": [
+                "builtin",
+                "codegraph"
+              ]
             },
             "version": {
               "type": "string"
