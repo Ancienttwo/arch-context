@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { closeSync, constants as fsConstants, copyFileSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, constants as fsConstants, copyFileSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, utimesSync, writeSync, type Stats } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CodeGraphBaseRefreshV1, CodeGraphKeptPathV1 } from "@archcontext/contracts";
@@ -494,11 +494,33 @@ function creationIdentity(path: string): string | undefined {
  * `.codegraph-seed-<pid>-<uuid>` staging folders so restored or foreign files without a matching
  * creation identity are never replaced or deleted.
  */
-function recordArtifactIdentity(baseDir: string, name: string, identity: string): void {
+function recordArtifactIdentity(baseDir: string, name: string, identity: string, mtimeMs?: number): void {
   const records = join(baseDir, "records");
   mkdirSync(records, { recursive: true });
-  try { closeSync(openSync(join(records, `${name}@${identity}`), "wx")); }
+  const recordPath = join(records, `${name}@${identity}`);
+  try { closeSync(openSync(recordPath, "wx")); }
   catch (error) { if (errorCode(error) !== "EEXIST") throw error; }
+  if (mtimeMs !== undefined) {
+    const at = new Date(mtimeMs);
+    utimesSync(recordPath, at, at);
+  }
+}
+
+/**
+ * Records when `current.json` moved away from a previously-current snapshot by touching its
+ * existing `records/<snapshot>@<identity>` marker. Never creates a marker for an unproven snapshot.
+ */
+function touchSnapshotRecordQuietly(baseDir: string, snapshot: string, atMs: number): void {
+  const identity = creationIdentity(join(baseDir, snapshot));
+  if (identity === undefined) return;
+  const recordPath = join(baseDir, "records", `${snapshot}@${identity}`);
+  try {
+    if (!regularFileStat(recordPath)) return;
+    const at = new Date(atMs);
+    utimesSync(recordPath, at, at);
+  } catch {
+    // Missing, foreign, or inaccessible marker; leave untouched.
+  }
 }
 
 function recordArtifactIdentityQuietly(baseDir: string, name: string, identity: string): boolean {
@@ -580,7 +602,7 @@ export interface CodeGraphBaseRefreshOptions {
   readHead?: (root: string) => string | undefined;
   /** Writes a consistent copy of `source` to `target`; `snapshotCodeGraphIndex` unless injected. */
   snapshot?: (source: string, target: string) => void;
-  /** The clock of `createdAt` and of the unreferenced-snapshot age check. */
+  /** The clock of `createdAt`, snapshot supersede timestamps, and the unreferenced-snapshot age check. */
   now?: () => number;
   /** Receives each unproven path the refresh leaves in place for hand cleanup. */
   report?: (kept: CodeGraphKeptPathV1) => void;
@@ -657,8 +679,10 @@ function refreshCodeGraphBaseUnchecked(root: string, options: CodeGraphBaseRefre
         discard();
         return "skipped-unproven";
       }
+      const previousSnapshot = readBasePointer(baseDir)?.snapshot;
+      const publishedAt = now();
       if (written !== undefined) {
-        recordArtifactIdentity(baseDir, snapshot, written);
+        recordArtifactIdentity(baseDir, snapshot, written, publishedAt);
         recordedSnapshot = true;
       }
       const pointer: CodeGraphBasePointerV1 = {
@@ -667,8 +691,11 @@ function refreshCodeGraphBaseUnchecked(root: string, options: CodeGraphBaseRefre
         extractionVersion: session.compatibility().currentExtractionVersion,
         headSha: headBefore,
         snapshot,
-        createdAt: new Date(now()).toISOString()
+        createdAt: new Date(publishedAt).toISOString()
       };
+      if (previousSnapshot && previousSnapshot !== snapshot) {
+        touchSnapshotRecordQuietly(baseDir, previousSnapshot, publishedAt);
+      }
       publishBasePointer(baseDir, current, `${JSON.stringify(pointer, null, 2)}\n`, report);
     } catch (error) {
       if (readBasePointer(baseDir)?.snapshot !== snapshot) discard();
@@ -741,6 +768,15 @@ function existsFile(path: string): boolean {
   catch { return false; }
 }
 
+function regularFileStat(path: string): Stats | undefined {
+  try {
+    const stat = lstatSync(path);
+    return stat.isFile() ? stat : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * A pid file created exclusively. A stale one (dead or malformed holder) is never removed: it is
  * reported for hand cleanup and the refresh is skipped.
@@ -808,10 +844,11 @@ export function publishBasePointer(
 }
 
 /**
- * Sweeps `base-*.db` files of this version's directory that `current.json` does not name and that
- * are older than `SNAPSHOT_REPORT_AGE_MS`. Snapshots whose creation identity matches a provenance
- * record in `records/` are unlinked automatically along with their record (ADR-0059 S0); unproven
- * files stay in place and are reported for hand cleanup.
+ * Sweeps `base-*.db` files of this version's directory that `current.json` does not name.
+ * Proven snapshots (whose creation identity matches a `records/<name>@<identity>` marker) age from
+ * their marker's mtime—touched when `current.json` moves away from them—and are unlinked with their
+ * marker once at least `SNAPSHOT_REPORT_AGE_MS` has elapsed (ADR-0059 S0); unproven files age from
+ * their own mtime, stay in place, and are reported for hand cleanup.
  */
 function reapOrReportUnreferencedSnapshots(baseDir: string, current: string, now: number, report: (kept: CodeGraphKeptPathV1) => void): void {
   const uid = process.getuid ? BigInt(process.getuid()) : undefined;
@@ -823,18 +860,20 @@ function reapOrReportUnreferencedSnapshots(baseDir: string, current: string, now
     const path = join(baseDir, name);
     try {
       const stat = lstatSync(path, { bigint: true });
-      if (now - statSync(path).mtimeMs < SNAPSHOT_REPORT_AGE_MS) continue;
       const identity = stat.isFile() ? creationIdentity(path) : undefined;
-      if (
-        stat.isFile()
-        && identity !== undefined
-        && (uid === undefined || stat.uid === uid)
-        && existsFile(join(baseDir, "records", `${name}@${identity}`))
-        && removeCreatedFile(path, identity)
-      ) {
-        unlinkArtifactRecordQuietly(baseDir, name, identity);
+      const recordStat = identity !== undefined && (uid === undefined || stat.uid === uid)
+        ? regularFileStat(join(baseDir, "records", `${name}@${identity}`))
+        : undefined;
+      if (identity !== undefined && recordStat !== undefined) {
+        if (now - recordStat.mtimeMs < SNAPSHOT_REPORT_AGE_MS) continue;
+        if (removeCreatedFile(path, identity)) {
+          unlinkArtifactRecordQuietly(baseDir, name, identity);
+          continue;
+        }
+        report({ path, kind: "unreferenced-snapshot", cleanup: KEPT_CLEANUP["unreferenced-snapshot"] });
         continue;
       }
+      if (now - statSync(path).mtimeMs < SNAPSHOT_REPORT_AGE_MS) continue;
       report({ path, kind: "unreferenced-snapshot", cleanup: KEPT_CLEANUP["unreferenced-snapshot"] });
     } catch {
       // Gone since the listing.
