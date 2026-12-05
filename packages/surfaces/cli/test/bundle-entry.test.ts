@@ -52,7 +52,7 @@ beforeAll(() => {
     buildRoot,
     "--entry-naming",
     "archctx.mjs",
-    "--external=@colbymchenry/codegraph",
+    "--external=@vscode/tree-sitter-wasm",
     "--external=@node-rs/jieba",
     "--external=@node-rs/jieba/dict.js",
     "--external=koffi"

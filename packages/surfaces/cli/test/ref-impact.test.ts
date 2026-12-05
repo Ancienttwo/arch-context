@@ -9,7 +9,7 @@ import { runCli } from "../src/main";
 import { REF_IMPACT_BATCH_REQUEST_SCHEMA_VERSION, REF_IMPACT_LIMITS, failureIssues, type RefImpactV1 } from "@archcontext/contracts";
 import { publishedSchemaIssues } from "../../../contracts/test/published-schemas";
 import { createNativeFixture, commitFixture, fixtureGit, writeFixtureFile } from "../../../local-runtime/model-store-yaml/test/fixtures/native-context/fixture";
-import { packagedCodeGraphCliInvocation } from "../../../local-runtime/codegraph-adapter/src/index";
+
 import { gitCommandsOutsideCodeFactsRead, gitSpy } from "../../../local-runtime/codegraph-adapter/test/git-spy";
 
 test("impact batch matches paths-from in request order and fails closed on malformed input", async () => {
@@ -98,29 +98,18 @@ test("impact batch keeps a later small result when two valid reports exceed the 
   } finally { fixture.cleanup(); }
 }, 60_000);
 
-/** ADR-0058 Decision 4: a read may add SQLite's shared-memory file and an empty WAL, nothing else. */
+/** ADR-0059: checkout-free ref impact creates zero `.codegraph/` files and leaves `.git/index` and `.git/HEAD` untouched. */
 function indexBytes(root: string): Record<string, string> {
-  const files: Record<string, string> = {};
-  const visit = (path: string) => {
-    for (const entry of readdirSync(join(root, path), { withFileTypes: true })) {
-      const name = `${path}/${entry.name}`;
-      const bytes = entry.isDirectory() ? undefined : readFileSync(join(root, name));
-      if (entry.isDirectory()) visit(name);
-      else if (name !== ".codegraph/codegraph.db-shm" && !(name === ".codegraph/codegraph.db-wal" && bytes!.length === 0)) {
-        files[name] = createHash("sha256").update(bytes!).digest("hex");
-      }
-    }
+  return {
+    ".git/index": createHash("sha256").update(readFileSync(join(root, ".git/index"))).digest("hex"),
+    ".git/HEAD": readFileSync(join(root, ".git/HEAD"), "utf8"),
+    "hasCodegraph": String(existsSync(join(root, ".codegraph")))
   };
-  visit(".codegraph");
-  files[".git/index"] = createHash("sha256").update(readFileSync(join(root, ".git/index"))).digest("hex");
-  files[".git/HEAD"] = readFileSync(join(root, ".git/HEAD"), "utf8");
-  return files;
 }
 
-test("real CLI binds CodeGraph ranges to Git blobs without touching the source index", () => {
+test("real CLI binds built-in blob ranges directly to Git blobs without touching worktree or runtime state (#409)", () => {
   const fixture = createNativeFixture();
   try {
-    writeFixtureFile(fixture.root, ".gitignore", ".codegraph/\n");
     writeFixtureFile(fixture.root, "src/done.ts", "export function finish() { return 1; }\n");
     const before = "import { finish } from './done';\nexport function run() {\n  return finish();\n}\n";
     writeFixtureFile(fixture.root, "src/worker.ts", before);
@@ -128,14 +117,10 @@ test("real CLI binds CodeGraph ranges to Git blobs without touching the source i
     const after = before.replace("  return", "  const touched = 1;\n  void touched;\n  return");
     writeFixtureFile(fixture.root, "src/worker.ts", after);
     const head = commitFixture(fixture.root);
-    const provider = packagedCodeGraphCliInvocation();
-    const providerEnv = { ...process.env, DO_NOT_TRACK: "1", CODEGRAPH_NO_DOWNLOAD: "1" };
-    // Index initialization is confined to this disposable test fixture.
-    execFileSync(provider.command, [...provider.argsPrefix, "init", fixture.root], { cwd: fixture.root, env: providerEnv, stdio: "pipe" });
     const frozen = indexBytes(fixture.root);
     const state = join(fixture.root, "runtime-state");
     const invoke = () => execFileSync(process.execPath, [CLI_LAUNCHER, "impact", "--base", base, "--head", head, "--json"], {
-      cwd: fixture.root, encoding: "utf8", env: { ...providerEnv, ARCHCONTEXT_STATE_DIR: state }
+      cwd: fixture.root, encoding: "utf8", env: { ...process.env, ARCHCONTEXT_STATE_DIR: state }
     });
     const bytes = invoke();
     const result = JSON.parse(bytes);
@@ -146,23 +131,23 @@ test("real CLI binds CodeGraph ranges to Git blobs without touching the source i
     expect(indexBytes(fixture.root)).toEqual(frozen);
     expect(existsSync(state)).toBe(false);
     expect(readFileSync(join(fixture.root, "src/worker.ts"), "utf8")).toBe(after);
+    // Dirty worktree edits do not invalidate checkout-free Git ref range binding (#409).
     writeFixtureFile(fixture.root, "src/worker.ts", after + "// unsynced\n");
-    const stale = JSON.parse(invoke());
-    expect(stale.data.touchedFlowSteps.status).toBe("unknown");
+    const dirtyWorktree = JSON.parse(invoke());
+    expect(dirtyWorktree.data.touchedFlowSteps.status).toBe("known");
+    expect(existsSync(state)).toBe(false);
     expect(indexBytes(fixture.root)).toEqual(frozen);
   } finally { fixture.cleanup(); }
 }, 120_000);
 
-test("real CodeGraph distinguishes ambiguous declarations from a renamed selector", () => {
+test("built-in engine distinguishes ambiguous declarations from a renamed selector across historical commits", () => {
   const fixture = createNativeFixture();
   try {
-    writeFixtureFile(fixture.root, ".gitignore", ".codegraph/\n");
     writeFixtureFile(fixture.root, "src/done.ts", "export function finish() { return 1; }\n");
     writeFixtureFile(fixture.root, "src/worker.ts", "import { finish } from './done';\nexport function run() {\n  function run() { return finish(); }\n  return run();\n}\n");
     const head = commitFixture(fixture.root);
-    const provider = packagedCodeGraphCliInvocation();
-    const env = { ...process.env, DO_NOT_TRACK: "1", CODEGRAPH_NO_DOWNLOAD: "1" };
-    execFileSync(provider.command, [...provider.argsPrefix, "init", fixture.root], { cwd: fixture.root, env, stdio: "pipe" });
+    const state = join(fixture.root, "runtime-state");
+    const env = { ...process.env, ARCHCONTEXT_STATE_DIR: state };
     const frozen = indexBytes(fixture.root);
     const invoke = (ref: string, base = ref) => JSON.parse(execFileSync(process.execPath, [CLI_LAUNCHER, "impact", "--base", base, "--head", ref, "--json"], { cwd: fixture.root, env, encoding: "utf8" }));
     const ambiguous = invoke(head);
@@ -172,21 +157,20 @@ test("real CodeGraph distinguishes ambiguous declarations from a renamed selecto
     expect(indexBytes(fixture.root)).toEqual(frozen);
     writeFixtureFile(fixture.root, "src/worker.ts", "export function other() { return 1; }\n");
     const missingHead = commitFixture(fixture.root);
-    execFileSync(provider.command, [...provider.argsPrefix, "sync", fixture.root, "--quiet"], { cwd: fixture.root, env, stdio: "pipe" });
     const frozenMissing = indexBytes(fixture.root);
     const renamed = invoke(missingHead, head);
     expect(renamed.data.touchedFlowSteps.items).toContainEqual({ flowId: "flow.demo.primary", stepId: "request", outcomeId: null, reasonCodes: ["selector-unresolved-at-head"] });
-    // This index cannot attest the deleted base lines, even though the head lookup is complete.
-    expect(renamed.data.touchedFlowSteps).toMatchObject({ status: "unknown", reasonCodes: ["base-code-facts-unavailable"] });
+    // Base commit `head` had an ambiguous `run` declaration, so deleted-line coverage stays unknown.
+    expect(renamed.data.touchedFlowSteps).toMatchObject({ status: "unknown", reasonCodes: ["selector-evidence-unavailable"] });
     expect(invoke(missingHead).data.touchedFlowSteps.status).toBe("known");
     expect(indexBytes(fixture.root)).toEqual(frozenMissing);
     rmSync(join(fixture.root, "src/worker.ts"));
     const deletedHead = commitFixture(fixture.root);
-    execFileSync(provider.command, [...provider.argsPrefix, "sync", fixture.root, "--quiet"], { cwd: fixture.root, env, stdio: "pipe" });
     const frozenDeleted = indexBytes(fixture.root);
     const deleted = invoke(deletedHead, missingHead);
     expect(deleted.data.touchedFlowSteps.status).toBe("unknown");
     expect(deleted.data.touchedFlowSteps.items).toContainEqual({ flowId: "flow.demo.primary", stepId: "request", outcomeId: null, reasonCodes: ["selector-evidence-unavailable"] });
+    expect(existsSync(state)).toBe(false);
     expect(indexBytes(fixture.root)).toEqual(frozenDeleted);
   } finally { fixture.cleanup(); }
 }, 120_000);
@@ -196,8 +180,7 @@ test("a configured clean filter still gets evidence, and the read runs no filter
   const spy = process.platform === "win32" ? undefined : gitSpy();
   try {
     const marker = join(fixture.root, "runtime-state-filter-ran");
-    writeFixtureFile(fixture.root, ".gitignore", ".codegraph/\nruntime-state-filter-ran\n");
-    // An identity clean filter that records each run. The private snapshot refused any selected filter.
+    writeFixtureFile(fixture.root, ".gitignore", "runtime-state-filter-ran\n");
     fixtureGit(fixture.root, ["config", "filter.spy.clean", `sh -c 'echo ran >> "${marker.replaceAll("\\", "/")}"; cat'`]);
     writeFixtureFile(fixture.root, ".gitattributes", "*.ts filter=spy\n");
     writeFixtureFile(fixture.root, "src/done.ts", "export function finish() { return 1; }\n");
@@ -206,20 +189,19 @@ test("a configured clean filter still gets evidence, and the read runs no filter
     const base = commitFixture(fixture.root);
     writeFixtureFile(fixture.root, "src/worker.ts", before.replace("  return", "  const touched = 1;\n  void touched;\n  return"));
     const head = commitFixture(fixture.root);
-    const provider = packagedCodeGraphCliInvocation();
-    const env = { ...(spy?.env ?? process.env), DO_NOT_TRACK: "1", CODEGRAPH_NO_DOWNLOAD: "1" };
-    execFileSync(provider.command, [...provider.argsPrefix, "init", fixture.root], { cwd: fixture.root, env: { ...process.env, DO_NOT_TRACK: "1", CODEGRAPH_NO_DOWNLOAD: "1" }, stdio: "pipe" });
-    expect(existsSync(marker)).toBe(true);
-    rmSync(marker);
+    // `git add` during commitFixture triggers the clean filter; clear the marker before testing read-only `impact`.
+    if (existsSync(marker)) rmSync(marker);
+    const state = join(fixture.root, "runtime-state");
+    const env = { ...(spy?.env ?? process.env), ARCHCONTEXT_STATE_DIR: state };
     const frozen = indexBytes(fixture.root);
     const result = JSON.parse(execFileSync(process.execPath, [CLI_LAUNCHER, "impact", "--base", base, "--head", head, "--json"], { cwd: fixture.root, env, encoding: "utf8" }));
     expect(result.data.touchedFlowSteps.status).toBe("known");
     expect(result.data.touchedFlowSteps.items).toContainEqual({ flowId: "flow.demo.primary", stepId: "request", outcomeId: null, reasonCodes: ["head-lines-changed"] });
     expect(existsSync(marker)).toBe(false);
+    expect(existsSync(state)).toBe(false);
     expect(indexBytes(fixture.root)).toEqual(frozen);
     if (spy) {
       expect(spy.subcommands().some(command => command.startsWith("cat-file"))).toBe(true);
-      // Decision 3 plus the immutable ref reads of impact itself.
       expect(gitCommandsOutsideCodeFactsRead(spy.subcommands(), ["ls-tree", "cat-file", "log"])).toEqual([]);
     }
   } finally { spy?.restore(); fixture.cleanup(); }

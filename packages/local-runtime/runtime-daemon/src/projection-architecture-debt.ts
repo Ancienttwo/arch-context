@@ -2,7 +2,7 @@ import type { ProjectionArchitectureDebtV1 } from "@archcontext/contracts";
 import { measureCapabilityDependencies } from "@archcontext/core/module-statistics";
 import { dependencyDebtFromMeasurement } from "@archcontext/core/review-engine";
 import type { NativeModel } from "@archcontext/core/projection-engine";
-import { CODEGRAPH_IMPORT_NODE_READ_LIMIT, type ProjectionImportPopulationV1 } from "@archcontext/local-runtime/codegraph-adapter";
+import { CODEGRAPH_IMPORT_NODE_READ_LIMIT, type ProjectionImportPopulationV1 } from "@archcontext/local-runtime/builtin-code-facts";
 import { declaredWorkspacePackages } from "./refactor-scan";
 
 /** What one projection run already read; the debt is computed from it with no CodeGraph call. */

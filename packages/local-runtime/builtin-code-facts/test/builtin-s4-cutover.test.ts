@@ -277,7 +277,7 @@ function createMultiCapabilityFixtureRepo(): { root: string; stateDir: string } 
 describe("ADR-0059 Slice S4 built-in default cutover & producer wiring", () => {
   test("switches default provider to builtin across env, manifest scaffold, and production daemon", async () => {
     expect(resolveCodeFactsProviderId({})).toBe("builtin");
-    expect(resolveCodeFactsProviderId({ ARCHCONTEXT_CODE_FACTS_PROVIDER: "codegraph" })).toBe("codegraph");
+    expect(resolveCodeFactsProviderId({ ARCHCONTEXT_CODE_FACTS_PROVIDER: "codegraph" })).toBe("builtin");
     expect(resolveCodeFactsProviderId({ ARCHCONTEXT_CODE_FACTS_PROVIDER: "builtin" })).toBe("builtin");
 
     const { root, stateDir } = createMultiCapabilityFixtureRepo();

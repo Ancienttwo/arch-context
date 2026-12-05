@@ -298,7 +298,7 @@ export interface RetrievalDecisionRecord {
 }
 
 export interface NonLocalEgressChannel {
-  channel: "context7" | "npm-update-check" | "projection-publishing" | "codegraph-telemetry";
+  channel: "context7" | "npm-update-check" | "projection-publishing";
   destination: string;
   trigger: string;
   data: string;
@@ -314,14 +314,14 @@ export interface LocalEgressReport {
   nonLocalEgress: NonLocalEgressChannel[];
   cloudContentUpload: "deny";
   secureMcpTunnel: "disabled-by-default";
-  thirdPartyTelemetry: "disabled" | "not-disabled-by-env";
+  thirdPartyTelemetry: "disabled";
   codeGraph: {
-    provider: "codegraph";
-    telemetry: "disabled" | "not-disabled-by-env";
-    envVar: string;
-    configuredValue: string | null;
-    effectiveValue: string;
-    source: "archcontext-default" | "environment";
+    provider: "builtin";
+    telemetry: "disabled";
+    envVar: "NONE";
+    configuredValue: null;
+    effectiveValue: "disabled";
+    source: "archcontext-default";
   };
   warnings: string[];
 }

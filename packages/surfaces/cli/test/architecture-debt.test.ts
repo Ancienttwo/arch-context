@@ -9,9 +9,9 @@ import { initializeArchContextModel } from "@archcontext/local-runtime/model-sto
 import { readArchitectureDebt } from "@archcontext/local-runtime/architecture-debt";
 import type { RuntimeDaemonClient } from "@archcontext/local-runtime/runtime-daemon";
 import { publishedSchemaIssues } from "../../../contracts/test/published-schemas";
-import * as codegraphAdapter from "@archcontext/local-runtime/codegraph-adapter";
+import * as builtinCodeFacts from "@archcontext/local-runtime/builtin-code-facts";
+import { defaultCodeFactsStorePath } from "@archcontext/local-runtime/code-facts-store";
 import * as gitAdapter from "@archcontext/local-runtime/git-adapter";
-import { CodeGraphSdkProvider, codeGraphBaseDirectory } from "@archcontext/local-runtime/codegraph-adapter";
 import { indexCodeGraphFixture } from "../../../local-runtime/codegraph-adapter/test/real-index";
 import { runArchitectureDebtDeltaCommand } from "../src/architecture-debt-delta";
 import { runCli } from "../src/main";
@@ -181,12 +181,11 @@ for (const profiles of [["edit-time", "complete"], ["complete", "edit-time"]] as
     const baseSha = git(root, "rev-parse", "HEAD").trim();
     write(root, "src/b/main.ts", "import { value } from '../a/main';\nexport const other = () => value;\n");
     git(root, "add", "-A"); git(root, "commit", "-qm", "head adds a reverse dependency");
-    indexCodeGraphFixture(root);
-    expect((await new CodeGraphSdkProvider().indexAll(root)).codeGraphBase).toBe("published");
-    const sharedBase = codeGraphBaseDirectory(join(root, ".git"));
-    const pointer = readFileSync(join(sharedBase, "current.json"), "utf8");
     const worktrees = git(root, "worktree", "list", "--porcelain");
     await withDebtSandbox(async ({ scratch }) => {
+      indexCodeGraphFixture(root);
+      expect(existsSync(defaultCodeFactsStorePath(root))).toBe(true);
+      expect(existsSync(join(root, ".codegraph"))).toBe(false);
       const deltas = new Map<string, ArchitectureDebtDeltaReportV1>();
       for (const profile of profiles) {
         const complete = profile === "complete";
@@ -204,7 +203,7 @@ for (const profiles of [["edit-time", "complete"], ["complete", "edit-time"]] as
         deltas.set(profile, delta);
       }
       expect(deltas.get("complete")?.base.debtDigest).not.toBe(deltas.get("edit-time")?.base.debtDigest);
-      expect(readFileSync(join(sharedBase, "current.json"), "utf8")).toBe(pointer);
+      expect(existsSync(join(root, ".codegraph"))).toBe(false);
       expect(readdirSync(scratch)).toEqual([]);
       // Cache hit: repeat reads create zero detached base worktrees while keeping TMPDIR available for read-only CodeGraph copies.
       const detachedSpy = spyOn(gitAdapter, "withDetachedGitWorktree");
@@ -226,25 +225,28 @@ for (const profiles of [["edit-time", "complete"], ["complete", "edit-time"]] as
 
 test("missing CodeGraph evidence on either side does not manufacture a dependency delta", async () => {
   const { root } = fixture();
-  write(root, "src/a/main.ts", "import { other } from '../b/main';\nexport const value = other;\n");
-  git(root, "add", "-A"); git(root, "commit", "-qm", "same dependency");
-  indexCodeGraphFixture(root);
+  write(root, "src/a/main.ts", "// base\nimport { other } from '../b/main';\nexport const value = other;\n");
+  git(root, "add", "-A"); git(root, "commit", "-qm", "base dependency");
+  const baseSha = git(root, "rev-parse", "HEAD").trim();
+  write(root, "src/a/main.ts", "// head\nimport { other } from '../b/main';\nexport const value = other;\n");
+  git(root, "add", "-A"); git(root, "commit", "-qm", "head same dependency");
   await withDebtSandbox(async ({ scratch }) => {
+    indexCodeGraphFixture(root);
     const worktrees = git(root, "worktree", "list", "--porcelain");
-    const initSpy = spyOn(codegraphAdapter, "initCodeGraphIndex").mockRejectedValueOnce(new Error("simulated cold-index failure"));
+    const syncSpy = spyOn(builtinCodeFacts, "syncBuiltinTreeFacts").mockRejectedValueOnce(new Error("simulated cold-index failure"));
     try {
-      const noBaseIndex = await readDelta(root, "HEAD", "--complete");
+      const noBaseIndex = await readDelta(root, baseSha, "--complete");
       expect(noBaseIndex.head.debt.items.some(item => item.kind === "undeclared-dependency")).toBe(true);
       expect(noBaseIndex.base.coverage).toBe("partial");
-      expect(noBaseIndex.base.coverageReasonCodes).toContain("dependencies:index-missing");
+      expect(noBaseIndex.base.coverageReasonCodes).toContain("dependencies:pending-source-changes");
       expect(noBaseIndex.introduced).toEqual([]);
       expect(git(root, "worktree", "list", "--porcelain")).toBe(worktrees);
       expect(readdirSync(scratch)).toEqual([]);
     } finally {
-      initSpy.mockRestore();
+      syncSpy.mockRestore();
     }
-    rmSync(join(root, ".codegraph"), { recursive: true });
-    const noHeadIndex = await readDelta(root, "HEAD", "--complete");
+    rmSync(defaultCodeFactsStorePath(root), { force: true });
+    const noHeadIndex = await readDelta(root, baseSha, "--complete");
     expect(noHeadIndex.base.coverageReasonCodes.filter(reason => reason.startsWith("dependencies:"))).toEqual([]);
     expect(noHeadIndex.head.debt.coverageReasonCodes).toContain("dependencies:index-missing");
     expect(noHeadIndex.resolvedIds).toEqual([]);
@@ -273,13 +275,13 @@ test("debt --base --complete cold-indexes detached base from a linked worktree w
   roots.push(linkedParent);
   const linked = join(linkedParent, "wt");
   git(root, "worktree", "add", "-q", linked, "HEAD");
-  indexCodeGraphFixture(linked);
-  const sharedBase = codeGraphBaseDirectory(join(root, ".git"));
-  expect(existsSync(join(sharedBase, "current.json"))).toBe(false);
 
   const hooksDir = join(root, ".git", "hooks");
   const hooksBefore = existsSync(hooksDir) ? readdirSync(hooksDir).sort() : [];
   await withDebtSandbox(async ({ scratch }) => {
+    indexCodeGraphFixture(linked);
+    expect(existsSync(join(linked, ".codegraph"))).toBe(false);
+    expect(existsSync(join(root, ".codegraph"))).toBe(false);
     const worktrees = git(root, "worktree", "list", "--porcelain");
     const delta = await readDelta(linked, baseSha, "--complete");
     expect(delta.base.sha).toBe(baseSha);
@@ -306,21 +308,21 @@ test("debt --base --complete cold-indexes detached base from a linked worktree w
   });
 }, 120_000);
 
-test("debt --base --complete cold-indexes detached base when seeding is declined (native Windows path, #632)", async () => {
+test("debt --base --complete cold-indexes detached base blobs into shared code-facts.sqlite (#632)", async () => {
   const { root } = fixture();
   write(root, "src/a/main.ts", "import { other } from '../b/main';\nexport const value = other;\n");
   git(root, "add", "-A"); git(root, "commit", "-qm", "base dependency");
   const baseSha = git(root, "rev-parse", "HEAD").trim();
   write(root, "src/b/main.ts", "import { value } from '../a/main';\nexport const other = () => value;\n");
   git(root, "add", "-A"); git(root, "commit", "-qm", "head adds reverse dependency");
-  indexCodeGraphFixture(root);
 
-  const seedSpy = spyOn(codegraphAdapter, "seedCodeGraphIndexFromBase").mockReturnValue("declined");
-  try {
-    await withDebtSandbox(async ({ scratch }) => {
+  await withDebtSandbox(async ({ scratch }) => {
+    indexCodeGraphFixture(root);
+    const syncSpy = spyOn(builtinCodeFacts, "syncBuiltinTreeFacts");
+    try {
       const worktrees = git(root, "worktree", "list", "--porcelain");
       const delta = await readDelta(root, baseSha, "--complete");
-      expect(seedSpy).toHaveBeenCalled();
+      expect(syncSpy).toHaveBeenCalled();
       expect(delta.base.coverageReasonCodes.filter(reason =>
         reason.startsWith("dependencies:") || reason.startsWith("flows:") || reason.startsWith("state-machines:") || reason.startsWith("anchors:")
       )).toEqual([]);
@@ -338,22 +340,21 @@ test("debt --base --complete cold-indexes detached base when seeding is declined
       } finally {
         detachedSpy.mockRestore();
       }
-    });
-  } finally {
-    seedSpy.mockRestore();
-  }
+    } finally {
+      syncSpy.mockRestore();
+    }
+  });
 }, 120_000);
 
-test("aborting during detached base cold-index cleans up the worktree and local .codegraph state (#632)", async () => {
+test("aborting during detached base cold-index cleans up the worktree and leaves zero state (#632)", async () => {
   const { root } = fixture();
   const baseSha = git(root, "rev-parse", "HEAD").trim();
   const { FailureError } = await import("@archcontext/contracts");
   const controller = new AbortController();
-  const seedSpy = spyOn(codegraphAdapter, "seedCodeGraphIndexFromBase").mockReturnValue("declined");
-  const initSpy = spyOn(codegraphAdapter, "initCodeGraphIndex").mockImplementation(async (worktree, options) => {
-    expect(existsSync(join(worktree, ".codegraph", ".gitignore"))).toBe(true);
+  const syncSpy = spyOn(builtinCodeFacts, "syncBuiltinTreeFacts").mockImplementation(async (worktree) => {
+    expect(existsSync(join(worktree, ".codegraph"))).toBe(false);
     controller.abort(new FailureError("AC_RUNTIME_UNAVAILABLE", "debt-measurement-interrupted"));
-    options?.signal?.throwIfAborted();
+    throw controller.signal.reason;
   });
   try {
     await withDebtSandbox(async ({ state, scratch }) => {
@@ -365,8 +366,7 @@ test("aborting during detached base cold-index cleans up the worktree and local 
       expect(readdirSync(scratch)).toEqual([]);
     });
   } finally {
-    initSpy.mockRestore();
-    seedSpy.mockRestore();
+    syncSpy.mockRestore();
   }
 });
 

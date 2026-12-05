@@ -119,10 +119,7 @@ test("state machine debt: complete reports rules, and anchors go stale until the
     expect(readArchitectureDebt(root, { changedPaths: ["src/main.ts"] }).coverageReasonCodes).toContain("state-machines:index-missing");
 
     indexCodeGraphFixture(root);
-    // Bun on macOS uses the system SQLite, which refuses a read-only open unless a connection holds the index.
-    const holder = new Database(join(root, ".codegraph", "codegraph.db"));
     try {
-      holder.query("SELECT count(*) FROM sqlite_master").get();
       const check = runStateMachineCheckCommand(root);
       const anchors = (check.data as any).machines[0].anchors;
       expect(anchors.map((anchor: any) => [anchor.owner, anchor.ownerId, anchor.status])).toEqual([["region", "job", "anchor-unconfirmed"], ["event", "finish", "anchor-unconfirmed"]]);
@@ -173,7 +170,7 @@ test("state machine debt: complete reports rules, and anchors go stale until the
       // A symbol anchor whose own file is gone as well is selected and reported as missing.
       rmSync(join(root, "src/job.ts"));
       expect(stale(["src/rules.ts"])).toEqual([["anchor-missing-path", ["src/job.ts"], "finish", "Store.finish"]]);
-    } finally { holder.close(); }
+    } finally { /* no lock holder needed */ }
   } finally { await daemon.stop(); Bun.gc(true); removeTempRepo(root); }
 }, 120_000);
 

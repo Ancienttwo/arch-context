@@ -525,6 +525,18 @@ export class CodeFactsBlobStore {
     return this.#readOnly;
   }
 
+  readEngineMeta(key: string): string | undefined {
+    const db = this.assertOpen();
+    const row = db.prepare("SELECT value FROM engine_meta WHERE key = ?").get(key);
+    return typeof row?.value === "string" ? row.value : undefined;
+  }
+
+  writeEngineMeta(key: string, value: string): void {
+    this.withWriteTransaction((db) => {
+      db.prepare("INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)").run(key, value);
+    });
+  }
+
   close(): void {
     if (this.#closed) return;
     this.#closed = true;

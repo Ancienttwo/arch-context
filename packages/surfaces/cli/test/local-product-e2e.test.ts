@@ -9,7 +9,6 @@ const SINGLE_REPO_FIXTURE_ROOT = join(ROOT, "packages/surfaces/cli/test/fixtures
 const MONOREPO_FIXTURE_ROOT = join(ROOT, "packages/surfaces/cli/test/fixtures/monorepo-basic");
 const BIN_DIR = join(ROOT, "node_modules", ".bin");
 const ARCHCTX_BIN = resolveArchctxBin();
-const CODEGRAPH_BIN = resolveCodeGraphBin();
 const ARCHCTX_PROCESS_TIMEOUT_MS = process.platform === "win32" ? 90_000 : 15_000;
 const LOCAL_PRODUCT_E2E_TIMEOUT_MS = process.platform === "win32" ? 210_000 : 30_000;
 
@@ -78,7 +77,7 @@ describe("local product first-experience E2E", () => {
       git(repo, "init");
       git(repo, "add", ".");
       git(repo, "-c", "user.name=ArchContext Test", "-c", "user.email=archcontext@example.test", "commit", "-m", "fixture");
-      runCodeGraph(repo, "init", repo);
+      await runArchctx(repo, "index", "seed");
 
       const init = await runArchctx(repo, "init", "--name", "Hook Delta E2E");
       expect(init.ok).toBe(true);
@@ -161,7 +160,7 @@ describe("local product first-experience E2E", () => {
       git(repo, "init");
       git(repo, "add", ".");
       git(repo, "-c", "user.name=ArchContext Test", "-c", "user.email=archcontext@example.test", "commit", "-m", "fixture");
-      runCodeGraph(repo, "init", repo);
+      await runArchctx(repo, "index", "seed");
 
       const init = await runArchctx(repo, "init", "--name", "Import Edge E2E");
       expect(init.ok).toBe(true);
@@ -225,7 +224,7 @@ async function runFirstExperience(
     git(repo, "add", ".");
     git(repo, "-c", "user.name=ArchContext Test", "-c", "user.email=archcontext@example.test", "commit", "-m", "fixture");
     const headSha = gitOut(repo, "rev-parse", "HEAD");
-    runCodeGraph(repo, "init", repo);
+    await runArchctx(repo, "index", "seed");
 
     const doctor = await runArchctx(repo, "doctor");
     expect(doctor.ok).toBe(true);
@@ -239,11 +238,12 @@ async function runFirstExperience(
       secureMcpTunnel: "disabled-by-default",
       thirdPartyTelemetry: "disabled",
       codeGraph: {
+        provider: "builtin",
         telemetry: "disabled",
-        envVar: "DO_NOT_TRACK",
-        configuredValue: "1",
-        effectiveValue: "1",
-        source: "environment"
+        envVar: "NONE",
+        configuredValue: null,
+        effectiveValue: "disabled",
+        source: "archcontext-default"
       }
     });
 
@@ -297,9 +297,7 @@ function gitOut(repo: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd: repo, env: testEnv(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
-function runCodeGraph(repo: string, ...args: string[]): void {
-  execFileSync(CODEGRAPH_BIN, args, { cwd: repo, env: testEnv(), stdio: ["ignore", "pipe", "pipe"] });
-}
+
 
 function practiceIds(matches: any[]): string[] {
   return matches.map((match) => match.practiceId);
@@ -369,12 +367,7 @@ function resolveArchctxBin(): string {
   return candidates.find((candidate) => existsSync(candidate)) ?? candidates[0];
 }
 
-function resolveCodeGraphBin(): string {
-  const candidates = process.platform === "win32"
-    ? [join(BIN_DIR, "codegraph.cmd"), join(BIN_DIR, "codegraph.exe"), join(BIN_DIR, "codegraph")]
-    : [join(BIN_DIR, "codegraph")];
-  return candidates.find((candidate) => existsSync(candidate)) ?? "codegraph";
-}
+
 
 function removeTempRoot(root: string): void {
   try {

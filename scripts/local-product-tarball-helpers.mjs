@@ -74,7 +74,7 @@ export function createSmokeHarness(timeoutMs) {
       "build", "packages/surfaces/cli/src/main.ts",
       "--target=node", "--format=esm", "--outdir", binDir,
       "--entry-naming", "archctx.mjs",
-      "--external=@colbymchenry/codegraph",
+      "--external=@vscode/tree-sitter-wasm",
       "--external=@node-rs/jieba",
       "--external=@node-rs/jieba/dict.js",
       "--external=koffi"
@@ -103,7 +103,7 @@ export function createSmokeHarness(timeoutMs) {
       engines: rootManifest.engines,
       files: ["bin", "assets", "schemas", "NOTICE.md", "README.md"],
       dependencies: {
-        "@colbymchenry/codegraph": rootManifest.dependencies?.["@colbymchenry/codegraph"],
+        "@vscode/tree-sitter-wasm": localRuntimeManifest.dependencies?.["@vscode/tree-sitter-wasm"],
         "@node-rs/jieba": localRuntimeManifest.dependencies?.["@node-rs/jieba"],
         "@vscode/tree-sitter-wasm": localRuntimeManifest.dependencies?.["@vscode/tree-sitter-wasm"],
         koffi: localRuntimeManifest.dependencies?.koffi
@@ -216,7 +216,8 @@ function assertNodeOnlyReleaseRuntime(stageDir, binPath) {
   assert(!("bun" in (manifest.engines ?? {})), "release package must not declare a bun engine");
   assert(Object.keys(manifest.bin ?? {}).length === 1 && manifest.bin?.archctx === "./bin/archctx.mjs", "release package bin must expose only archctx");
   assert(!existsSync(join(stageDir, "bin", "codegraph.mjs")), "release package must not ship an ArchContext-owned CodeGraph shim");
-  assert(manifest.dependencies?.["@colbymchenry/codegraph"] === rootManifest.dependencies?.["@colbymchenry/codegraph"], "release package must preserve the exact CodeGraph dependency");
+  assert(manifest.dependencies?.["@vscode/tree-sitter-wasm"] === localRuntimeManifest.dependencies?.["@vscode/tree-sitter-wasm"], "release package must preserve the exact @vscode/tree-sitter-wasm dependency");
+  assert(!("@colbymchenry/codegraph" in (manifest.dependencies ?? {})), "release package must not depend on retired CodeGraph");
   assert(manifest.dependencies?.["@node-rs/jieba"] === localRuntimeManifest.dependencies?.["@node-rs/jieba"], "release package must declare native tokenizer dependency");
   assert(manifest.dependencies?.koffi === localRuntimeManifest.dependencies?.koffi, "release package must declare descriptor-relative filesystem dependency");
   assert(manifest.dependencies?.["@vscode/tree-sitter-wasm"] === localRuntimeManifest.dependencies?.["@vscode/tree-sitter-wasm"], "release package must declare the code-facts WASM grammar dependency");

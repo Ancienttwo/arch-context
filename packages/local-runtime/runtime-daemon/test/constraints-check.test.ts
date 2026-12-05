@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stableYaml } from "@archcontext/contracts";
-import { codeGraphCliInvocation } from "@archcontext/local-runtime/codegraph-adapter";
+import { indexCodeGraphFixture } from "../../codegraph-adapter/test/real-index";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
 import { runConstraintCheckCommand } from "../src/constraints-check";
 
@@ -52,8 +52,7 @@ async function withFixture(
     git("add", "-A");
     git("commit", "-qm", "fixture");
     if (options.allowedTarget === undefined) {
-      const invocation = codeGraphCliInvocation("codegraph", root);
-      execFileSync(invocation.command, [...invocation.argsPrefix, "init", root], { cwd: root, env: { ...process.env, CODEGRAPH_TELEMETRY: "0" } });
+      indexCodeGraphFixture(root);
     }
     await run(root);
   } finally {

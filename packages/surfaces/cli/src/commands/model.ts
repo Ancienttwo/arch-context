@@ -23,9 +23,7 @@ import {
 import { exportMermaidModel, loadNativeModelFromArchContext } from "@archcontext/core/projection-engine";
 import { GitVisibleFilesUnavailableError } from "@archcontext/local-runtime/git-adapter";
 import {
-  resolveEffectiveRepositoryProvider,
   runBuiltinIndexSeed,
-  runCodeGraphIndexSeed,
   runSyncCheckCommand,
   type RuntimeDaemonClient
 } from "@archcontext/local-runtime/runtime-daemon";
@@ -203,9 +201,7 @@ export async function runIndexCommand(args: string[], cwd: string): Promise<Json
   const timeout = readOptionalPositiveIntegerFlag(args.slice(1), "--timeout-ms", "index.seed");
   if (!timeout.ok) return timeout.envelope;
   try {
-    const result = resolveEffectiveRepositoryProvider(cwd) === "builtin"
-      ? await runBuiltinIndexSeed(cwd, { timeoutMs: timeout.value })
-      : await runCodeGraphIndexSeed(cwd, { timeoutMs: timeout.value });
+    const result = await runBuiltinIndexSeed(cwd, { timeoutMs: timeout.value });
     return okEnvelope("index.seed", result as unknown as Json);
   } catch (error) {
     if (error instanceof GitVisibleFilesUnavailableError) {

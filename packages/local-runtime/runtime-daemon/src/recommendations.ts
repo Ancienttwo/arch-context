@@ -2,8 +2,7 @@ import { publicFailureEnvelope, publicOperationErrorEnvelope, publicOperationFai
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { findRepositoryRoot, readTrackedSourceFiles } from "@archcontext/local-runtime/git-adapter";
-import { verifySymbolKillList } from "@archcontext/local-runtime/codegraph-adapter";
-import { resolveEffectiveRepositoryProvider, verifyBuiltinSymbolKillList } from "@archcontext/local-runtime/builtin-code-facts";
+import { verifyBuiltinSymbolKillList } from "@archcontext/local-runtime/builtin-code-facts";
 import { runtimeStatePaths, type RuntimeLocalStore } from "@archcontext/local-runtime/local-store-sqlite";
 import { loadNativeModelFromArchContext } from "@archcontext/core/projection-engine";
 import {
@@ -1237,15 +1236,10 @@ export class RecommendationsService {
       const codeFactsReady = scan.snapshot.codeFacts.coverage !== "unknown" &&
         scan.snapshot.codeFacts.indexedWorktreeDigest === scan.snapshot.worktree.worktreeDigest;
       const symbolChecks = symbolTargets.length > 0
-        ? (resolveEffectiveRepositoryProvider(repositoryRoot) === "builtin"
-            ? verifyBuiltinSymbolKillList(repositoryRoot, symbolTargets, {
+        ? verifyBuiltinSymbolKillList(repositoryRoot, symbolTargets, {
                 codeFactsReady,
                 trackedFiles: new Set(afterTrackedFiles.map((file) => file.path))
               })
-            : verifySymbolKillList(repositoryRoot, symbolTargets, {
-                codeFactsReady,
-                trackedFiles: new Set(afterTrackedFiles.map((file) => file.path))
-              }))
         : [];
       const afterSymbolKillList = new Map(symbolChecks.map((check) => [check.target, check] as const));
       let plan: ReturnType<typeof runRefactorVerify>;

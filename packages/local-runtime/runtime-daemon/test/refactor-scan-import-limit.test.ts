@@ -12,7 +12,8 @@ import {
   type RefactorAssessmentV1,
   type RefactorResolutionEvidenceV1
 } from "@archcontext/contracts";
-import { CODEGRAPH_IMPORT_NODE_READ_LIMIT, CodeGraphAdapter, codeGraphCliInvocation } from "@archcontext/local-runtime/codegraph-adapter";
+import { CODEGRAPH_IMPORT_NODE_READ_LIMIT, CodeGraphAdapter } from "@archcontext/local-runtime/codegraph-adapter";
+import { indexCodeGraphFixture } from "../../codegraph-adapter/test/real-index";
 import { MockCodeGraphProvider } from "@archcontext/local-runtime/test/codegraph-factories";
 import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-factories";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
@@ -73,8 +74,7 @@ beforeAll(() => {
   git("init", "-q");
   git("add", "-A");
   git("commit", "-q", "-m", "fixture");
-  const invocation = codeGraphCliInvocation("codegraph", root);
-  execFileSync(invocation.command, [...invocation.argsPrefix, "init", root], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+  indexCodeGraphFixture(root);
 }, 300_000);
 
 afterAll(() => {

@@ -1,27 +1,31 @@
 import {
-  FailureError, NativeContextError, RUNTIME_VERIFY_SCHEMA_VERSION, okEnvelope,
-  type Json, type JsonEnvelope, type ModelValidationResult, type RuntimeVerifyCheck, type RuntimeVerifyV1
+  CODE_FACTS_ISSUE_MESSAGES,
+  FailureError,
+  NativeContextError,
+  RUNTIME_VERIFY_SCHEMA_VERSION,
+  okEnvelope,
+  type Json,
+  type JsonEnvelope,
+  type ModelValidationResult,
+  type RuntimeVerifyCheck,
+  type RuntimeVerifyV1
 } from "@archcontext/contracts";
 import { loadNativeModelFromModelFiles } from "@archcontext/core/projection-engine";
 import { loadStateMachinesFromArchContext } from "@archcontext/core/state-machine-engine";
 import { findRepositoryRoot, isGitRevisionArgument, listGitVisibleFiles, readHeadSha, resolveNativeGitSnapshot } from "@archcontext/local-runtime/git-adapter";
 import { listModelFiles, validateModelFiles } from "@archcontext/local-runtime/model-store-yaml";
-import { prepareArchitectureDocumentationProjectionSnapshot, repositoryImportPairs, type CodeGraphSymbolReaderResult } from "@archcontext/local-runtime/codegraph-adapter";
 import {
+  REQUIRED_CODEGRAPH_VERSION,
   assertBuiltinRepositoryCodeFactsReady,
   builtinCodeFactsStorePresent,
   builtinRepositoryImportPairs,
+  codeFactsReadFailure,
   inspectBuiltinRepositoryCodeFactsReadiness,
   loadBuiltinCapabilityProjectionInputs,
   openBuiltinSymbolReader,
   prepareBuiltinArchitectureDocumentationProjectionSnapshot,
-  resolveEffectiveRepositoryProvider
+  type CodeGraphSymbolReaderResult
 } from "@archcontext/local-runtime/builtin-code-facts";
-import { codeFactsReadFailure } from "../../codegraph-adapter/src/ready-index-read";
-import { assertCodeFactsCompatibility, codeGraphIndexAvailable, movingCodeFacts, openSessionCodeFacts } from "../../codegraph-adapter/src/repository-code-facts";
-import { REQUIRED_CODEGRAPH_VERSION, type CodeGraphReadProvider, type CodeGraphReadSession, type CodeGraphReadSessionOpenV1 } from "../../codegraph-adapter/src/read-session";
-import { codeGraphSymbolReader } from "../../codegraph-adapter/src/selector-index";
-import { withWorkspaceReadOnlyCodeGraph } from "../../codegraph-adapter/src/workspace-read-only";
 import { runArchitectureDebtCommand } from "./architecture-debt";
 import { runConstraintCheckCommand } from "./constraints-check";
 import { runDocsAnchorsCommand } from "./docs-anchors";
@@ -41,8 +45,12 @@ export function modelValidationEnvelope(result: ModelValidationResult): JsonEnve
   return okEnvelope("validate", result as unknown as Json);
 }
 
+export interface RuntimeVerifyOptions {
+  databasePath?: string;
+}
+
 /** Read the PR worktree in-process. Each producer owns its report and failure semantics. */
-export function runRuntimeVerifyCommand(cwd: string, base: string, provider?: CodeGraphReadProvider): JsonEnvelope {
+export function runRuntimeVerifyCommand(cwd: string, base: string, options: RuntimeVerifyOptions = {}): JsonEnvelope {
   let root: string;
   try { root = findRepositoryRoot(cwd); }
   catch { return publicFailureEnvelope("verify", "AC_REPO_NOT_FOUND", "git-worktree-required"); }
@@ -58,28 +66,17 @@ export function runRuntimeVerifyCommand(cwd: string, base: string, provider?: Co
     // Verify measures the checkout's YAML even when standalone validate serves ledger authority.
     const validate = check<ModelValidationResult>("validate", "cli", () => modelValidationEnvelope(validateModelFiles(modelFiles())));
 
-    const useBuiltin = resolveEffectiveRepositoryProvider(root, { forceCodeGraph: Boolean(provider) }) === "builtin";
-    const checks = useBuiltin
-      ? (() => {
-          const inputs = { modelFiles, model, machines, files };
-          const codeFacts = verifyBuiltinCodeFacts(root);
-          try {
-            const found = readChecks(root, base, revisions, inputs, codeFacts);
-            if (codeFacts.unchanged()) return found;
-            return readChecks(root, base, revisions, inputs, verifyCodeFacts({ state: "build-in-progress" }, true));
-          } finally {
-            codeFacts.close?.();
-          }
-        })()
-      : withWorkspaceReadOnlyCodeGraph(root, (opened) => {
-          const inputs = { modelFiles, model, machines, files };
-          const codeFacts = verifyCodeFacts(opened, codeGraphIndexAvailable(root));
-          const found = readChecks(root, base, revisions, inputs, codeFacts);
-          // Recheck certification on the same handle. If the index moved, keep local checks and discard
-          // facts from that snapshot. A source edit during the read must likewise invalidate fresh proof.
-          if (codeFacts.unchanged()) return found;
-          return readChecks(root, base, revisions, inputs, verifyCodeFacts({ state: "build-in-progress" }, true));
-        }, provider);
+    const inputs = { modelFiles, model, machines, files };
+    const codeFacts = verifyBuiltinCodeFacts(root, options.databasePath);
+    let checks: Omit<RuntimeVerifyV1["checks"], "validate">;
+    try {
+      const found = readChecks(root, base, revisions, inputs, codeFacts);
+      // Recheck freshness after all producers finish; if the index or sources moved mid-verify,
+      // keep pure model checks and mark code-facts-dependent checks retryably not-ready.
+      checks = codeFacts.unchanged() ? found : readChecks(root, base, revisions, inputs, verifyMovingCodeFacts());
+    } finally {
+      codeFacts.close?.();
+    }
     if (readHeadSha(root) !== headSha) throw new NativeContextError("native-context-input-changed", { category: "head-or-tree" });
     const result: RuntimeVerifyV1 = { schemaVersion: RUNTIME_VERIFY_SCHEMA_VERSION, base, ...revisions, checks: { validate, ...checks } };
     // SAFETY: The existing producer reports and failure envelopes contain only JSON fields.
@@ -98,18 +95,17 @@ interface VerifyModelInputs {
 
 interface VerifyCodeFactsAdapter {
   symbols: CodeGraphSymbolReaderResult;
-  readySession?: () => CodeGraphReadSession;
-  builtinReadySelectors?: () => ReturnType<typeof loadBuiltinCapabilityProjectionInputs>["selectorEvidence"];
-  prepareBuiltinSnapshot?: (model: ReturnType<VerifyModelInputs["model"]>, sourceFiles: string[]) => ReturnType<typeof prepareArchitectureDocumentationProjectionSnapshot>;
+  builtinReadySelectors: () => ReturnType<typeof loadBuiltinCapabilityProjectionInputs>["selectorEvidence"];
+  prepareBuiltinSnapshot: (model: ReturnType<VerifyModelInputs["model"]>, sourceFiles: string[]) => ReturnType<typeof prepareBuiltinArchitectureDocumentationProjectionSnapshot>;
   assertCodeFactsCompatible(): void;
-  readImports: typeof repositoryImportPairs;
+  readImports: typeof builtinRepositoryImportPairs;
   unchanged(): boolean;
   close?: () => void;
 }
 
 function readChecks(root: string, base: string, revisions: { baseSha: string; headSha: string }, inputs: VerifyModelInputs, codeFacts: VerifyCodeFactsAdapter): Omit<RuntimeVerifyV1["checks"], "validate"> {
   const { model, machines, files } = inputs;
-  const { symbols, readySession, builtinReadySelectors, prepareBuiltinSnapshot, assertCodeFactsCompatible, readImports } = codeFacts;
+  const { symbols, builtinReadySelectors, prepareBuiltinSnapshot, assertCodeFactsCompatible, readImports } = codeFacts;
   const docs = () => runDocsAnchorsCommand(root, {}, { model: model(), files: files(), symbols });
   // Debt uses the same docs evaluation, including its producer failure if it refused.
   const readDocs = once(() => capture("docs.anchors", "docs-anchors", docs));
@@ -117,8 +113,7 @@ function readChecks(root: string, base: string, revisions: { baseSha: string; he
     flows: check("flows.check", "flows-check", () => runFlowSelectorCheckCommand(root, {}, {
       model: model(),
       files: files(),
-      ...(builtinReadySelectors ? { builtinReadySelectors } : {}),
-      ...(readySession ? { readySession } : {})
+      builtinReadySelectors
     })),
     "state-machines": check("state-machines.check", "state-machines-check", () => runStateMachineCheckCommand(root, { machines: machines(), files: new Set(files()), symbols })),
     constraints: check("constraints.check", "cli", () => runConstraintCheckCommand(root, { modelFiles: inputs.modelFiles(), model, files, readImports })),
@@ -128,19 +123,18 @@ function readChecks(root: string, base: string, revisions: { baseSha: string; he
       snapshot: () => runProjectionSnapshotCommand(root, { model, files }),
       check: (request) => runProjectionCheckCommand(request, root, {
         model, machines,
-        prepareCodeGraph: () => prepareBuiltinSnapshot
-          ? prepareBuiltinSnapshot(model(), files())
-          : prepareArchitectureDocumentationProjectionSnapshot(root, model(), { sourceFiles: files(), existingSession: readySession!() })
+        prepareCodeGraph: () => prepareBuiltinSnapshot(model(), files())
       })
     })),
     debt: check("debt", "debt", () => runArchitectureDebtCommand(root, {}, {}, { model, machines, files, symbols, docs: readDocs, assertCodeFactsCompatible }))
   };
 }
 
-function verifyBuiltinCodeFacts(root: string): VerifyCodeFactsAdapter {
-  const hasStore = builtinCodeFactsStorePresent(root);
-  const symbols = openBuiltinSymbolReader(root);
-  const readiness = once(() => inspectBuiltinRepositoryCodeFactsReadiness(root, { tier: "freshness" }));
+function verifyBuiltinCodeFacts(root: string, databasePath?: string): VerifyCodeFactsAdapter {
+  const dbOpt = databasePath ? { databasePath } : {};
+  const hasStore = builtinCodeFactsStorePresent(root, databasePath);
+  const symbols = openBuiltinSymbolReader(root, dbOpt);
+  const readiness = once(() => inspectBuiltinRepositoryCodeFactsReadiness(root, { ...dbOpt, tier: "freshness" }));
   const assertReady = () => {
     const r = readiness();
     if (r.facts.state === "index-missing") throw new FailureError("AC_CODE_FACTS_UNAVAILABLE", "index-missing");
@@ -152,29 +146,30 @@ function verifyBuiltinCodeFacts(root: string): VerifyCodeFactsAdapter {
     builtinReadySelectors: () => {
       assertReady();
       return loadBuiltinCapabilityProjectionInputs(root, loadNativeModelFromModelFiles(new Map(listModelFiles(root).map((f) => [f.path, f.body]))), {
+        ...dbOpt,
         importGraphs: false
       }).selectorEvidence;
     },
     prepareBuiltinSnapshot: (m, sourceFiles) => {
       assertReady();
-      return prepareBuiltinArchitectureDocumentationProjectionSnapshot(root, m, { sourceFiles, indexSynced: true });
+      return prepareBuiltinArchitectureDocumentationProjectionSnapshot(root, m, { ...dbOpt, sourceFiles, indexSynced: true });
     },
     assertCodeFactsCompatible() {
-      if (hasStore) assertBuiltinRepositoryCodeFactsReady(root, { tier: "compatibility" });
+      if (hasStore) assertBuiltinRepositoryCodeFactsReady(root, { ...dbOpt, tier: "compatibility" });
     },
     readImports: ((r, limit, digest, f) => {
       const state = readiness().facts.state;
       if (state !== "ready") {
         throw new FailureError("AC_CODE_FACTS_UNAVAILABLE", state === "index-missing" ? "index-missing" : "index-open-failed");
       }
-      return builtinRepositoryImportPairs(r, limit, digest, f);
-    }) satisfies typeof repositoryImportPairs,
+      return builtinRepositoryImportPairs(r, limit, digest, f, dbOpt);
+    }) satisfies typeof builtinRepositoryImportPairs,
     unchanged() {
       if (!hasStore) return true;
       try {
         const before = readiness();
         if (before.facts.state === "ready") {
-          const after = inspectBuiltinRepositoryCodeFactsReadiness(root, { tier: "freshness" });
+          const after = inspectBuiltinRepositoryCodeFactsReadiness(root, { ...dbOpt, tier: "freshness" });
           return after.facts.state === "ready";
         }
         return true;
@@ -188,42 +183,37 @@ function verifyBuiltinCodeFacts(root: string): VerifyCodeFactsAdapter {
   };
 }
 
-function verifyCodeFacts(opened: CodeGraphReadSessionOpenV1, hasIndexDirectory: boolean) {
-  const session = opened.state === "open" ? opened.session : undefined;
-  const symbols: CodeGraphSymbolReaderResult = session
-    ? codeGraphSymbolReader(session.graph)
-    : { availability: "unavailable", reasonCode: opened.state === "index-missing" ? "index-missing" : "index-open-failed" };
-  const unavailable = (reason: "index-missing" | "index-open-failed") => new FailureError("AC_CODE_FACTS_UNAVAILABLE", reason);
-  const notReady = () => movingCodeFacts(REQUIRED_CODEGRAPH_VERSION);
-  const freshness = once(() => session && openSessionCodeFacts(session, "freshness"));
+function verifyMovingCodeFacts(): VerifyCodeFactsAdapter {
+  const moving = {
+    facts: {
+      schemaVersion: "archcontext.repository-code-facts/v1" as const,
+      provider: "builtin" as const,
+      state: "not-ready" as const,
+      indexPresent: true as const,
+      requiredVersion: REQUIRED_CODEGRAPH_VERSION,
+      codeGraphVersion: REQUIRED_CODEGRAPH_VERSION,
+      indexBuiltWithVersion: REQUIRED_CODEGRAPH_VERSION,
+      extractionVersion: { builtWith: null, current: null },
+      indexState: "building",
+      reindexRecommended: false,
+      pendingRefs: null,
+      pendingChanges: null,
+      issues: [{ code: "index-incomplete" as const, message: CODE_FACTS_ISSUE_MESSAGES["index-incomplete"] }]
+    },
+    retryable: true
+  };
   return {
-    symbols,
-    readySession(): CodeGraphReadSession {
-      if (opened.state === "build-in-progress") throw codeFactsReadFailure(notReady());
-      if (opened.state !== "open") throw unavailable(opened.state);
-      const readiness = freshness()!;
-      if (readiness.facts.state !== "ready") throw codeFactsReadFailure(readiness);
-      return opened.session;
-    },
+    symbols: { availability: "unavailable", reasonCode: "index-open-failed" },
+    builtinReadySelectors() { throw codeFactsReadFailure(moving); },
+    prepareBuiltinSnapshot() { throw codeFactsReadFailure(moving); },
     assertCodeFactsCompatible() {
-      if (opened.state === "open") assertCodeFactsCompatibility(openSessionCodeFacts(opened.session, "compatibility"));
-      else if (opened.state === "build-in-progress") assertCodeFactsCompatibility(notReady());
-      else if (hasIndexDirectory) throw unavailable(opened.state);
+      throw new FailureError("AC_CODE_FACTS_NOT_READY", "code-facts-not-ready", { issues: moving.facts.issues }, {
+        action: "codegraph-index",
+        retryable: true
+      });
     },
-    readImports: ((root, limit, digest, files) => {
-      if (!session) throw unavailable("index-open-failed");
-      return repositoryImportPairs(root, limit, digest, files, { session });
-    }) satisfies typeof repositoryImportPairs,
-    unchanged() {
-      if (!session) return true;
-      try {
-        if (freshness()?.facts.state === "ready") {
-          const pending = session.freshness(true);
-          if (pending.added || pending.modified || pending.removed) return false;
-        }
-        return session.unchangedSinceOpen();
-      } catch { return false; }
-    }
+    readImports() { throw new FailureError("AC_CODE_FACTS_UNAVAILABLE", "index-open-failed"); },
+    unchanged() { return true; }
   };
 }
 

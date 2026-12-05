@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { REFACTOR_DECISION_SCHEMA_VERSION, serializeRefactorDecision, stableYaml, type RefactorDecisionV1, type RefactorScanV2, type RefactorSimulationResultV1, type RefactorVerifyV2 } from "@archcontext/contracts";
-import { codeGraphCliInvocation } from "@archcontext/local-runtime/codegraph-adapter";
+import { indexCodeGraphFixture, syncCodeGraphFixture } from "../../../local-runtime/codegraph-adapter/test/real-index";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
 import { publishedSchemaIssues } from "../../../contracts/test/published-schemas";
 import { runCli } from "../src/main";
@@ -33,21 +33,11 @@ function git(cwd: string, ...args: string[]): string {
 }
 
 function indexCodeGraph(root: string): void {
-  const inv = codeGraphCliInvocation("codegraph", root);
-  execFileSync(inv.command, [...inv.argsPrefix, "init", root], {
-    cwd: root,
-    env: { ...process.env, DO_NOT_TRACK: "1", CODEGRAPH_NO_DOWNLOAD: "1" },
-    stdio: ["ignore", "pipe", "pipe"]
-  });
+  indexCodeGraphFixture(root);
 }
 
 function syncCodeGraph(root: string): void {
-  const inv = codeGraphCliInvocation("codegraph", root);
-  execFileSync(inv.command, [...inv.argsPrefix, "sync", root], {
-    cwd: root,
-    env: { ...process.env, DO_NOT_TRACK: "1", CODEGRAPH_NO_DOWNLOAD: "1" },
-    stdio: ["ignore", "pipe", "pipe"]
-  });
+  syncCodeGraphFixture(root);
 }
 
 function capabilityYaml(id: string, include: string[], extra: Record<string, unknown> = {}): string {

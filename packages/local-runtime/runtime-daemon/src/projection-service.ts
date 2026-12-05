@@ -12,10 +12,9 @@ import {
   type ProjectionOwnedFile
 } from "@archcontext/core/projection-engine";
 import { loadStateMachinesFromArchContext } from "@archcontext/core/state-machine-engine";
-import { assertProjectionCodeFactsAvailable, prepareArchitectureDocumentationProjectionSnapshot } from "@archcontext/local-runtime/codegraph-adapter";
 import {
-  prepareBuiltinArchitectureDocumentationProjectionSnapshot,
-  resolveEffectiveRepositoryProvider
+  assertProjectionCodeFactsAvailable,
+  prepareBuiltinArchitectureDocumentationProjectionSnapshot
 } from "@archcontext/local-runtime/builtin-code-facts";
 import { listGitVisibleFiles, readHeadSha } from "@archcontext/local-runtime/git-adapter";
 import { architectureHistoryRenderInput, type BuiltArchitectureDocsProjection } from "./projection-docs-helpers";
@@ -38,7 +37,7 @@ export type ArchitectureDocsRenderOptions = {
 export interface ProjectionCheckReadInputs {
   model(): ReturnType<typeof loadNativeModelFromArchContext>;
   machines(): ReturnType<typeof loadStateMachinesFromArchContext>;
-  prepareCodeGraph(): ReturnType<typeof prepareArchitectureDocumentationProjectionSnapshot>;
+  prepareCodeGraph(): ReturnType<typeof prepareBuiltinArchitectureDocumentationProjectionSnapshot>;
 }
 
 export function buildArchitectureDocsProjection(
@@ -78,9 +77,7 @@ function measureArchitectureDocsProjectionInputs(
   const sourceDigest = architectureDocumentationSourceDigest({ model: loaded.model, profile, decisions: loaded.decisions });
   const codeGraphInputs = readInputs
     ? readInputs.prepareCodeGraph()
-    : (resolveEffectiveRepositoryProvider(root) === "builtin"
-        ? prepareBuiltinArchitectureDocumentationProjectionSnapshot(root, loaded.model, indexSynced ? { indexSynced: true } : {})
-        : prepareArchitectureDocumentationProjectionSnapshot(root, loaded.model, indexSynced ? { indexSynced: true } : {}));
+    : prepareBuiltinArchitectureDocumentationProjectionSnapshot(root, loaded.model, indexSynced ? { indexSynced: true } : {});
   assertProjectionCodeFactsAvailable(root, codeGraphInputs);
   return {
     profile,

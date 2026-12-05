@@ -26,7 +26,6 @@
   "dependencies": {
     "@archcontext/contracts": "workspace:*",
     "@archcontext/core": "workspace:*",
-    "@colbymchenry/codegraph": "1.6.4",
     "@node-rs/jieba": "^2.0.1",
     "@vscode/tree-sitter-wasm": "0.3.1",
     "koffi": "3.1.6"

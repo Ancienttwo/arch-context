@@ -1,6 +1,6 @@
 import { FailureError, failureEnvelope, toEnvelope, unclassifiedFailure, type ArchContextErrorCode, type FailureStage, type JsonEnvelope } from "@archcontext/contracts";
 import { ProjectionManifestUpgradeRequiredError, ProjectionPreconditionError } from "@archcontext/core/projection-engine";
-import { ProjectionCodeFactsUnavailableError } from "@archcontext/local-runtime/codegraph-adapter";
+import { ProjectionCodeFactsUnavailableError } from "@archcontext/local-runtime/builtin-code-facts";
 import { GitVisibleFilesUnavailableError } from "@archcontext/local-runtime/git-adapter";
 
 /** Selected producer metadata must remain own data fields, even on a recognized error class. */

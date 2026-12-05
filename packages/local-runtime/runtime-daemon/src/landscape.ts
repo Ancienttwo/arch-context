@@ -10,8 +10,7 @@ import {
 import { compileLandscapeTaskContext } from "@archcontext/core/context-compiler";
 import { defaultJiebaSearchTokenizer } from "@archcontext/local-runtime/search-tokenizer";
 import { errorEnvelope, okEnvelope, type Json, type JsonEnvelope, type ModelStorePort, type WorkspaceRef } from "@archcontext/contracts";
-import { MultiRepoCodeGraphAdapter, type CodeGraphProvider } from "@archcontext/local-runtime/codegraph-adapter";
-import { MultiRepoBuiltinCodeFactsAdapter, resolveCodeFactsProviderId } from "@archcontext/local-runtime/builtin-code-facts";
+import { MultiRepoBuiltinCodeFactsAdapter, MultiRepoCodeGraphAdapter, type CodeGraphProvider } from "@archcontext/local-runtime/builtin-code-facts";
 import type { RuntimeLocalStore } from "@archcontext/local-runtime/local-store-sqlite";
 
 interface LandscapeContext {
@@ -20,8 +19,7 @@ interface LandscapeContext {
   /** The daemon's open repository sessions; the landscape only checks, drops and lists them. */
   sessions: Pick<Map<string, unknown>, "has" | "delete" | "keys">;
   openSession(root: string): Promise<{ workspace: WorkspaceRef }>;
-  codeGraphProviderFactory: (repository: RepositoryRegistration) => CodeGraphProvider;
-  codeGraphProviderFactoryInjected?: boolean;
+  codeGraphProviderFactory?: (repository: RepositoryRegistration) => CodeGraphProvider;
   readModelStore: ModelStorePort;
 }
 
@@ -185,9 +183,9 @@ export class LandscapeService {
       relations: await this.context.localStore.listCrossRepoRelations(this.landscape),
       workspaces,
       task,
-      codeFacts: (!this.context.codeGraphProviderFactoryInjected && resolveCodeFactsProviderId() === "builtin")
-        ? new MultiRepoBuiltinCodeFactsAdapter()
-        : new MultiRepoCodeGraphAdapter(this.createLandscapeCodeGraphProviders()),
+      codeFacts: this.context.codeGraphProviderFactory
+        ? new MultiRepoCodeGraphAdapter(this.createLandscapeCodeGraphProviders())
+        : new MultiRepoBuiltinCodeFactsAdapter(),
       modelStore: this.context.readModelStore,
       tokenizer: defaultJiebaSearchTokenizer(),
       budget: { maxBytes: 12_288, maxItems: maxSymbols }
@@ -207,11 +205,12 @@ export class LandscapeService {
   }
 
   private createLandscapeCodeGraphProviders() {
-    if (!this.landscape) return {};
+    if (!this.landscape || !this.context.codeGraphProviderFactory) return {};
+    const factory = this.context.codeGraphProviderFactory;
     return Object.fromEntries(
       this.landscape.repositories.map((repo) => [
         repo.repositoryId,
-        this.context.codeGraphProviderFactory(repo)
+        factory(repo)
       ])
     );
   }

@@ -29,7 +29,7 @@ import {
   defaultCodeFactsStorePath,
   type BlobFactKeyV1
 } from "../../code-facts-store/src/index";
-import type { LandscapeContextInput } from "../../codegraph-adapter/src/index";
+import type { LandscapeContextInput } from "./shared-contracts";
 import { readHeadCommitterDate } from "../../git-adapter/src/index";
 import { defaultJiebaSearchTokenizer } from "../../search-tokenizer/src/index";
 import {
@@ -37,6 +37,10 @@ import {
   declarationSymbolId,
   resolveImportTargetForLanguage
 } from "./module-resolver";
+import {
+  assertBuiltinRepositoryCodeFactsReady,
+  builtinCodeFactsStorePresent
+} from "./repository-facts";
 import {
   buildWorktreeTreeManifest,
   syncBuiltinTreeFacts,
@@ -127,21 +131,35 @@ export class BuiltinCodeFactsAdapter implements CodeFactsPort {
   prepareSync(workspaceRoot: string): void {
     const resolvedRoot = resolve(workspaceRoot);
     const dbPath = this.resolveStorePath(resolvedRoot);
-    const store = CodeFactsBlobStore.openReadOnly(dbPath);
-    store?.close();
+    if (builtinCodeFactsStorePresent(resolvedRoot, dbPath)) {
+      assertBuiltinRepositoryCodeFactsReady(resolvedRoot, { databasePath: dbPath, tier: "compatibility" });
+    }
   }
 
   async ensureReady(workspace: WorkspaceRef, options: { syncOnMiss?: boolean } = {}): Promise<CodeFactsSnapshot> {
     const resolvedRoot = resolve(workspace.root);
+    const dbPath = this.resolveStorePath(resolvedRoot);
     const existing = this.#verified.get(resolvedRoot);
-    if (!existing && options.syncOnMiss) {
+
+    if (builtinCodeFactsStorePresent(resolvedRoot, dbPath)) {
+      try {
+        assertBuiltinRepositoryCodeFactsReady(resolvedRoot, { databasePath: dbPath, tier: "compatibility" });
+      } catch (error) {
+        this.#verified.delete(resolvedRoot);
+        if (this.#latestRoot === resolvedRoot) this.#latestRoot = undefined;
+        throw error;
+      }
+      if (existing) {
+        this.#latestRoot = resolvedRoot;
+        return existing.snapshot;
+      }
+    } else if (!existing && options.syncOnMiss) {
       return this.sync({ workspace });
     }
 
     this.#verified.delete(resolvedRoot);
     this.#latestRoot = undefined;
 
-    const dbPath = this.resolveStorePath(resolvedRoot);
     const store = CodeFactsBlobStore.openReadOnly(dbPath);
     if (!store) {
       if (options.syncOnMiss) return this.sync({ workspace });

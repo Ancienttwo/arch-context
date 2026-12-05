@@ -4,7 +4,10 @@ import { type RmDirOptions, mkdirSync, mkdtempSync, readFileSync, readdirSync, r
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stableYaml, type CapabilityDependenciesV1, type JsonEnvelope } from "@archcontext/contracts";
-import { codeGraphCliInvocation } from "@archcontext/local-runtime/codegraph-adapter";
+import { existsSync } from "node:fs";
+import { defaultCodeFactsStorePath } from "@archcontext/local-runtime/code-facts-store";
+import { runtimeStatePaths } from "@archcontext/local-runtime/local-store-sqlite";
+import { indexCodeGraphFixture } from "../../../local-runtime/codegraph-adapter/test/real-index";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
 import { runCli } from "../src/main";
 import { publishedSchemaIssues } from "../../../contracts/test/published-schemas";
@@ -79,8 +82,7 @@ beforeAll(() => {
   writeFileSync(join(root, ".gitignore"), ".codegraph/\n", "utf8");
   git("add", "-A");
   git("commit", "-q", "-m", "fixture");
-  const invocation = codeGraphCliInvocation("codegraph", root);
-  execFileSync(invocation.command, [...invocation.argsPrefix, "init", root], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+  indexCodeGraphFixture(root);
 }, 300_000);
 
 afterAll(() => {
@@ -200,8 +202,13 @@ describe("archctx deps (#301)", () => {
     expect((await runCli("deps", ["--json"], root)).ok).toBe(true);
   }, 120_000);
 
-  test("is read-only: no runtime state is created", async () => {
+  test("is read-only: no daemon or local-store state is created", async () => {
+    const dbPath = defaultCodeFactsStorePath(root);
+    const dbBefore = readFileSync(dbPath);
     await runCli("deps", ["--json"], root);
-    expect(readdirSync(stateRoot)).toEqual([]);
+    const paths = runtimeStatePaths(root);
+    expect(existsSync(paths.localStorePath)).toBe(false);
+    expect(existsSync(paths.daemonConnectionPath)).toBe(false);
+    expect(readFileSync(dbPath)).toEqual(dbBefore);
   }, 120_000);
 });

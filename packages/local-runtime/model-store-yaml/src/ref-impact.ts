@@ -2,8 +2,7 @@ import { canonicalize, isRefImpactBatchRequest, isRepoRelativePosixPath, nativeB
 import { resolveArchitectureOwnersForPaths, type NativeNode, type ResolveArchitectureOwnerResult } from "@archcontext/core/architecture-domain";
 import { decodeUtf8, readGitBlobTree, readGitBlobs, readNativeGitRoot, resolveNativeGitSnapshot, type GitBlobTreeEntry } from "../../git-adapter/src/blob-reader";
 import { exportNativeContext } from "./native-context";
-import { readBuiltinRefImpactFactsSync, resolveEffectiveRepositoryProvider } from "../../builtin-code-facts/src/index";
-import { readRefImpactFacts } from "../../codegraph-adapter/src/ref-impact-facts";
+import { readBuiltinRefImpactFactsSync } from "../../builtin-code-facts/src/index";
 
 import { REF_IMPACT_LIMITS as IMPACT_LIMITS } from "@archcontext/contracts";
 export { IMPACT_LIMITS };
@@ -290,8 +289,6 @@ export function readRefImpact(start: string, options: RefImpactOptions) {
     if ([a, b].some(entry => entry && (entry.type !== "blob" || !entry.utf8Valid))) return { path, added: null, deleted: null, hunks: [], reasonCode: "non-blob-entry" };
     return { path, ...diffImpactLines(a ? bodies.get(a.objectId)! : Buffer.alloc(0), b ? bodies.get(b.objectId)! : Buffer.alloc(0), diffBudget) };
   });
-  const impactFacts = resolveEffectiveRepositoryProvider(root) === "builtin"
-    ? readBuiltinRefImpactFactsSync(root, base, head)
-    : readRefImpactFacts(root, base, head);
+  const impactFacts = readBuiltinRefImpactFactsSync(root, base, head);
   return computeRefImpact({ base, head, changes, depth: options.depth, ...impactFacts });
 }

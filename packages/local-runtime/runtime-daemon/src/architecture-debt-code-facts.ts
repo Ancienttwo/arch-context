@@ -2,57 +2,54 @@ import { computeWorktreeDigest } from "@archcontext/core/architecture-domain";
 import { checkArchitectureFlowSelectors, loadCapabilitySourceFootprints, type NativeModel } from "@archcontext/core/projection-engine";
 import type { ArchitectureDebtEvidence } from "@archcontext/core/review-engine";
 import {
-  inspectRepositoryCodeFacts, loadCapabilityCodeGraphProjectionInputs, type RepositoryCodeFactsV1
-} from "@archcontext/local-runtime/codegraph-adapter";
-import {
   inspectBuiltinRepositoryCodeFacts,
   loadBuiltinCapabilityProjectionInputs,
-  resolveEffectiveRepositoryProvider
+  type RepositoryCodeFactsV1
 } from "@archcontext/local-runtime/builtin-code-facts";
 import { listGitVisibleFiles } from "@archcontext/local-runtime/git-adapter";
 import { projectionArchitectureDebt } from "./projection-architecture-debt";
 
 type CodeFactsDebtEvidence = Pick<ArchitectureDebtEvidence, "dependencies" | "flows" | "unavailable">;
-type ReadOptions = Pick<NonNullable<Parameters<typeof loadCapabilityCodeGraphProjectionInputs>[2]>,
-  "provider" | "selectorIndexFactory" | "importNodeLimit">;
+
+export interface ReadArchitectureDebtCodeFactsOptions {
+  databasePath?: string;
+  importNodeLimit?: number;
+}
 
 /**
  * Full dependency/flow evidence for the completion consumer. Deliberately separate from the
  * edit-time reader: no sync, renderer, daemon or baseline writes, but repository-scale reads.
- * S2 owns readiness; an unavailable producer yields coverage gaps, never invented clean facts.
+ * An unavailable producer yields coverage gaps, never invented clean facts.
  */
-export function readArchitectureDebtCodeFacts(root: string, model: NativeModel, options: ReadOptions = {}): CodeFactsDebtEvidence {
-  const { provider } = options;
-  const useBuiltin = resolveEffectiveRepositoryProvider(root, {
-    forceCodeGraph: Boolean(provider || options.selectorIndexFactory)
-  }) === "builtin";
-  const inspection = provider ? { provider } : {};
+export function readArchitectureDebtCodeFacts(
+  root: string,
+  model: NativeModel,
+  options: ReadArchitectureDebtCodeFactsOptions = {}
+): CodeFactsDebtEvidence {
   const sourceFiles = listGitVisibleFiles(root);
   const worktreeDigest = computeWorktreeDigest(root, sourceFiles);
-  const before = useBuiltin
-    ? inspectBuiltinRepositoryCodeFacts(root, { tier: "freshness" })
-    : inspectRepositoryCodeFacts(root, inspection);
+  const before = inspectBuiltinRepositoryCodeFacts(root, {
+    ...(options.databasePath ? { databasePath: options.databasePath } : {}),
+    tier: "freshness"
+  });
   if (before.state !== "ready") return unavailable(inspectionReasons(before));
-  let inputs: ReturnType<typeof loadCapabilityCodeGraphProjectionInputs>;
+  let inputs: ReturnType<typeof loadBuiltinCapabilityProjectionInputs>;
   try {
     const footprints = loadCapabilitySourceFootprints(root, model, sourceFiles);
-    inputs = useBuiltin
-      ? loadBuiltinCapabilityProjectionInputs(root, model, {
-          sourceFiles,
-          footprints,
-          ...(options.importNodeLimit !== undefined ? { importNodeLimit: options.importNodeLimit } : {})
-        })
-      : loadCapabilityCodeGraphProjectionInputs(root, model, {
-          ...options, sourceFiles,
-          footprints
-        });
+    inputs = loadBuiltinCapabilityProjectionInputs(root, model, {
+      sourceFiles,
+      footprints,
+      ...(options.databasePath ? { databasePath: options.databasePath } : {}),
+      ...(options.importNodeLimit !== undefined ? { importNodeLimit: options.importNodeLimit } : {})
+    });
   } catch {
     // Read-only open/query refusal is observable. Never retry with a writable handle or sync.
     return unavailable(["codegraph-read-failed"]);
   }
-  const after = useBuiltin
-    ? inspectBuiltinRepositoryCodeFacts(root, { tier: "freshness" })
-    : inspectRepositoryCodeFacts(root, inspection);
+  const after = inspectBuiltinRepositoryCodeFacts(root, {
+    ...(options.databasePath ? { databasePath: options.databasePath } : {}),
+    tier: "freshness"
+  });
   if (after.state !== "ready") return unavailable(inspectionReasons(after));
   if (worktreeDigest !== computeWorktreeDigest(root, listGitVisibleFiles(root))) {
     return unavailable(["worktree-changed-during-read"]);

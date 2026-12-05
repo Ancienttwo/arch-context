@@ -42,7 +42,7 @@ import {
   type RepositoryImportPairsV1,
   type RepositoryStructuralFactsV1,
   type SymbolKillListCheckV1
-} from "../../codegraph-adapter/src/index";
+} from "./shared-contracts";
 import { listGitVisibleFiles, normalizePackageExports, type WorkspacePackageV1 } from "../../git-adapter/src/index";
 import {
   buildWorktreeTreeManifest,
@@ -79,8 +79,13 @@ export function buildModuleResolutionIndex(manifest: BuiltinTreeManifestV1): Mod
   if (rootPkgRaw) {
     try {
       const parsed = JSON.parse(rootPkgRaw) as { workspaces?: unknown };
-      const patterns = Array.isArray(parsed.workspaces)
-        ? parsed.workspaces.filter((item): item is string => typeof item === "string")
+      const rawWorkspaces = Array.isArray(parsed.workspaces)
+        ? parsed.workspaces
+        : parsed.workspaces && typeof parsed.workspaces === "object" && !Array.isArray(parsed.workspaces)
+          ? (parsed.workspaces as { packages?: unknown }).packages
+          : undefined;
+      const patterns = Array.isArray(rawWorkspaces)
+        ? rawWorkspaces.filter((item): item is string => typeof item === "string")
         : [];
       const candidateDirs = new Set<string>();
       for (const entry of patterns) {
@@ -1244,9 +1249,44 @@ export function openBuiltinSymbolReader(
 
   let graph: ResolvedL2GraphV1;
   try {
-    const built = buildWorktreeTreeManifest(workspaceRoot, store);
+    let manifest: BuiltinTreeManifestV1 | undefined;
+    const rawSynced = store.readEngineMeta("last_synced_manifest");
+    if (rawSynced) {
+      try {
+        const parsed = JSON.parse(rawSynced) as {
+          source: "ref" | "worktree";
+          commitSha: string;
+          treeOid: string | null;
+          visiblePaths: string[];
+          entries: BuiltinTreeManifestV1["entries"];
+          unindexedSupportedPaths: string[];
+          treeFactsDigest: string;
+        };
+        if (parsed && Array.isArray(parsed.entries) && Array.isArray(parsed.visiblePaths)) {
+          manifest = {
+            source: parsed.source,
+            root: workspaceRoot,
+            commitSha: parsed.commitSha,
+            treeOid: parsed.treeOid,
+            visiblePaths: new Set(parsed.visiblePaths),
+            entries: parsed.entries,
+            unindexedSupportedPaths: new Set(parsed.unindexedSupportedPaths ?? []),
+            treeFactsDigest: parsed.treeFactsDigest,
+            readTextFile: (repoPath: string) => {
+              try { return readFileSync(join(workspaceRoot, repoPath), "utf8"); }
+              catch { return undefined; }
+            }
+          };
+        }
+      } catch {
+        manifest = undefined;
+      }
+    }
+    if (!manifest) {
+      manifest = buildWorktreeTreeManifest(workspaceRoot, store).manifest;
+    }
     const blobsByPath = new Map<string, ExtractedBlobFactsV1>();
-    for (const entry of built.manifest.entries) {
+    for (const entry of manifest.entries) {
       const facts = store.readBlobFacts({
         blobSha256: entry.blobSha256,
         language: entry.language,
@@ -1254,10 +1294,11 @@ export function openBuiltinSymbolReader(
       });
       if (facts) blobsByPath.set(entry.path, facts);
     }
-    graph = buildResolvedL2Graph(built.manifest, blobsByPath);
+    graph = buildResolvedL2Graph(manifest, blobsByPath);
   } catch {
-    store.close();
     return { availability: "unavailable", reasonCode: "index-open-failed" };
+  } finally {
+    store.close();
   }
 
   const toSymbolDecl = (d: Pick<ExtractedDeclarationFactV1, "name" | "qualifiedName" | "startLine" | "endLine">): CodeGraphSymbolDeclaration => ({

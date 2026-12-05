@@ -57,3 +57,6 @@ export {
   type SyncBuiltinTreeResult,
   type TreeSourceBlobEntryV1
 } from "./tree-manifest";
+
+export { EXTRACTION_VERSION } from "../../code-facts-extractor/src/index";
+export * from "./shared-contracts";
