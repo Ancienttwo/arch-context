@@ -1,3 +1,4 @@
+import type { CodeFactsProviderIdV1 } from "./code-facts";
 import type {
   ArchitectureRepositoryIdentityV1,
   ArchitectureWorktreeIdentityV1,
@@ -224,7 +225,7 @@ export interface ModuleStatisticsSnapshotV1 {
   worktree: ArchitectureWorktreeIdentityV1;
   modelDigest: string;
   codeFacts: {
-    provider: "codegraph";
+    provider: CodeFactsProviderIdV1;
     version: string;
     binaryDigest: string;
     indexedWorktreeDigest: string | null;

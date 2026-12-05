@@ -1,3 +1,4 @@
+import { CodeFactsProviderSchema } from "./code-facts";
 import type { ArchitectureDebtReportV1 } from "./architecture-debt";
 import type { ProjectionSliceV1 } from "./projection";
 import type { RuntimeVerifyV1 } from "./runtime-verify";
@@ -40,6 +41,7 @@ export const DoctorCodeFactsIssueSchema = StrictObject({
 });
 
 export const DoctorCodeFactsBodySchema = StrictObject({
+  provider: Type.Optional(CodeFactsProviderSchema),
   state: CodeFactsStateSchema,
   codeGraphVersion: Type.String({ minLength: 1 }),
   issues: Type.Array(DoctorCodeFactsIssueSchema)
