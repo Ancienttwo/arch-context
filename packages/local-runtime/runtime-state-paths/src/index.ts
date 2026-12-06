@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readdirSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 
 export const ARCHCONTEXT_STATE_DIR_ENV = "ARCHCONTEXT_STATE_DIR";
 
@@ -45,9 +45,9 @@ export function defaultArchContextStateRoot(
 }
 
 export function runtimeStatePaths(root = process.cwd(), env: Record<string, string | undefined> = process.env): RuntimeStatePaths {
-  const repositoryRoot = readGitPath(root, ["rev-parse", "--show-toplevel"]) ?? root;
+  const repositoryRoot = cachedRepositoryToplevel(root) ?? root;
   const canonicalRepositoryRoot = canonicalPath(repositoryRoot);
-  const gitCommonDir = readGitPath(canonicalRepositoryRoot, ["rev-parse", "--git-common-dir"]);
+  const gitCommonDir = cachedGitCommonDir(canonicalRepositoryRoot);
   const repositoryAnchor = canonicalPath(gitCommonDir ? resolveMaybeRelative(canonicalRepositoryRoot, gitCommonDir) : canonicalRepositoryRoot);
   const workspaceAnchor = canonicalRepositoryRoot;
   const storageRepositoryId = stableStorageId("repo", repositoryAnchor);
@@ -144,4 +144,60 @@ function canonicalPath(path: string): string {
 
 function stableStorageId(prefix: "repo" | "ws", value: string): string {
   return `${prefix}.${createHash("sha256").update(value).digest("hex").slice(0, 16)}`;
+}
+
+/**
+ * One CLI command resolves its state paths several times, and each `git rev-parse` costs 80-100 ms
+ * on Windows. Successful answers are kept for the process and re-checked against the file system
+ * before reuse: the root must still hold `.git`, and no directory between the start and the root may
+ * have gained its own `.git` (a nested repository). Failures are not kept.
+ */
+const toplevelCache = new Map<string, string>();
+const commonDirCache = new Map<string, { value: string; gitEntry: string }>();
+
+function cachedRepositoryToplevel(start: string): string | undefined {
+  const key = resolve(start);
+  const cached = toplevelCache.get(key);
+  if (cached !== undefined && toplevelStillValid(key, cached)) return cached;
+  toplevelCache.delete(key);
+  const value = readGitPath(start, ["rev-parse", "--show-toplevel"]);
+  if (value !== undefined) toplevelCache.set(key, value);
+  return value;
+}
+
+function toplevelStillValid(start: string, toplevel: string): boolean {
+  const top = canonicalPath(toplevel);
+  if (!existsSync(join(top, ".git"))) return false;
+  for (let dir = canonicalPath(start); dir !== top; dir = dirname(dir)) {
+    if (existsSync(join(dir, ".git"))) return false;
+    if (dirname(dir) === dir) return false;
+  }
+  return true;
+}
+
+function cachedGitCommonDir(repositoryRoot: string): string | undefined {
+  const cached = commonDirCache.get(repositoryRoot);
+  const gitEntry = gitEntryIdentity(repositoryRoot);
+  if (cached !== undefined && gitEntry !== undefined && cached.gitEntry === gitEntry
+    && existsSync(resolveMaybeRelative(repositoryRoot, cached.value))) return cached.value;
+  commonDirCache.delete(repositoryRoot);
+  const value = readGitPath(repositoryRoot, ["rev-parse", "--git-common-dir"]);
+  if (value !== undefined && gitEntry !== undefined) commonDirCache.set(repositoryRoot, { value, gitEntry });
+  return value;
+}
+
+/**
+ * Identifies the checkout's `.git`: a linked worktree's `.git` file by its `gitdir:` text, a
+ * repository's `.git` directory by device and inode. A worktree path reused for another repository
+ * gets a different identity, so its cached common dir is not reused.
+ */
+function gitEntryIdentity(repositoryRoot: string): string | undefined {
+  const path = join(repositoryRoot, ".git");
+  try {
+    const stat = statSync(path);
+    if (stat.isFile()) return `file:${readFileSync(path, "utf8").trim()}`;
+    return `dir:${stat.dev}:${stat.ino}:${stat.birthtimeMs}`;
+  } catch {
+    return undefined;
+  }
 }

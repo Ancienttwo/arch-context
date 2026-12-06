@@ -1,7 +1,7 @@
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { lstatSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { bindRepository, matchesGlob, type GitTrackedTreeEntry, type RepositoryBinding } from "@archcontext/core/architecture-domain";
 import { digestJson, type Json } from "@archcontext/contracts";
@@ -17,7 +17,42 @@ export * from "./workspace-packages";
 /** One `git cat-file --batch` carries every measured blob; a repository-sized tree needs the headroom. */
 const GIT_CAT_FILE_MAX_BYTES = 512 * 1024 * 1024;
 
+/**
+ * `git rev-parse --show-toplevel` costs 80-100 ms per spawn on Windows, and one command resolves the
+ * same root several times. A found root is kept for the process and reused only while it still holds
+ * `.git` and no directory between the start and the root has gained its own `.git`.
+ */
+const repositoryRootCache = new Map<string, string>();
+
 export function findRepositoryRoot(start: string): string {
+  const key = resolve(start);
+  const cached = repositoryRootCache.get(key);
+  if (cached !== undefined && cachedRootStillValid(key, cached)) return cached;
+  repositoryRootCache.delete(key);
+  const root = readRepositoryRoot(start);
+  repositoryRootCache.set(key, root);
+  return root;
+}
+
+function cachedRootStillValid(start: string, root: string): boolean {
+  if (!existsSync(join(root, ".git"))) return false;
+  const top = realPathOrSelf(root);
+  for (let dir = realPathOrSelf(start); dir !== top; dir = dirname(dir)) {
+    if (existsSync(join(dir, ".git"))) return false;
+    if (dirname(dir) === dir) return false;
+  }
+  return true;
+}
+
+function realPathOrSelf(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+function readRepositoryRoot(start: string): string {
   try {
     const raw = execFileSync("git", ["rev-parse", "--show-toplevel"], {
       cwd: start,
