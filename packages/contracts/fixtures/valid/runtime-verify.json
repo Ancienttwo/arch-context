@@ -16,7 +16,7 @@
       "ok": false,
       "error": {
         "code": "AC_CODE_FACTS_UNAVAILABLE",
-        "message": "Required code facts have no available index. Run codegraph init, or in a linked worktree run archctx sync after archctx sync in the primary checkout has published a base index.",
+        "message": "Required code facts have no available index. Run archctx sync in the primary checkout, or archctx index seed in a linked worktree once the primary checkout has published a base index.",
         "severity": "error",
         "retryable": true,
         "action": "codegraph-init",
@@ -75,7 +75,7 @@
       "ok": false,
       "error": {
         "code": "AC_CODE_FACTS_UNAVAILABLE",
-        "message": "Required code facts have no available index. Run codegraph init, or in a linked worktree run archctx sync after archctx sync in the primary checkout has published a base index.",
+        "message": "Required code facts have no available index. Run archctx sync in the primary checkout, or archctx index seed in a linked worktree once the primary checkout has published a base index.",
         "severity": "error",
         "retryable": true,
         "action": "codegraph-init",

@@ -15,7 +15,7 @@
   ],
   "properties": {
     "schemaVersion": {
-      "const": "archcontext.product-version-manifest/v1"
+      "const": "archcontext.product-version-manifest/v2"
     },
     "product": {
       "additionalProperties": false,
@@ -117,7 +117,7 @@
       "required": [
         "localRpc",
         "sqliteMigrations",
-        "codeGraph"
+        "codeFacts"
       ],
       "properties": {
         "localRpc": {
@@ -142,26 +142,39 @@
           "minLength": 1,
           "type": "string"
         },
-        "codeGraph": {
+        "codeFacts": {
           "additionalProperties": false,
           "type": "object",
           "required": [
-            "packageName",
-            "requiredVersion",
-            "adapter"
+            "provider",
+            "extractionVersion",
+            "grammars"
           ],
           "properties": {
-            "packageName": {
-              "const": "@colbymchenry/codegraph"
-            },
-            "requiredVersion": {
-              "minLength": 1,
-              "type": "string"
-            },
-            "adapter": {
+            "provider": {
               "enum": [
-                "codegraph-cli"
+                "builtin"
               ]
+            },
+            "extractionVersion": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "grammars": {
+              "additionalProperties": false,
+              "type": "object",
+              "required": [
+                "packageName",
+                "version"
+              ],
+              "properties": {
+                "packageName": {
+                  "const": "@vscode/tree-sitter-wasm"
+                },
+                "version": {
+                  "$ref": "#/$defs/semver"
+                }
+              }
             }
           }
         }

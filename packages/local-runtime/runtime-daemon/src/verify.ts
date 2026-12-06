@@ -208,7 +208,7 @@ function verifyMovingCodeFacts(): VerifyCodeFactsAdapter {
     prepareBuiltinSnapshot() { throw codeFactsReadFailure(moving); },
     assertCodeFactsCompatible() {
       throw new FailureError("AC_CODE_FACTS_NOT_READY", "code-facts-not-ready", { issues: moving.facts.issues }, {
-        action: "codegraph-index",
+        action: "rebuild-code-facts",
         retryable: true
       });
     },

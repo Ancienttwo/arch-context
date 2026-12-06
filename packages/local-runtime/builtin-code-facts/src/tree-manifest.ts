@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { closeSync, lstatSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { REQUIRED_CODEGRAPH_VERSION } from "./shared-contracts";
 import {
   digestJson,
   isRepoRelativePosixPath,
@@ -755,7 +756,7 @@ export async function syncBuiltinTreeFacts(
     const upsertRes = store.upsertBlobFactsBatch(extractedBatch, nowMs);
     const presentKeys = allKeys.filter((k) => !missingSet.has(`${k.blobSha256}|${k.language}`));
     const touchedExisting = store.touchBlobs(presentKeys, nowMs);
-    store.writeEngineMeta("built_with_version", "1.6.4");
+    store.writeEngineMeta("built_with_version", REQUIRED_CODEGRAPH_VERSION);
     store.writeEngineMeta("extractor_version", String(EXTRACTION_VERSION));
     store.writeEngineMeta("index_state", "complete");
     store.writeEngineMeta("pending_refs", "0");
@@ -877,7 +878,7 @@ export function syncBuiltinTreeFactsSync(
     const upsertRes = store.upsertBlobFactsBatch(extractedBatch, nowMs);
     const presentKeys = allKeys.filter((k) => !missingSet.has(`${k.blobSha256}|${k.language}`));
     const touchedExisting = store.touchBlobs(presentKeys, nowMs);
-    store.writeEngineMeta("built_with_version", "1.6.4");
+    store.writeEngineMeta("built_with_version", REQUIRED_CODEGRAPH_VERSION);
     store.writeEngineMeta("extractor_version", String(EXTRACTION_VERSION));
     store.writeEngineMeta("index_state", "complete");
     store.writeEngineMeta("pending_refs", "0");

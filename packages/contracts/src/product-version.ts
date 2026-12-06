@@ -15,6 +15,15 @@ export const ARCHCONTEXT_PACKAGE_MANAGER = "bun@1.4.4" as const;
 export const ARCHCONTEXT_NODE_RANGE = ">=22.22 <27" as const;
 export const LOCAL_RUNTIME_RPC_SCHEMA_VERSION = "archcontext.runtime-rpc/v2" as const;
 export const ARCHCONTEXT_SCHEMA_SET_VERSION = "2026-07-11.explorer-view-v2" as const;
+export const PRODUCT_VERSION_MANIFEST_SCHEMA_VERSION = "archcontext.product-version-manifest/v2" as const;
+/**
+ * ADR-0059: the built-in code facts engine. `extractionVersion` mirrors the extractor's
+ * `EXTRACTION_VERSION` and `grammarVersion` the pinned `@vscode/tree-sitter-wasm` dependency;
+ * `local-runtime` tests keep both in step.
+ */
+export const ARCHCONTEXT_CODE_FACTS_EXTRACTION_VERSION = 2 as const;
+export const ARCHCONTEXT_CODE_FACTS_GRAMMAR_PACKAGE = "@vscode/tree-sitter-wasm" as const;
+export const ARCHCONTEXT_CODE_FACTS_GRAMMAR_VERSION = "0.3.1" as const;
 
 const SurfaceBodySchema = StrictObject({
   packageName: Type.String({ minLength: 1 }),
@@ -25,7 +34,7 @@ const SurfaceBodySchema = StrictObject({
 export type ProductSurfaceVersion = Static<typeof SurfaceBodySchema>;
 
 export const ProductVersionManifestBodySchema = StrictObject({
-  schemaVersion: Const("archcontext.product-version-manifest/v1"),
+  schemaVersion: Const(PRODUCT_VERSION_MANIFEST_SCHEMA_VERSION),
   product: StrictObject({
     name: Const(ARCHCONTEXT_PRODUCT_NAME),
     version: Ref<string>("#/$defs/semver"),
@@ -54,10 +63,13 @@ export const ProductVersionManifestBodySchema = StrictObject({
       protocol: RawEnum(["http-loopback"] as const)
     }),
     sqliteMigrations: Type.String({ minLength: 1 }),
-    codeGraph: StrictObject({
-      packageName: Const("@colbymchenry/codegraph"),
-      requiredVersion: Type.String({ minLength: 1 }),
-      adapter: RawEnum(["codegraph-cli"] as const)
+    codeFacts: StrictObject({
+      provider: RawEnum(["builtin"] as const),
+      extractionVersion: Type.Integer({ minimum: 1 }),
+      grammars: StrictObject({
+        packageName: Const(ARCHCONTEXT_CODE_FACTS_GRAMMAR_PACKAGE),
+        version: Ref<string>("#/$defs/semver")
+      })
     })
   })
 });
@@ -76,7 +88,7 @@ export type ProductVersionManifest = Static<typeof ProductVersionManifestSchema>
 
 export function productVersionManifest(): ProductVersionManifest {
   return {
-    schemaVersion: "archcontext.product-version-manifest/v1",
+    schemaVersion: PRODUCT_VERSION_MANIFEST_SCHEMA_VERSION,
     product: {
       name: ARCHCONTEXT_PRODUCT_NAME,
       version: ARCHCONTEXT_PRODUCT_VERSION,
@@ -109,10 +121,13 @@ export function productVersionManifest(): ProductVersionManifest {
         protocol: "http-loopback"
       },
       sqliteMigrations: "0001_runtime_state..0012_explorer_projection_index",
-      codeGraph: {
-        packageName: "@colbymchenry/codegraph",
-        requiredVersion: "1.6.4",
-        adapter: "codegraph-cli"
+      codeFacts: {
+        provider: "builtin",
+        extractionVersion: ARCHCONTEXT_CODE_FACTS_EXTRACTION_VERSION,
+        grammars: {
+          packageName: ARCHCONTEXT_CODE_FACTS_GRAMMAR_PACKAGE,
+          version: ARCHCONTEXT_CODE_FACTS_GRAMMAR_VERSION
+        }
       }
     }
   };

@@ -1,4 +1,4 @@
-import { ARCHCONTEXT_NODE_RANGE, nodeVersionSatisfiesRange, productVersionManifest, type LocalEgressReport } from "@archcontext/contracts";
+import { ARCHCONTEXT_NODE_RANGE, nodeVersionSatisfiesRange, type LocalEgressReport } from "@archcontext/contracts";
 
 export function secureDefaults() {
   return {
@@ -14,7 +14,6 @@ export function diagnostics(egress: LocalEgressReport) {
   return {
     node: process.version,
     supportedNode: nodeVersionSatisfiesRange(process.version, ARCHCONTEXT_NODE_RANGE),
-    codeGraphVersion: productVersionManifest().runtime.codeGraph.requiredVersion,
     secureDefaults: secureDefaults(),
     egress
   };

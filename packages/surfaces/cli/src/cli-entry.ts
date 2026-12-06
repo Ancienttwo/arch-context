@@ -279,9 +279,9 @@ function renderResult(result: any, format: string): string {
 function doctorCodeFactsLine(codeFacts: any): string {
   if (!codeFacts) return "code facts: not reported";
   if (codeFacts.state === "unavailable") return `code facts: unavailable (${codeFacts.message})`;
-  if (codeFacts.state === "index-missing") return "code facts: index missing; run `codegraph init`, or `archctx index seed` in a linked worktree once the primary checkout has published a base index";
+  if (codeFacts.state === "index-missing") return "code facts: index missing; run `archctx sync` in the primary checkout, or `archctx index seed` in a linked worktree once the primary checkout has published a base index";
   const issues = codeFacts.issues.length === 0 ? "" : ` (${codeFacts.issues.map((issue: { code: string }) => issue.code).join(", ")})`;
-  return `code facts: ${codeFacts.state}${issues}; CodeGraph ${codeFacts.codeGraphVersion}`;
+  return `code facts: ${codeFacts.state}${issues}; extraction v${codeFacts.extractionVersion?.current ?? "unknown"}`;
 }
 
 function nodeEngineErrorEnvelope(command: string, versions: { node: string; bun?: string }): JsonEnvelope | undefined {

@@ -34,18 +34,18 @@ export interface FailureEnvelope<C extends FailureCode = FailureCode> {
 type Policy = { code: FailureCode; message: string; fields?: readonly string[]; action?: string; facts?: Readonly<Record<string, string>>; native?: boolean; recovery?: boolean; journalRecovery?: boolean; retryable?: boolean };
 /** Closed repository diagnostics. Messages contain no process output or filesystem paths. */
 export const CODE_FACTS_ISSUE_MESSAGES = Object.freeze({
-  "version-mismatch": "CodeGraph repository status version mismatch",
-  "project-path-mismatch": "CodeGraph repository project path mismatch",
-  "index-incomplete": "CodeGraph repository index is not complete and compatible",
-  "extraction-version-mismatch": "CodeGraph repository extraction version mismatch",
-  "pending-source-changes": "CodeGraph repository index has pending or unreported source changes"
+  "version-mismatch": "Code facts store engine version mismatch",
+  "project-path-mismatch": "Code facts store project path mismatch",
+  "index-incomplete": "Code facts store index is not complete and compatible",
+  "extraction-version-mismatch": "Code facts store extraction version mismatch",
+  "pending-source-changes": "Code facts store index has pending or unreported source changes"
 });
 /** Each reason has a closed fact vocabulary. No source text or recovery binding is a summary fact. */
 const policies: Record<string, Policy> = {
   "debt-head-sparse-checkout": { code: "AC_PRECONDITION_FAILED", message: "Architecture debt delta requires a full head checkout. Materialize the skipped paths and retry." },
   "debt-measurement-interrupted": { code: "AC_RUNTIME_UNAVAILABLE", message: "Architecture debt measurement was interrupted.", retryable: true },
   "history-shallow-repository": { code: "AC_PRECONDITION_FAILED", message: "Architecture history requires a complete Git repository.", action: "unshallow-repository", facts: { historyReadReason: "optional:historyReadReason" } },
-  "code-facts-read-not-ready": { code: "AC_CODE_FACTS_UNAVAILABLE", message: "The existing CodeGraph index does not attest to the current source population.", facts: { issues: "codeFactsIssues" }, action: "codegraph-sync", retryable: false },
+  "code-facts-read-not-ready": { code: "AC_CODE_FACTS_UNAVAILABLE", message: "The existing code facts index does not attest to the current source population.", facts: { issues: "codeFactsIssues" }, action: "sync-code-facts", retryable: false },
   "daemon-root-missing": { code: "AC_RUNTIME_UNAVAILABLE", message: "The daemon start worktree no longer exists. Stop this daemon using its workspace state directory.", action: "stop-targeted-daemon", retryable: false, facts: {} },
   "changeset-receipt-journal-unavailable": { code: "AC_PRECONDITION_FAILED", message: "No committed ChangeSet journal exists for this repository and journal id.", action: "select-committed-journal" },
   "changeset-receipt-transition-unavailable": { code: "AC_PRECONDITION_FAILED", message: "This journal has no recorded model transition; a complete receipt cannot be exported.", action: "inspect-journal-evidence" },
@@ -63,9 +63,9 @@ const policies: Record<string, Policy> = {
   "projection-slice-model-entry-invalid": { code: "AC_PRECONDITION_FAILED", message: "Projection slice requires committed model inputs to be regular files with UTF-8 paths." },
   "architecture-model-ignored": { code: "AC_PRECONDITION_FAILED", action: "commit-architecture-model", message: "Git ignore rules exclude architecture model paths, so the model cannot be committed and a manifest digest cannot rebuild it. Remove or narrow the rule, commit the model, then retry adoption. The diagnostic command prints each deciding rule.", facts: { pathCount: "uint", paths: "optional:diagnosticPaths", commands: "optional:diagnosticCommands", omittedPathCount: "uint" } },
   "projection-footprint-uncovered": { code: "AC_PRECONDITION_FAILED", message: "Declared source footprints lack a projection target." },
-  "index-missing": { code: "AC_CODE_FACTS_UNAVAILABLE", message: "Required code facts have no available index. Run codegraph init, or in a linked worktree run archctx sync after archctx sync in the primary checkout has published a base index." },
+  "index-missing": { code: "AC_CODE_FACTS_UNAVAILABLE", message: "Required code facts have no available index. Run archctx sync in the primary checkout, or archctx index seed in a linked worktree once the primary checkout has published a base index." },
   "index-base-building": { code: "AC_CODE_FACTS_UNAVAILABLE", message: "This worktree has no index and the primary checkout is publishing its first base index. Retry after it finishes.", retryable: true },
-  "index-open-failed": { code: "AC_CODE_FACTS_UNAVAILABLE", message: "The CodeGraph index exists but could not be opened and read read-only. Run archctx doctor --json.", action: "inspect-diagnostics", retryable: false },
+  "index-open-failed": { code: "AC_CODE_FACTS_UNAVAILABLE", message: "The code facts index exists but could not be opened and read read-only. Run archctx doctor --json.", action: "inspect-diagnostics", retryable: false },
   "code-facts-not-ready": { code: "AC_CODE_FACTS_NOT_READY", message: "Repository code facts are not ready. Run archctx doctor --json and follow the reported action.", facts: { issues: "codeFactsIssues" } },
   "checkpoint-input-invalid": { code: "AC_SCHEMA_INVALID", message: "Checkpoint arguments violate the declared input schema.", fields: ["issueCount"], action: "correct-command-arguments" },
   "cli-input-invalid": { code: "AC_SCHEMA_INVALID", message: "Command arguments violate the declared input contract.", action: "correct-command-arguments" },
@@ -315,7 +315,7 @@ for (const policy of Object.values(policies)) {
 }
 export const FAILURE_POLICIES: Readonly<Record<string, Readonly<Policy>>> = Object.freeze(policies);
 const catalogDefaults = Object.fromEntries(Object.entries(ERROR_CATALOG).map(([code, value]) => [code, Object.freeze({ severity: value.severity, retryable: value.retryable, action: value.action })])) as Readonly<Record<ArchContextErrorCode, Readonly<Pick<StrictFailure, "severity" | "retryable" | "action">>>>;
-const actions = new Set([...Object.values(catalogDefaults).map(value => value.action), "correct-command-arguments", "inspect-diagnostics", "reconcile-before-retry", "install-compatible-codegraph", ...Object.values(policies).flatMap(policy => policy.action ? [policy.action] : [])]);
+const actions = new Set([...Object.values(catalogDefaults).map(value => value.action), "correct-command-arguments", "inspect-diagnostics", "reconcile-before-retry", ...Object.values(policies).flatMap(policy => policy.action ? [policy.action] : [])]);
 const bytes = (value: string) => new TextEncoder().encode(value).byteLength;
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 const finiteNonnegative = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;

@@ -230,7 +230,8 @@ async function runFirstExperience(
     expect(doctor.ok).toBe(true);
     expect(doctor.data.git).toMatchObject({ ok: true, headSha });
     expectSameExistingPath(doctor.data.git.root, repo);
-    expect(doctor.data.codeGraph.requiredVersion).toBe("1.6.4");
+    expect(doctor.data).not.toHaveProperty("codeGraph");
+    expect(doctor.data.product.runtime.codeFacts.provider).toBe("builtin");
     expect(doctor.data.egress).toMatchObject({
       ok: true,
       defaultOutbound: "local-only",
