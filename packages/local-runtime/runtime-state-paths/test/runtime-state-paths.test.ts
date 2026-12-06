@@ -92,3 +92,18 @@ test("runtime state paths collapse monorepo subdirectories and isolate sibling r
     }
   });
 });
+
+test("cached repository lookups notice a nested repository", () => {
+  const outer = realpathSync.native(mkdtempSync(join(tmpdir(), "archctx-state-paths-cache-")));
+  try {
+    git(outer, "init", "-q");
+    const inner = join(outer, "sub");
+    mkdirSync(inner);
+    expect(runtimeStatePaths(inner, {}).repositoryRoot).toBe(outer);
+    expect(runtimeStatePaths(inner, {}).repositoryRoot).toBe(outer);
+    git(inner, "init", "-q");
+    expect(runtimeStatePaths(inner, {}).repositoryRoot).toBe(inner);
+  } finally {
+    rmSync(outer, { recursive: true, force: true });
+  }
+});

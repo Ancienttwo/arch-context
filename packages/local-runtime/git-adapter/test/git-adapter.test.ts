@@ -640,3 +640,23 @@ function gitOut(root: string, ...args: string[]): string {
 function removeTempRoot(root: string): void {
   rmSync(root, { recursive: true, force: true, maxRetries: process.platform === "win32" ? 5 : 0, retryDelay: 100 });
 }
+
+describe("findRepositoryRoot cache", () => {
+  test("reuses a found root but notices a nested repository or a removed root", () => {
+    const outer = realpathSync.native(mkdtempSync(join(tmpdir(), "archctx-root-cache-")));
+    try {
+      execFileSync("git", ["init", "-q"], { cwd: outer });
+      const inner = join(outer, "pkg", "inner");
+      mkdirSync(inner, { recursive: true });
+      expect(findRepositoryRoot(inner)).toBe(outer);
+      expect(findRepositoryRoot(inner)).toBe(outer);
+      execFileSync("git", ["init", "-q"], { cwd: inner });
+      expect(findRepositoryRoot(inner)).toBe(inner);
+      rmSync(join(inner, ".git"), { recursive: true, force: true });
+      rmSync(join(outer, ".git"), { recursive: true, force: true });
+      expect(() => findRepositoryRoot(inner)).toThrow("Repository root not found");
+    } finally {
+      rmSync(outer, { recursive: true, force: true });
+    }
+  });
+});
