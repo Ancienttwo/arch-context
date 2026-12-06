@@ -1589,7 +1589,7 @@ describe("archctx CLI", () => {
       expectSameExistingPath((doctor.data as any).git.root, root);
       expect((doctor.data as any).permissions.workspace.writable).toBe(true);
       expect((doctor.data as any)).not.toHaveProperty("codeGraph");
-      expect((doctor.data as any).product.runtime.codeFacts).toMatchObject({ provider: "builtin", extractionVersion: 2 });
+      expect((doctor.data as any).product.runtime.codeFacts).toMatchObject({ provider: "builtin", extractionVersion: 3 });
       expect((doctor.data as any).hardening).not.toHaveProperty("codeGraphVersion");
       expect((doctor.data as any).update).toMatchObject({
         schemaVersion: "archcontext.update-check/v1",
@@ -2751,7 +2751,7 @@ describe("archctx CLI", () => {
           code: "AC_CODE_FACTS_UNAVAILABLE",
           reasonCode: "index-missing",
           retryable: true,
-          action: "codegraph-init"
+          action: "rebuild-code-facts"
         });
         expect(envelope.error?.message).toContain("archctx sync");
       };

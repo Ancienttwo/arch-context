@@ -279,7 +279,7 @@ function renderResult(result: any, format: string): string {
 function doctorCodeFactsLine(codeFacts: any): string {
   if (!codeFacts) return "code facts: not reported";
   if (codeFacts.state === "unavailable") return `code facts: unavailable (${codeFacts.message})`;
-  if (codeFacts.state === "index-missing") return "code facts: index missing; run `archctx sync` in the primary checkout, or `archctx index seed` in a linked worktree once the primary checkout has published a base index";
+  if (codeFacts.state === "index-missing") return "code facts: index missing; run `archctx sync` or `archctx index seed` to populate the builtin code facts store";
   const issues = codeFacts.issues.length === 0 ? "" : ` (${codeFacts.issues.map((issue: { code: string }) => issue.code).join(", ")})`;
   return `code facts: ${codeFacts.state}${issues}; extraction v${codeFacts.extractionVersion?.current ?? "unknown"}`;
 }

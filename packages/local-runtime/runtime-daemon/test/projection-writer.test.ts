@@ -617,11 +617,11 @@ test("latest wins: a base tip that moves during the run is re-evaluated and the 
 test("an apply failure is recorded as failed with its code, and code facts name the one-time codegraph init", async () => {
   const fixture = writerFixture();
   const { publisher } = recordingPublisher();
-  const { apply } = fakeApply(() => ({ schemaVersion: "archcontext.envelope/v1", ok: false, requestId: "projection.run", error: { code: "AC_CODE_FACTS_UNAVAILABLE", reasonCode: "index-missing", message: "no CodeGraph index", severity: "error", retryable: true, action: "codegraph-init" } }) as JsonEnvelope);
+  const { apply } = fakeApply(() => ({ schemaVersion: "archcontext.envelope/v1", ok: false, requestId: "projection.run", error: { code: "AC_CODE_FACTS_UNAVAILABLE", reasonCode: "index-missing", message: "no code facts index", severity: "error", retryable: true, action: "rebuild-code-facts" } }) as JsonEnvelope);
   const failed = await runProjectionPublishCommand({ cwd: fixture.clone, publisher, apply, env: fixture.env });
-  expect(failed.error).toMatchObject({ code: "AC_CODE_FACTS_UNAVAILABLE", reasonCode: "index-missing", retryable: true, action: "codegraph-init" });
+  expect(failed.error).toMatchObject({ code: "AC_CODE_FACTS_UNAVAILABLE", reasonCode: "index-missing", retryable: true, action: "rebuild-code-facts" });
   const paths = projectionWriterPaths(fixture.clone, "origin", "main", fixture.env);
-  expect(failed.error!.message).toContain(`codegraph init ${paths.worktree}`);
+  expect(failed.error!.message).toContain(`archctx index seed\` in \`${paths.worktree}\``);
   expect(runOf(failed)).toMatchObject({ result: "failed", pushed: false });
   const status = statusOf(runProjectionPublishStatusCommand({ cwd: fixture.clone, env: fixture.env }));
   expect(status.lastRun?.result).toBe("failed");

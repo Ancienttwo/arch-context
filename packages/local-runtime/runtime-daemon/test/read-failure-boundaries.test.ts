@@ -66,7 +66,7 @@ test("D6-B both direct reader exits preserve registered producer metadata", () =
       expect(result.error?.details).toEqual({});
       expect(result.error).toMatchObject(code === "AC_REPO_NOT_FOUND"
         ? { action: "open-correct-repository", severity: "error", retryable: false }
-        : code === "AC_CODE_FACTS_UNAVAILABLE" ? { action: "codegraph-init", severity: "error", retryable: true }
+        : code === "AC_CODE_FACTS_UNAVAILABLE" ? { action: "rebuild-code-facts", severity: "error", retryable: true }
         : { action: "rebuild-plan", severity: "warning", retryable: true });
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
@@ -221,7 +221,7 @@ test("D6-B nested debt keeps known anchors metadata and attributes unknown failu
       { ...precondition, reasonCode: "projection-manifest-invalid" },
       { ...precondition, reasonCode: "projection-footprint-uncovered" },
       { code: "AC_REPO_NOT_FOUND", reasonCode: "git-worktree-required", action: "open-correct-repository", severity: "error", retryable: false, details: {} },
-      { code: "AC_CODE_FACTS_UNAVAILABLE", reasonCode: "index-missing", action: "codegraph-init", severity: "error", retryable: true, details: {} }
+      { code: "AC_CODE_FACTS_UNAVAILABLE", reasonCode: "index-missing", action: "rebuild-code-facts", severity: "error", retryable: true, details: {} }
     ];
     expect(rows).toHaveLength(expected.length);
     for (const [index, failure] of expected.entries()) {

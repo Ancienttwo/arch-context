@@ -24,7 +24,7 @@ describe("ADR-0059 Slice S2 web-tree-sitter multi-language extractor", () => {
     for (const vocab of [CODE_FACTS_LANGUAGES, CODE_FACTS_DECLARATION_KINDS, CODE_FACTS_OCCURRENCE_KINDS]) {
       expect([...vocab]).toEqual([...new Set(vocab)].sort());
     }
-    expect(EXTRACTION_VERSION).toBe(2);
+    expect(EXTRACTION_VERSION).toBe(3);
     // #676: the product version manifest reports the extraction version; bump both together.
     expect(EXTRACTION_VERSION).toBe(ARCHCONTEXT_CODE_FACTS_EXTRACTION_VERSION);
     expect(Object.keys(PINNED_WASM_ARTIFACT_DIGESTS).sort()).toEqual([
@@ -345,6 +345,76 @@ describe("ADR-0059 Slice S2 web-tree-sitter multi-language extractor", () => {
       rmSync(parityBundle, { force: true });
     }
     expect(bunResult?.declarations[0]?.qualifiedName).toBe("run");
+  });
+
+  test("extracts nested arrow functions, object/class arrow methods, interface method signatures, and static receiver types", async () => {
+    const source = [
+      'import { ModelReader } from "./model-reader";',
+      'import type { ReviewerRunner } from "./runner-port";',
+      "",
+      "export interface PortApi {",
+      "  settleCompanion(id: string): void;",
+      "}",
+      "",
+      "const defaults = { local: () => 1 };",
+      "export type ReviewEffects = ReviewerRunner & Partial<typeof defaults>;",
+      "",
+      "export function startLoop(fallback?: () => void) {",
+      "  const setTimer = fallback ?? (() => {});",
+      "  const gap = () => 10;",
+      "  const cycle = () => {",
+      "    const current = () => true;",
+      "    const work = (async () => {})().then(() => gap());",
+      "    return current() ? work : setTimer();",
+      "  };",
+      "  return cycle;",
+      "}",
+      "",
+      "export const runner = {",
+      "  send: (id: string) => id.trim(),",
+      "  settle: () => 1",
+      "};",
+      "",
+      "export class Handler {",
+      "  onEvent = (id: string) => id;",
+      "}",
+      "",
+      "export function runTyped(effects: ReviewEffects) {",
+      "  const reader = new ModelReader();",
+      "  reader.list();",
+      "  const client = { ...defaults, ...effects };",
+      "  client.recoverCompanions();",
+      "  const commitInbox = () => client.settleCompanion();",
+      "  {",
+      "    const reader = 42;",
+      "    reader.toString();",
+      "  }",
+      "  return commitInbox();",
+      "}"
+    ].join("\n");
+
+    const facts = (await extractFactsFromSource("src/sample.ts", source))!;
+    expect(facts.parseErrors).toBe(0);
+    const declSummary = facts.declarations.map((d) => [d.qualifiedName, d.kind, d.parentDeclOrd]);
+    expect(declSummary).toContainEqual(["PortApi.settleCompanion", "method", 0]);
+    expect(declSummary).toContainEqual(["startLoop.gap", "function", expect.any(Number)]);
+    expect(declSummary).toContainEqual(["startLoop.cycle", "function", expect.any(Number)]);
+    expect(declSummary).toContainEqual(["startLoop.cycle.current", "function", expect.any(Number)]);
+    expect(facts.declarations.some((d) => d.name === "setTimer" || d.name === "work")).toBe(false);
+    expect(declSummary).toContainEqual(["runner.send", "method", expect.any(Number)]);
+    expect(declSummary).toContainEqual(["runner.settle", "method", expect.any(Number)]);
+    expect(declSummary).toContainEqual(["Handler.onEvent", "method", expect.any(Number)]);
+    expect(declSummary).toContainEqual(["runTyped.commitInbox", "function", expect.any(Number)]);
+
+    const callEdges = facts.occurrences
+      .filter((o) => o.kind === "calls")
+      .map((o) => `${facts.declarations[o.enclosingDeclOrd!]?.qualifiedName ?? ""}:${o.receiverName ?? ""}.${o.calleeName}`);
+    expect(callEdges).toContain("runTyped:ModelReader.list");
+    expect(callEdges).toContain("runTyped:ReviewerRunner.recoverCompanions");
+    expect(callEdges).toContain("runTyped.commitInbox:ReviewerRunner.settleCompanion");
+    // Shadowed inner `const reader = 42` must not inherit outer `ModelReader` receiver type.
+    expect(callEdges).toContain("runTyped:reader.toString");
+    expect(callEdges).not.toContain("runTyped:ModelReader.toString");
   });
 
   test("bundled ESM extractor executes identically under Node 22 without Bun", async () => {

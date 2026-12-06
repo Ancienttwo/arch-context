@@ -236,7 +236,7 @@ test("CLI projection run check keeps the missing-index unavailable contract", as
     trimProjectionFixtureModel(input.root);
     const result = await runCli("projection", ["run", "--request-json", JSON.stringify(projectionCheckRequest(input.root, "projection_request.code_facts_missing"))], input.root);
     expect(result).toMatchObject({ ok: false, error: {
-      code: "AC_CODE_FACTS_UNAVAILABLE", reasonCode: "index-missing", retryable: true, action: "codegraph-init"
+      code: "AC_CODE_FACTS_UNAVAILABLE", reasonCode: "index-missing", retryable: true, action: "rebuild-code-facts"
     } });
     expect((result as { error?: { code?: string } }).error?.code).not.toBe("AC_CODE_FACTS_NOT_READY");
     expect(JSON.stringify(result)).not.toContain(input.root);
