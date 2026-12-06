@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { FailureError, type WorkspaceRef } from "@archcontext/contracts";
@@ -518,6 +518,34 @@ describe("ADR-0059 Slice S3 builtin code-facts overlay, L2 graph & CodeFactsPort
       git(repo, "checkout", "-q", shaA);
       await adapter.ensureReady(wsA);
       expect((await adapter.resolveEvidence(selector, wsA))[0]).toMatchObject({ selector: { startLine: 1 }, snapshot: { headSha: shaA } });
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("a CRLF checkout of a clean file (core.autocrlf) still reads its indexed declarations", async () => {
+    await preloadCodeFactsGrammars();
+    const scratch = mkdtempSync(join(tmpdir(), "builtin-crlf-"));
+    const repo = join(scratch, "repo");
+    const dbPath = join(scratch, "code-facts.sqlite");
+    try {
+      mkdirSync(repo);
+      git(repo, "init", "-q", "-b", "main");
+      git(repo, "config", "core.autocrlf", "false");
+      writeFiles(repo, { "src/ledger.ts": "export function recordEntry(): number {\n  return 1;\n}\n" });
+      git(repo, "add", ".");
+      git(repo, "commit", "-q", "-m", "init");
+      git(repo, "config", "core.autocrlf", "true");
+      rmSync(join(repo, "src/ledger.ts"));
+      git(repo, "checkout", "--", "src/ledger.ts");
+      const bytes = readFileSync(join(repo, "src/ledger.ts"));
+      expect(bytes.includes(0x0d)).toBe(true);
+      expect(git(repo, "status", "--porcelain")).toBe("");
+      await syncBuiltinTreeFacts(repo, { databasePath: dbPath });
+      const opened = openBuiltinSymbolReader(repo, { databasePath: dbPath });
+      if (opened.availability !== "ready") throw new Error(`reader unavailable: ${opened.reasonCode}`);
+      expect(opened.reader.indexedDeclarations("src/ledger.ts", bytes)?.map((d) => [d.name, d.startLine, d.endLine])).toEqual([["recordEntry", 1, 3]]);
+      expect(opened.reader.indexedDeclarations("src/ledger.ts", Buffer.from("export const other = 2;\r\n"))).toBeUndefined();
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
