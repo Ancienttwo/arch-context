@@ -1,7 +1,7 @@
 {
   "schemaVersion": "archcontext.practice-catalog-manifest/v1",
   "catalogVersion": "2026.06.0",
-  "productVersion": "0.18.6",
+  "productVersion": "0.19.0",
   "generatedAt": "1970-01-01T00:00:00.000Z",
   "entries": [
     {
@@ -390,5 +390,5 @@
     "twelve-factor"
   ],
   "catalogDigest":
-    "sha256:78bb706b274f8d8d575e0778b1d7fe04396282bf49b9fa42256f7f184501cc83"
+    "sha256:a25a1d56bdd921e4f9393f6a44ec5fff2417d69f3d1841535455946d67dd0d93"
 }

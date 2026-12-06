@@ -484,6 +484,45 @@ describe("ADR-0059 Slice S3 builtin code-facts overlay, L2 graph & CodeFactsPort
     }
   });
 
+  test("a long-lived adapter does not reuse a cached snapshot after HEAD moves", async () => {
+    await preloadCodeFactsGrammars();
+    const scratch = mkdtempSync(join(tmpdir(), "builtin-stale-snapshot-"));
+    const repo = join(scratch, "repo");
+    const dbPath = join(scratch, "code-facts.sqlite");
+    try {
+      mkdirSync(repo);
+      git(repo, "init", "-q", "-b", "main");
+      writeFiles(repo, { "src/ledger.ts": "export function recordEntry(): number { return 1; }\n" });
+      git(repo, "add", ".");
+      git(repo, "commit", "-q", "-m", "a");
+      const shaA = git(repo, "rev-parse", "HEAD");
+      writeFiles(repo, { "src/ledger.ts": "// moved\n\n\nexport function recordEntry(): number { return 1; }\n" });
+      git(repo, "commit", "-q", "-am", "b");
+      const shaB = git(repo, "rev-parse", "HEAD");
+      const selector = [{ path: "src/ledger.ts", symbolId: "recordEntry" }];
+      const adapter = new BuiltinCodeFactsAdapter({ databasePath: dbPath });
+
+      git(repo, "checkout", "-q", shaA);
+      const wsA: WorkspaceRef = { root: repo, repositoryId: "repo.stale", headSha: shaA };
+      await adapter.sync({ workspace: wsA });
+      expect((await adapter.resolveEvidence(selector, wsA))[0]).toMatchObject({ selector: { startLine: 1 }, snapshot: { headSha: shaA } });
+
+      // B's blob is not in the store yet: the cached A snapshot must not answer for B.
+      git(repo, "checkout", "-q", shaB);
+      const wsB: WorkspaceRef = { root: repo, repositoryId: "repo.stale", headSha: shaB };
+      await expect(adapter.ensureReady(wsB)).rejects.toThrow(FailureError);
+      await adapter.sync({ workspace: wsB });
+      expect((await adapter.resolveEvidence(selector, wsB))[0]).toMatchObject({ selector: { startLine: 4 }, snapshot: { headSha: shaB } });
+
+      // Back on A, whose facts the store already holds: ensureReady re-reads instead of reusing B.
+      git(repo, "checkout", "-q", shaA);
+      await adapter.ensureReady(wsA);
+      expect((await adapter.resolveEvidence(selector, wsA))[0]).toMatchObject({ selector: { startLine: 1 }, snapshot: { headSha: shaA } });
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
   test("each linked worktree reads the symbols of its own last sync from the shared store", async () => {
     await preloadCodeFactsGrammars();
     const scratch = mkdtempSync(join(tmpdir(), "builtin-wt-manifest-"));

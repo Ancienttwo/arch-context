@@ -149,10 +149,6 @@ export class BuiltinCodeFactsAdapter implements CodeFactsPort {
         if (this.#latestRoot === resolvedRoot) this.#latestRoot = undefined;
         throw error;
       }
-      if (existing) {
-        this.#latestRoot = resolvedRoot;
-        return existing.snapshot;
-      }
     } else if (!existing && options.syncOnMiss) {
       return this.sync({ workspace });
     }
@@ -184,6 +180,18 @@ export class BuiltinCodeFactsAdapter implements CodeFactsPort {
     if (missingCount > 0) {
       if (options.syncOnMiss) return this.sync({ workspace });
       throw builtinNotReadyError("pending-source-changes");
+    }
+
+    // A cached snapshot is reused only while the worktree still has the same tree facts and HEAD;
+    // otherwise resolveEvidence would report the previous commit's SHA and line ranges as observed.
+    if (
+      existing
+      && existing.treeFactsDigest === manifest.treeFactsDigest
+      && existing.workspace.headSha === workspace.headSha
+    ) {
+      this.#verified.set(resolvedRoot, existing);
+      this.#latestRoot = resolvedRoot;
+      return existing.snapshot;
     }
 
     await preloadCodeFactsGrammars();
