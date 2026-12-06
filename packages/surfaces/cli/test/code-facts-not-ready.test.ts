@@ -142,22 +142,31 @@ test("a cached code-facts snapshot cannot hide a later index version mismatch", 
   } finally { input.cleanup(); }
 });
 
-for (const cached of [false, true]) {
-  test(`pending edits preserve cold sync and cached reads (cached=${cached})`, async () => {
-    const input = fixture();
-    try {
-      const adapter = new BuiltinCodeFactsAdapter();
-      const workspace = { root: input.root, repositoryId: "repo.fixture", headSha: "a".repeat(40) };
-      input.setFacts({ builtWithVersion: REQUIRED_CODEGRAPH_VERSION });
-      if (cached) await adapter.ensureReady(workspace);
-      writeFileSync(join(input.root, "src/added.ts"), "export const added = true;\n", "utf8");
-      await expect(adapter.ensureReady(workspace, cached ? {} : { syncOnMiss: true })).resolves.toMatchObject({ provider: "builtin" });
-      if (cached) {
-        await expect(adapter.sync({ workspace })).resolves.toMatchObject({ provider: "builtin" });
-      }
-    } finally { input.cleanup(); }
-  });
-}
+test("pending edits keep cold sync working", async () => {
+  const input = fixture();
+  try {
+    const adapter = new BuiltinCodeFactsAdapter();
+    const workspace = { root: input.root, repositoryId: "repo.fixture", headSha: "a".repeat(40) };
+    input.setFacts({ builtWithVersion: REQUIRED_CODEGRAPH_VERSION });
+    writeFileSync(join(input.root, "src/added.ts"), "export const added = true;\n", "utf8");
+    await expect(adapter.ensureReady(workspace, { syncOnMiss: true })).resolves.toMatchObject({ provider: "builtin" });
+  } finally { input.cleanup(); }
+});
+
+test("pending edits after a cached read ask for a sync instead of reusing the cached snapshot", async () => {
+  const input = fixture();
+  try {
+    const adapter = new BuiltinCodeFactsAdapter();
+    const workspace = { root: input.root, repositoryId: "repo.fixture", headSha: "a".repeat(40) };
+    input.setFacts({ builtWithVersion: REQUIRED_CODEGRAPH_VERSION });
+    const before = await adapter.ensureReady(workspace);
+    writeFileSync(join(input.root, "src/added.ts"), "export const added = true;\n", "utf8");
+    await expect(adapter.ensureReady(workspace)).rejects.toMatchObject({ code: "AC_CODE_FACTS_NOT_READY" });
+    const synced = await adapter.sync({ workspace });
+    expect(synced.workspaceDigest).not.toBe(before.workspaceDigest);
+    await expect(adapter.ensureReady(workspace)).resolves.toMatchObject({ workspaceDigest: synced.workspaceDigest });
+  } finally { input.cleanup(); }
+});
 
 function trimProjectionFixtureModel(root: string): void {
   rmSync(join(root, ".archcontext/model/nodes/capability.architecture.context.yaml"), { force: true });
