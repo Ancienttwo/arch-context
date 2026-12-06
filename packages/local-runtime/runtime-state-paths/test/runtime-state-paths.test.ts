@@ -107,3 +107,25 @@ test("cached repository lookups notice a nested repository", () => {
     rmSync(outer, { recursive: true, force: true });
   }
 });
+
+test("a linked worktree path reused for another repository does not keep the old common dir", () => {
+  const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "archctx-state-paths-reuse-")));
+  try {
+    const primary = join(scratch, "primary");
+    const linked = join(scratch, "linked");
+    mkdirSync(primary);
+    git(primary, "init", "-q");
+    git(primary, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "--allow-empty", "-m", "init");
+    git(primary, "worktree", "add", "-q", "--detach", linked);
+    const before = runtimeStatePaths(linked, {});
+    expect(before.repositoryAnchor).toBe(join(primary, ".git"));
+    git(primary, "worktree", "remove", "--force", linked);
+    mkdirSync(linked);
+    git(linked, "init", "-q");
+    const after = runtimeStatePaths(linked, {});
+    expect(after.repositoryAnchor).toBe(join(linked, ".git"));
+    expect(after.storageRepositoryId).not.toBe(before.storageRepositoryId);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});

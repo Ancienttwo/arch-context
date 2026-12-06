@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
@@ -153,7 +153,7 @@ function stableStorageId(prefix: "repo" | "ws", value: string): string {
  * have gained its own `.git` (a nested repository). Failures are not kept.
  */
 const toplevelCache = new Map<string, string>();
-const commonDirCache = new Map<string, string>();
+const commonDirCache = new Map<string, { value: string; gitEntry: string }>();
 
 function cachedRepositoryToplevel(start: string): string | undefined {
   const key = resolve(start);
@@ -177,9 +177,27 @@ function toplevelStillValid(start: string, toplevel: string): boolean {
 
 function cachedGitCommonDir(repositoryRoot: string): string | undefined {
   const cached = commonDirCache.get(repositoryRoot);
-  if (cached !== undefined && existsSync(join(repositoryRoot, ".git")) && existsSync(resolveMaybeRelative(repositoryRoot, cached))) return cached;
+  const gitEntry = gitEntryIdentity(repositoryRoot);
+  if (cached !== undefined && gitEntry !== undefined && cached.gitEntry === gitEntry
+    && existsSync(resolveMaybeRelative(repositoryRoot, cached.value))) return cached.value;
   commonDirCache.delete(repositoryRoot);
   const value = readGitPath(repositoryRoot, ["rev-parse", "--git-common-dir"]);
-  if (value !== undefined) commonDirCache.set(repositoryRoot, value);
+  if (value !== undefined && gitEntry !== undefined) commonDirCache.set(repositoryRoot, { value, gitEntry });
   return value;
+}
+
+/**
+ * Identifies the checkout's `.git`: a linked worktree's `.git` file by its `gitdir:` text, a
+ * repository's `.git` directory by device and inode. A worktree path reused for another repository
+ * gets a different identity, so its cached common dir is not reused.
+ */
+function gitEntryIdentity(repositoryRoot: string): string | undefined {
+  const path = join(repositoryRoot, ".git");
+  try {
+    const stat = statSync(path);
+    if (stat.isFile()) return `file:${readFileSync(path, "utf8").trim()}`;
+    return `dir:${stat.dev}:${stat.ino}:${stat.birthtimeMs}`;
+  } catch {
+    return undefined;
+  }
 }
