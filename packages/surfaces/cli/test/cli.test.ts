@@ -16,7 +16,7 @@ import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-fact
 import { createStartedDaemon, type ArchctxDaemon, type RuntimeDaemonClient } from "@archcontext/local-runtime/runtime-daemon";
 import { SqliteLocalStore, runtimeStatePaths } from "@archcontext/local-runtime/local-store-sqlite";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
-import { ARCHCONTEXT_PRODUCT_VERSION, ARCHCTX_FEATURES, archctxCapabilities, digestJson, productVersionManifest, validateJsonSchema, projectionResultInvariantIssues, stableYaml, type AcceptedArchitectureChangeReferenceV1, type JsonEnvelope, type ProjectionRequestV1, type ProjectionResultV3 } from "@archcontext/contracts";
+import { ARCHCONTEXT_PRODUCT_VERSION, ARCHCTX_FEATURES, archctxCapabilities, digestJson, validateJsonSchema, projectionResultInvariantIssues, stableYaml, type AcceptedArchitectureChangeReferenceV1, type JsonEnvelope, type ProjectionRequestV1, type ProjectionResultV3 } from "@archcontext/contracts";
 import { CLI_COMMAND_FLAGS, resolveCommandExitCode, runCapabilitiesCommand, runCli } from "../src/main";
 import { createCliRuntime, type CliRuntimeHandle } from "../src/cli-types";
 
@@ -1251,7 +1251,7 @@ test("CLI flows check reports each selector proof status from a real index witho
     expect(runtimeAccesses).toBe(0);
     const check = (inProcess as JsonEnvelope).data as any;
     expect(validateJsonSchema(JSON.parse(readFileSync(join(REPOSITORY_ROOT, "schemas/runtime/flow-selector-check.schema.json"), "utf8")), check).issues).toEqual([]);
-    expect(check.codeGraph).toEqual({ availability: "ready", version: productVersionManifest().runtime.codeGraph.requiredVersion });
+    expect(check.codeGraph).toEqual({ availability: "ready", version: "1.6.4" });
     expect(Object.fromEntries(check.selectors.map((selector: any) => [selector.sinkId.slice("sink.flows.".length), selector.status]))).toEqual({
       "render": "proven",
       // CodeGraph 1.6.2 omits the old false builtin edge; this selector remains unproven.
@@ -1588,7 +1588,9 @@ describe("archctx CLI", () => {
       expect((doctor.data as any).git).toMatchObject({ ok: true, headSha: "unborn" });
       expectSameExistingPath((doctor.data as any).git.root, root);
       expect((doctor.data as any).permissions.workspace.writable).toBe(true);
-      expect((doctor.data as any).codeGraph.requiredVersion).toBe("1.6.4");
+      expect((doctor.data as any)).not.toHaveProperty("codeGraph");
+      expect((doctor.data as any).product.runtime.codeFacts).toMatchObject({ provider: "builtin", extractionVersion: 2 });
+      expect((doctor.data as any).hardening).not.toHaveProperty("codeGraphVersion");
       expect((doctor.data as any).update).toMatchObject({
         schemaVersion: "archcontext.update-check/v1",
         packageName: "archctx",

@@ -8,7 +8,7 @@ test("every registered failure reason has the strict four fields and bounded UTF
   for (const [reason, policy] of Object.entries(FAILURE_POLICIES)) {
     const facts: Record<string, any> = {
       stage: "debt", checks: ["ownership", "anchors"], issueCount: 2, method: "completeTask", timeoutMs: 5, elapsedMs: 6, mutationOutcome: "unknown",
-      issues: [{ code: "version-mismatch", message: "CodeGraph repository status version mismatch" }],
+      issues: [{ code: "version-mismatch", message: "Code facts store engine version mismatch" }],
       diagnostics: [{ path: "docs/adr/ADR-0001-x.md", code: "schema-version-missing" }], omittedIssueCount: 1,
       jobId: "job.fixture", runId: "audit_run.fixture", draftId: "draft.fixture", recommendationId: "recommendation."+"a".repeat(16), currentRecommendationId: "recommendation."+"b".repeat(16), currentRecorded: true,
       consentReason: "not-granted", searched: "recorded", decisionStatus: "accepted", disposition: "resolved", changedFields: ["headSha", "worktreeDigest"],
@@ -37,9 +37,9 @@ test("unclassified failure names the local inspection command without changing i
 });
 
 test("code facts not-ready is a registered failure with bounded issue facts", () => {
-  const issues = [{ code: "version-mismatch", message: "CodeGraph repository status version mismatch" }];
+  const issues = [{ code: "version-mismatch", message: "Code facts store engine version mismatch" }];
   const failure = knownFailure("AC_CODE_FACTS_NOT_READY", "code-facts-not-ready", { issues });
-  expect(failure).toMatchObject({ code: "AC_CODE_FACTS_NOT_READY", action: "codegraph-index", retryable: false, details: { issues } });
+  expect(failure).toMatchObject({ code: "AC_CODE_FACTS_NOT_READY", action: "rebuild-code-facts", retryable: false, details: { issues } });
   expect(failureIssues(failure)).toEqual([]);
   expect(size(failure.details)).toBeLessThanOrEqual(8192);
   for (const invalid of [Array(33).fill(issues[0]), [{ ...issues[0], message: privateText }], [{ ...issues[0], path: privateText }]]) {

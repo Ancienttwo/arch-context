@@ -121,8 +121,8 @@ Invalid diagnostics are refused through the existing failure-metadata boundary.
 
 | Action | Operator step |
 | --- | --- |
-| `codegraph-index` | Run `codegraph index` in the repository with the required CodeGraph version. |
-| `install-compatible-codegraph` | Repair the CodeGraph installation to the version shown by `doctor.codeFacts.requiredVersion`. Inspect doctor again before rebuilding. |
+| `rebuild-code-facts` | Run `archctx sync` in the primary checkout, or `archctx index seed` in a linked worktree, to rebuild the builtin code facts store. |
+| `sync-code-facts` | Run `archctx sync` so the builtin code facts store attests to the current source population. |
 
 No command retries or rebuilds an incompatible index automatically.
 Repair an incompatible binary before following a reindex recommendation.

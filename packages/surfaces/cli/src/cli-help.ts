@@ -327,7 +327,7 @@ export function cliHelpEnvelope(command: string, args: string[]): JsonEnvelope {
   case "constraints":
     return okEnvelope("constraints.check", {
       command: "archctx constraints check --json",
-      description: "Evaluate declared dependency constraints in-process using the current model and existing CodeGraph index. No daemon or runtime-state writes.",
+      description: "Evaluate declared dependency constraints in-process using the current model and existing code facts index. No daemon or runtime-state writes.",
       result: "data.status is pass, violated, undetermined or not-applicable. Missing or incomplete code facts remain undetermined; unsupported rules appear in data.warnings.",
       exitCode: "0 means the query succeeded; inspect data.status for the constraint verdict. Invalid input or model declarations exit 1."
     });
@@ -355,7 +355,7 @@ export function cliHelpEnvelope(command: string, args: string[]): JsonEnvelope {
       usage: "archctx projection slice --base <ref> [--changed-path <path>...] [--format json|markdown]",
       description: "Compare the merge base and HEAD. Print highlighted capability diagrams and entrypoint anchors for a pull request.",
       schemaVersion: "archcontext.projection-slice/v1",
-      requirements: "A clean tracked worktree and a ready existing CodeGraph index. Extra changed paths only select scope. The command writes no files."
+      requirements: "A clean tracked worktree and a ready existing code facts index. Extra changed paths only select scope. The command writes no files."
     });
     if (subcommand === "publish") return okEnvelope("help", CLI_PROJECTION_PUBLISH_HELP as unknown as Json);
     if (subcommand === "publish-status") return okEnvelope("help", CLI_PROJECTION_PUBLISH_STATUS_HELP as unknown as Json);

@@ -1692,7 +1692,7 @@ function fixtureNameFromSchemaVersion(schemaVersion: Json): string {
     "archcontext.explorer-delta-query/v2": "explorer-delta-query",
     "archcontext.explorer-projection-delta/v2": "explorer-projection-delta",
     "archcontext.explorer-service/v1": "explorer-service",
-    "archcontext.product-version-manifest/v1": "product-version-manifest",
+    "archcontext.product-version-manifest/v2": "product-version-manifest",
     "archcontext.practice-catalog-manifest/v1": "practice-catalog-manifest",
     "archcontext.architecture-event/v1": "architecture-event",
     "archcontext.architecture-snapshot/v2": "architecture-snapshot",
@@ -1766,6 +1766,8 @@ describe("contract utilities", () => {
     expect(manifest.surfaces.daemon.version).toBe(runtimeManifest.version);
     expect(manifest.surfaces.cli.version).toBe(surfacesManifest.version);
     expect(staticCatalogManifest.productVersion).toBe(ARCHCONTEXT_PRODUCT_VERSION);
+    expect(manifest.runtime.codeFacts.grammars.version).toBe(runtimeManifest.dependencies[manifest.runtime.codeFacts.grammars.packageName]);
+    expect(manifest.runtime).not.toHaveProperty("codeGraph");
     expect(LOCAL_RUNTIME_RPC_SCHEMA_VERSION).toBe("archcontext.runtime-rpc/v2");
     expect(manifest.runtime.localRpc.schemaVersion).toBe(LOCAL_RUNTIME_RPC_SCHEMA_VERSION);
     expect(manifest.surfaces.daemon.rpcSchemaVersion).toBe(LOCAL_RUNTIME_RPC_SCHEMA_VERSION);

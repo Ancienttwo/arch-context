@@ -31,6 +31,15 @@ import type {
 } from "@archcontext/core/projection-engine";
 
 export const CODEGRAPH_IMPORT_NODE_READ_LIMIT = 10_000;
+/**
+ * Frozen compatibility tokens (#676). CodeGraph is retired (ADR-0059), but these values still appear
+ * in contracts that outlive it: committed projection manifests and results record them as
+ * `generatedFrom.codeGraphPackage`/`codeGraphVersion` (and digest them), flow-selector checks report
+ * `codeGraph.version`, and the builtin store stamps `built_with_version` with the same token so
+ * doctor's `requiredVersion`/`codeGraphVersion` fields stay stable. They are not a dependency
+ * requirement; the product version manifest describes the engine (`runtime.codeFacts`). Changing them
+ * rewrites every committed projection, so retire them only with a projection schema bump.
+ */
 export const REQUIRED_CODEGRAPH_PACKAGE = "@colbymchenry/codegraph" as const;
 export const REQUIRED_CODEGRAPH_VERSION = "1.6.4" as const;
 
@@ -410,7 +419,7 @@ function codeFactsNotReady(): FailureError {
     "AC_CODE_FACTS_NOT_READY",
     "code-facts-not-ready",
     { issues: [{ code: "index-incomplete", message: CODE_FACTS_ISSUE_MESSAGES["index-incomplete"] }] },
-    { action: "codegraph-index", retryable: true }
+    { action: "rebuild-code-facts", retryable: true }
   );
 }
 

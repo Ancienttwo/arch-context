@@ -18,7 +18,6 @@ import { dirname, join, resolve } from "node:path";
 import {
   ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH,
   digestJson,
-  productVersionManifest,
   type Json
 } from "@archcontext/contracts";
 import {
@@ -70,6 +69,7 @@ import {
 } from "@archcontext/core/projection-engine";
 import { loadStateMachinesFromArchContext } from "@archcontext/core/state-machine-engine";
 import { readArchitectureHistory } from "@archcontext/local-runtime/model-store-yaml";
+import { REQUIRED_CODEGRAPH_PACKAGE, REQUIRED_CODEGRAPH_VERSION } from "@archcontext/local-runtime/builtin-code-facts";
 import {
   codeUnitCompare,
   createUsage,
@@ -200,15 +200,14 @@ function runCapture(inputRef: string, outPath: string): void {
     const scale = loadCapabilitySourceScaleSignals(archiveRoot, model, sourceFiles);
     const footprints = loadCapabilitySourceFootprints(archiveRoot, model, sourceFiles);
     const sourceDigest = architectureDocumentationSourceTreeDigest(archiveRoot, model, sourceFiles);
-    const codeGraph = productVersionManifest().runtime.codeGraph;
     const provenance = architectureDocumentationProjectionProvenance({
       sourceTreeDigest: sourceDigest,
       modelDigest: digestJson(model as unknown as Json),
       rendererVersion: ARCHITECTURE_DOCS_RENDERER_VERSION,
       layoutVersion: ARCHITECTURE_DOCS_LAYOUT_VERSION,
       generatedFrom: {
-        codeGraphPackage: codeGraph.packageName,
-        codeGraphVersion: codeGraph.requiredVersion
+        codeGraphPackage: REQUIRED_CODEGRAPH_PACKAGE,
+        codeGraphVersion: REQUIRED_CODEGRAPH_VERSION
       }
     });
 

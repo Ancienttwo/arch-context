@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { ARCHCONTEXT_CODE_FACTS_EXTRACTION_VERSION } from "@archcontext/contracts";
 import { execFileSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
@@ -24,6 +25,8 @@ describe("ADR-0059 Slice S2 web-tree-sitter multi-language extractor", () => {
       expect([...vocab]).toEqual([...new Set(vocab)].sort());
     }
     expect(EXTRACTION_VERSION).toBe(2);
+    // #676: the product version manifest reports the extraction version; bump both together.
+    expect(EXTRACTION_VERSION).toBe(ARCHCONTEXT_CODE_FACTS_EXTRACTION_VERSION);
     expect(Object.keys(PINNED_WASM_ARTIFACT_DIGESTS).sort()).toEqual([
       "tree-sitter-go.wasm",
       "tree-sitter-javascript.wasm",

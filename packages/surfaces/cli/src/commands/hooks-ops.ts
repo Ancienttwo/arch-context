@@ -221,7 +221,6 @@ export async function doctorReport(cwd: string, args: string[] = []) {
       checkUpdates: args.includes("--check-updates") || process.env[UPDATE_CHECK_ENV] === "1"
     }),
     paths,
-    codeGraph: product.runtime.codeGraph,
     codeFacts,
     manifest: doctorManifest(("root" in git && git.root) || cwd),
     git,

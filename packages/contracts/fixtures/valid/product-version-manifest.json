@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "archcontext.product-version-manifest/v1",
+  "schemaVersion": "archcontext.product-version-manifest/v2",
   "product": {
     "name": "archctx",
     "version": "0.18.6",
@@ -32,10 +32,13 @@
       "protocol": "http-loopback"
     },
     "sqliteMigrations": "0001_runtime_state..0012_explorer_projection_index",
-    "codeGraph": {
-      "packageName": "@colbymchenry/codegraph",
-      "requiredVersion": "1.6.4",
-      "adapter": "codegraph-cli"
+    "codeFacts": {
+      "provider": "builtin",
+      "extractionVersion": 2,
+      "grammars": {
+        "packageName": "@vscode/tree-sitter-wasm",
+        "version": "0.3.1"
+      }
     }
   }
 }

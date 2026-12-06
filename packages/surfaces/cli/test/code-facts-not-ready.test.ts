@@ -88,7 +88,7 @@ test.each(["complete", "prepare", "prepare-empty-budget", "complete-subdirectory
       : await runCli(command.startsWith("prepare") ? "prepare" : "complete",
         command === "prepare-empty-budget" ? ["--task", "Inspect readiness", "--max-items", "0"] : command.startsWith("prepare") ? ["--task", "Inspect readiness"] : [], cwd, { runtimeClient: daemon });
     expect(result).toMatchObject({ ok: false, error: {
-      code: "AC_CODE_FACTS_NOT_READY", reasonCode: "code-facts-not-ready", retryable: false, action: "codegraph-index",
+      code: "AC_CODE_FACTS_NOT_READY", reasonCode: "code-facts-not-ready", retryable: false, action: "rebuild-code-facts",
       details: { issues: "issues" in doctor ? doctor.issues : [] }
     } });
     expect(failureIssues("error" in result ? result.error : undefined)).toEqual([]);
@@ -124,8 +124,8 @@ test("checkpoint accepts pending edits without sync but still refuses an incompa
     const mixedDoctor = inspectBuiltinRepositoryCodeFacts(input.root);
     expect("issues" in mixedDoctor && mixedDoctor.issues.map(issue => issue.code)).toEqual(["version-mismatch", "pending-source-changes"]);
     expect(runArchitectureDebtCommand(input.root)).toMatchObject({ ok: false, error: {
-      code: "AC_CODE_FACTS_NOT_READY", action: "codegraph-index",
-      details: { issues: [{ code: "version-mismatch", message: "CodeGraph repository status version mismatch" }] }
+      code: "AC_CODE_FACTS_NOT_READY", action: "rebuild-code-facts",
+      details: { issues: [{ code: "version-mismatch", message: "Code facts store engine version mismatch" }] }
     } });
   } finally { input.cleanup(); }
 });
@@ -191,7 +191,7 @@ test("projection snapshot preparation refuses an indexing version-mismatched ind
     try { prepareBuiltinArchitectureDocumentationProjectionSnapshot(input.root, loadNativeModelFromArchContext(input.root)); }
     catch (error) { failure = error; }
     expect(failure).toMatchObject({
-      code: "AC_CODE_FACTS_NOT_READY", reasonCode: "code-facts-not-ready", retryable: false, action: "codegraph-index",
+      code: "AC_CODE_FACTS_NOT_READY", reasonCode: "code-facts-not-ready", retryable: false, action: "rebuild-code-facts",
       details: { issues: "issues" in doctor ? doctor.issues : [] }
     });
     expect(failureIssues((failure as { failure?: any })?.failure)).toEqual([]);
@@ -212,7 +212,7 @@ test("CLI projection run check classifies an incomplete index instead of failing
     expect(issueCodes).toContain("index-incomplete");
     const result = await runCli("projection", ["run", "--request-json", JSON.stringify(projectionCheckRequest(input.root, "projection_request.code_facts_not_ready"))], input.root);
     expect(result).toMatchObject({ ok: false, error: {
-      code: "AC_CODE_FACTS_NOT_READY", reasonCode: "code-facts-not-ready", retryable: false, action: "codegraph-index",
+      code: "AC_CODE_FACTS_NOT_READY", reasonCode: "code-facts-not-ready", retryable: false, action: "rebuild-code-facts",
       details: { issues: "issues" in doctor ? doctor.issues.filter(issue => issue.code !== "pending-source-changes") : [] }
     } });
     expect((result as { error?: { code?: string } }).error?.code).not.toBe("AC_UNCLASSIFIED_FAILURE");

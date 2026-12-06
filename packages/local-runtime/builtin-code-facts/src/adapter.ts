@@ -81,7 +81,7 @@ function builtinNotReadyError(
     "AC_CODE_FACTS_NOT_READY",
     "code-facts-not-ready",
     { issues: [{ code, message: CODE_FACTS_ISSUE_MESSAGES[code] }] },
-    { action: "codegraph-index", retryable: true }
+    { action: "rebuild-code-facts", retryable: true }
   );
 }
 
