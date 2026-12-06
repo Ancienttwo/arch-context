@@ -30,7 +30,8 @@ import type {
   CapabilitySourceFootprint
 } from "@archcontext/core/projection-engine";
 
-export const CODEGRAPH_IMPORT_NODE_READ_LIMIT = 10_000;
+/** Default cap on the import-statement observations `builtinRepositoryImportPairs` keeps (#585). */
+export const CODEGRAPH_IMPORT_NODE_READ_LIMIT = 64_000;
 /**
  * Frozen compatibility tokens (#676). CodeGraph is retired (ADR-0059), but these values still appear
  * in contracts that outlive it: committed projection manifests and results record them as

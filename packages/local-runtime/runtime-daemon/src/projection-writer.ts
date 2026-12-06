@@ -356,7 +356,7 @@ async function runLockedProjectionPublish(input: LockedRunInput): Promise<Locked
         const failure = envelopeFailure(applied, "projection-apply-failed");
         if (failure.code === "AC_CODE_FACTS_UNAVAILABLE") {
           throw new ProjectionWriterFailure(failure.code, failure.reasonCode,
-            `${failure.message}; the writer never initializes CodeGraph itself: run \`codegraph init ${paths.worktree}\` once, then publish again`, failure.details, failure.recovery);
+            `${failure.message}; the writer never initializes code facts itself: run \`archctx index seed\` in \`${paths.worktree}\` once, then publish again`, failure.details, failure.recovery);
         }
         throw failure;
       }

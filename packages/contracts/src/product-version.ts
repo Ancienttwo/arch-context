@@ -10,7 +10,7 @@ import {
 } from "./schema-kit";
 
 export const ARCHCONTEXT_PRODUCT_NAME = "archctx" as const;
-export const ARCHCONTEXT_PRODUCT_VERSION = "0.19.0" as const;
+export const ARCHCONTEXT_PRODUCT_VERSION = "0.19.1" as const;
 export const ARCHCONTEXT_PACKAGE_MANAGER = "bun@1.4.4" as const;
 export const ARCHCONTEXT_NODE_RANGE = ">=22.22 <27" as const;
 export const LOCAL_RUNTIME_RPC_SCHEMA_VERSION = "archcontext.runtime-rpc/v2" as const;
@@ -21,7 +21,7 @@ export const PRODUCT_VERSION_MANIFEST_SCHEMA_VERSION = "archcontext.product-vers
  * `EXTRACTION_VERSION` and `grammarVersion` the pinned `@vscode/tree-sitter-wasm` dependency;
  * `local-runtime` tests keep both in step.
  */
-export const ARCHCONTEXT_CODE_FACTS_EXTRACTION_VERSION = 2 as const;
+export const ARCHCONTEXT_CODE_FACTS_EXTRACTION_VERSION = 3 as const;
 export const ARCHCONTEXT_CODE_FACTS_GRAMMAR_PACKAGE = "@vscode/tree-sitter-wasm" as const;
 export const ARCHCONTEXT_CODE_FACTS_GRAMMAR_VERSION = "0.3.1" as const;
 

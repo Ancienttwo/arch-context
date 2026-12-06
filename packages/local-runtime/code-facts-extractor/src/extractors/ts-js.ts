@@ -93,13 +93,225 @@ const TS_DECLARATION_NODE_TYPES = new Set([
   "module"
 ]);
 
+const FUNCTION_VALUE_NODE_TYPES = new Set([
+  "arrow_function",
+  "function_expression",
+  "function",
+  "generator_function"
+]);
+
+const STRUCTURAL_UTILITY_TYPES = new Set([
+  "Readonly",
+  "Partial",
+  "Required",
+  "Pick",
+  "Omit",
+  "NonNullable"
+]);
+
+const NULLISH_TYPE_NAMES = new Set(["null", "undefined", "void", "never"]);
+
+interface ReceiverScope {
+  readonly parent: ReceiverScope | null;
+  readonly bindings: Map<string, readonly string[]>;
+}
+
+function isFunctionValueNode(node: SyntaxNode | null): node is SyntaxNode {
+  return node !== null && FUNCTION_VALUE_NODE_TYPES.has(node.type);
+}
+
+function createReceiverScope(parent: ReceiverScope | null): ReceiverScope {
+  return { parent, bindings: new Map() };
+}
+
+function lookupReceiverTypes(scope: ReceiverScope, name: string): readonly string[] | undefined {
+  let cur: ReceiverScope | null = scope;
+  while (cur) {
+    if (cur.bindings.has(name)) return cur.bindings.get(name);
+    cur = cur.parent;
+  }
+  return undefined;
+}
+
+function unwrapExpressionNode(node: SyntaxNode | null): SyntaxNode | null {
+  let cur = node;
+  while (cur && (cur.type === "parenthesized_expression" || cur.type === "non_null_expression")) {
+    cur = cur.namedChildren[0] ?? null;
+  }
+  return cur;
+}
+
+function extractReceiverTypeNames(typeNode: SyntaxNode | null): string[] {
+  if (!typeNode) return [];
+  if (
+    typeNode.type === "type_annotation" ||
+    typeNode.type === "parenthesized_type" ||
+    typeNode.type === "readonly_type"
+  ) {
+    return extractReceiverTypeNames(typeNode.namedChildren[0] ?? null);
+  }
+  if (typeNode.type === "type_identifier") {
+    return [typeNode.text];
+  }
+  if (typeNode.type === "generic_type") {
+    const nameNode = typeNode.childForFieldName("name");
+    if (!nameNode || nameNode.type !== "type_identifier") return [];
+    if (STRUCTURAL_UTILITY_TYPES.has(nameNode.text)) {
+      const typeArgs = typeNode.childForFieldName("type_arguments");
+      const firstArg = typeArgs?.namedChildren[0] ?? null;
+      return extractReceiverTypeNames(firstArg);
+    }
+    return [nameNode.text];
+  }
+  if (typeNode.type === "intersection_type") {
+    const out: string[] = [];
+    for (const child of typeNode.namedChildren) {
+      for (const name of extractReceiverTypeNames(child)) {
+        if (!out.includes(name)) out.push(name);
+      }
+    }
+    return out;
+  }
+  if (typeNode.type === "union_type") {
+    const out: string[] = [];
+    for (const child of typeNode.namedChildren) {
+      if (
+        (child.type === "predefined_type" || child.type === "literal_type") &&
+        NULLISH_TYPE_NAMES.has(child.text.trim())
+      ) {
+        continue;
+      }
+      for (const name of extractReceiverTypeNames(child)) {
+        if (!out.includes(name)) out.push(name);
+      }
+    }
+    return out;
+  }
+  return [];
+}
+
+function expandTypeAliases(
+  names: readonly string[],
+  aliasMap: ReadonlyMap<string, readonly string[]>,
+  maxDepth = 8
+): string[] {
+  const out: string[] = [];
+  const visit = (name: string, depth: number, visited: ReadonlySet<string>): void => {
+    const targets = aliasMap.get(name);
+    if (targets && targets.length > 0 && depth < maxDepth && !visited.has(name)) {
+      const nextVisited = new Set(visited);
+      nextVisited.add(name);
+      for (const target of targets) {
+        visit(target, depth + 1, nextVisited);
+      }
+      return;
+    }
+    if (!out.includes(name)) out.push(name);
+  };
+  for (const name of names) {
+    visit(name, 0, new Set());
+  }
+  return out;
+}
+
+function collectTypeAliasTargets(root: SyntaxNode): Map<string, readonly string[]> {
+  const aliasMap = new Map<string, readonly string[]>();
+  const walk = (node: SyntaxNode): void => {
+    if (node.type === "type_alias_declaration") {
+      const nameNode = node.childForFieldName("name");
+      const valueNode = node.childForFieldName("value");
+      if (nameNode && valueNode) {
+        const targets = extractReceiverTypeNames(valueNode);
+        if (targets.length > 0) aliasMap.set(nameNode.text, targets);
+      }
+      return;
+    }
+    if (
+      node.type === "program" ||
+      node.type === "export_statement" ||
+      node.type === "internal_module" ||
+      node.type === "module" ||
+      (node.type === "statement_block" &&
+        (node.parent?.type === "internal_module" || node.parent?.type === "module"))
+    ) {
+      for (const child of node.namedChildren) walk(child);
+    }
+  };
+  walk(root);
+  return aliasMap;
+}
+
 export function extractTsJsFacts(root: SyntaxNode): RawExtractedTreeFacts {
   const collector = new FactCollector();
   const deferredLocalExports: string[] = [];
   const declNameSpanKeys = new Set<string>();
+  const typeAliasTargets = collectTypeAliasTargets(root);
 
   const spanKey = (n: SyntaxNode) =>
     `${n.startPosition.row}:${n.startPosition.column}:${n.endPosition.row}:${n.endPosition.column}`;
+
+  function bindFunctionParameters(fnNode: SyntaxNode, scope: ReceiverScope): void {
+    const singleParam = fnNode.childForFieldName("parameter");
+    if (singleParam) {
+      const bound = new Set<string>();
+      collectPatternIdentifiers(singleParam, bound);
+      for (const name of bound) scope.bindings.set(name, []);
+    }
+    const params = fnNode.childForFieldName("parameters");
+    if (!params) return;
+    for (const param of params.namedChildren) {
+      if (param.type === "required_parameter" || param.type === "optional_parameter") {
+        const pattern = param.childForFieldName("pattern") ?? param.namedChildren[0] ?? null;
+        if (pattern?.type === "identifier") {
+          const typeNode = param.childForFieldName("type");
+          const types = typeNode
+            ? expandTypeAliases(extractReceiverTypeNames(typeNode), typeAliasTargets)
+            : [];
+          scope.bindings.set(pattern.text, types);
+        } else {
+          const bound = new Set<string>();
+          collectPatternIdentifiers(pattern, bound);
+          for (const name of bound) scope.bindings.set(name, []);
+        }
+      } else {
+        const bound = new Set<string>();
+        collectPatternIdentifiers(param, bound);
+        for (const name of bound) scope.bindings.set(name, []);
+      }
+    }
+  }
+
+  function inferValueReceiverTypes(valueNode: SyntaxNode | null, scope: ReceiverScope): string[] {
+    const unwrapped = unwrapExpressionNode(valueNode);
+    if (!unwrapped) return [];
+    if (unwrapped.type === "new_expression") {
+      const ctor = unwrapped.childForFieldName("constructor");
+      if (ctor?.type === "identifier") {
+        return expandTypeAliases([ctor.text], typeAliasTargets);
+      }
+      return [];
+    }
+    if (unwrapped.type === "as_expression" || unwrapped.type === "satisfies_expression") {
+      const typeNode = unwrapped.childForFieldName("type") ?? unwrapped.namedChildren[1] ?? null;
+      return expandTypeAliases(extractReceiverTypeNames(typeNode), typeAliasTargets);
+    }
+    if (unwrapped.type === "identifier") {
+      return [...(lookupReceiverTypes(scope, unwrapped.text) ?? [])];
+    }
+    if (unwrapped.type === "object") {
+      const out: string[] = [];
+      for (const child of unwrapped.namedChildren) {
+        if (child.type !== "spread_element") continue;
+        const expr = unwrapExpressionNode(child.namedChildren[0] ?? null);
+        if (expr?.type !== "identifier") continue;
+        for (const typeName of lookupReceiverTypes(scope, expr.text) ?? []) {
+          if (!out.includes(typeName)) out.push(typeName);
+        }
+      }
+      return out;
+    }
+    return [];
+  }
 
   function qualify(parentOrd: number | null, name: string): string {
     if (parentOrd === null) return name;
@@ -172,7 +384,11 @@ export function extractTsJsFacts(root: SyntaxNode): RawExtractedTreeFacts {
     }
   }
 
-  function extractExportStatement(stmt: SyntaxNode, parentDeclOrd: number | null): void {
+  function extractExportStatement(
+    stmt: SyntaxNode,
+    parentDeclOrd: number | null,
+    scope: ReceiverScope
+  ): void {
     const sourceNode = stmt.childForFieldName("source");
     const line = stmt.startPosition.row + 1;
     const isStmtTypeOnly = /^export\s+type\b/.test(stmt.text.trimStart());
@@ -236,31 +452,51 @@ export function extractTsJsFacts(root: SyntaxNode): RawExtractedTreeFacts {
 
     const decl = stmt.childForFieldName("declaration") ?? stmt.childForFieldName("value");
     if (decl) {
-      visitNode(decl, parentDeclOrd, true, true);
+      visitNode(decl, parentDeclOrd, true, true, scope);
     }
   }
 
   function visitVariableDeclarations(
     node: SyntaxNode,
     parentDeclOrd: number | null,
-    isExported: boolean
+    isExported: boolean,
+    onlyFunctions: boolean,
+    scope: ReceiverScope
   ): void {
     const isConst = node.text.trimStart().startsWith("const ");
     const declarators = node.namedChildren.filter((c) => c.type === "variable_declarator");
     for (const declarator of declarators) {
       const nameNode = declarator.childForFieldName("name");
+      const typeAnnotation = declarator.childForFieldName("type");
       const valueNode = declarator.childForFieldName("value");
       if (!nameNode || nameNode.type !== "identifier") {
-        if (valueNode) visitNode(valueNode, parentDeclOrd, false, false);
+        if (nameNode) {
+          const bound = new Set<string>();
+          collectPatternIdentifiers(nameNode, bound);
+          for (const boundName of bound) scope.bindings.set(boundName, []);
+        }
+        for (const child of declarator.namedChildren) {
+          visitNode(child, parentDeclOrd, false, false, scope);
+        }
         continue;
       }
+
+      const inferredTypes = typeAnnotation
+        ? expandTypeAliases(extractReceiverTypeNames(typeAnnotation), typeAliasTargets)
+        : inferValueReceiverTypes(valueNode, scope);
+      // Always record the binding (including empty `[]`) so inner untyped locals shadow outer typed ones.
+      scope.bindings.set(nameNode.text, inferredTypes);
+
+      const isFuncValue = isFunctionValueNode(valueNode);
+      if (onlyFunctions && !isFuncValue) {
+        for (const child of declarator.namedChildren) {
+          if (sameSyntaxNode(nameNode, child)) continue;
+          visitNode(child, parentDeclOrd, false, false, scope);
+        }
+        continue;
+      }
+
       declNameSpanKeys.add(spanKey(nameNode));
-      const isFuncValue =
-        valueNode !== null &&
-        (valueNode.type === "arrow_function" ||
-          valueNode.type === "function_expression" ||
-          valueNode.type === "function" ||
-          valueNode.type === "generator_function");
       const kind: CodeFactsDeclarationKindV1 = isFuncValue
         ? "function"
         : isConst
@@ -273,11 +509,10 @@ export function extractTsJsFacts(root: SyntaxNode): RawExtractedTreeFacts {
         qualifiedName: qualify(parentDeclOrd, nameNode.text),
         kind,
         node: spanTarget,
-        isExported
+        isExported: onlyFunctions ? false : isExported
       });
-      const typeAnnotation = declarator.childForFieldName("type");
-      if (typeAnnotation) visitNode(typeAnnotation, ord, false, false);
-      if (valueNode) visitNode(valueNode, ord, false, false);
+      if (typeAnnotation) visitNode(typeAnnotation, ord, false, false, scope);
+      if (valueNode) visitNode(valueNode, ord, false, false, scope);
     }
   }
 
@@ -285,7 +520,8 @@ export function extractTsJsFacts(root: SyntaxNode): RawExtractedTreeFacts {
     node: SyntaxNode,
     enclosingDeclOrd: number | null,
     isExported: boolean,
-    allowVarDecl: boolean
+    allowVarDecl: boolean,
+    scope: ReceiverScope
   ): void {
     switch (node.type) {
       case "import_statement":
@@ -293,16 +529,13 @@ export function extractTsJsFacts(root: SyntaxNode): RawExtractedTreeFacts {
         return;
 
       case "export_statement":
-        extractExportStatement(node, enclosingDeclOrd);
+        extractExportStatement(node, enclosingDeclOrd, scope);
         return;
 
       case "lexical_declaration":
       case "variable_declaration":
-        if (allowVarDecl) {
-          visitVariableDeclarations(node, enclosingDeclOrd, isExported);
-          return;
-        }
-        break;
+        visitVariableDeclarations(node, enclosingDeclOrd, isExported, !allowVarDecl, scope);
+        return;
 
       case "function_declaration":
       case "generator_function_declaration":
@@ -338,9 +571,11 @@ export function extractTsJsFacts(root: SyntaxNode): RawExtractedTreeFacts {
             isExported
           });
           const childAllowsVars = kind === "namespace";
+          const childScope = kind === "function" ? createReceiverScope(scope) : scope;
+          if (kind === "function") bindFunctionParameters(node, childScope);
           for (const child of node.namedChildren) {
             if (child === nameNode) continue;
-            visitNode(child, ord, false, childAllowsVars);
+            visitNode(child, ord, false, childAllowsVars, childScope);
           }
           return;
         }
@@ -348,6 +583,7 @@ export function extractTsJsFacts(root: SyntaxNode): RawExtractedTreeFacts {
       }
 
       case "method_definition":
+      case "method_signature":
       case "abstract_method_signature": {
         const nameNode = node.childForFieldName("name");
         if (nameNode) {
@@ -360,13 +596,90 @@ export function extractTsJsFacts(root: SyntaxNode): RawExtractedTreeFacts {
             node,
             isExported: false
           });
+          const childScope = node.type === "method_definition" ? createReceiverScope(scope) : scope;
+          if (node.type === "method_definition") bindFunctionParameters(node, childScope);
           for (const child of node.namedChildren) {
             if (child === nameNode) continue;
-            visitNode(child, ord, false, false);
+            visitNode(child, ord, false, false, childScope);
           }
           return;
         }
         break;
+      }
+
+      case "pair": {
+        const keyNode = node.childForFieldName("key");
+        const valueNode = node.childForFieldName("value");
+        if (
+          keyNode &&
+          (keyNode.type === "property_identifier" || keyNode.type === "identifier") &&
+          isFunctionValueNode(valueNode)
+        ) {
+          declNameSpanKeys.add(spanKey(keyNode));
+          const ord = collector.addDeclaration({
+            parentDeclOrd: enclosingDeclOrd,
+            name: keyNode.text,
+            qualifiedName: qualify(enclosingDeclOrd, keyNode.text),
+            kind: "method",
+            node,
+            isExported: false
+          });
+          visitNode(valueNode, ord, false, false, scope);
+          return;
+        }
+        break;
+      }
+
+      case "public_field_definition":
+      case "field_definition": {
+        const nameNode = node.childForFieldName("name");
+        const valueNode = node.childForFieldName("value");
+        if (
+          nameNode &&
+          (nameNode.type === "property_identifier" || nameNode.type === "identifier") &&
+          isFunctionValueNode(valueNode)
+        ) {
+          declNameSpanKeys.add(spanKey(nameNode));
+          const ord = collector.addDeclaration({
+            parentDeclOrd: enclosingDeclOrd,
+            name: nameNode.text,
+            qualifiedName: qualify(enclosingDeclOrd, nameNode.text),
+            kind: "method",
+            node,
+            isExported: false
+          });
+          const typeAnnotation = node.childForFieldName("type");
+          if (typeAnnotation) visitNode(typeAnnotation, ord, false, false, scope);
+          visitNode(valueNode, ord, false, false, scope);
+          return;
+        }
+        break;
+      }
+
+      case "arrow_function":
+      case "function_expression":
+      case "function":
+      case "generator_function": {
+        const fnScope = createReceiverScope(scope);
+        bindFunctionParameters(node, fnScope);
+        for (const child of node.namedChildren) {
+          visitNode(child, enclosingDeclOrd, false, false, fnScope);
+        }
+        return;
+      }
+
+      case "catch_clause": {
+        const catchScope = createReceiverScope(scope);
+        const param = node.childForFieldName("parameter");
+        if (param) {
+          const bound = new Set<string>();
+          collectPatternIdentifiers(param, bound);
+          for (const name of bound) catchScope.bindings.set(name, []);
+        }
+        for (const child of node.namedChildren) {
+          visitNode(child, enclosingDeclOrd, false, false, catchScope);
+        }
+        return;
       }
 
       case "call_expression": {
@@ -412,18 +725,33 @@ export function extractTsJsFacts(root: SyntaxNode): RawExtractedTreeFacts {
             const obj = fnNode.childForFieldName("object");
             const prop = fnNode.childForFieldName("property");
             if (prop) {
-              const receiver =
-                obj && (obj.type === "identifier" || obj.type === "this" || obj.type === "super")
-                  ? obj.text
-                  : null;
-              collector.addOccurrence({
-                enclosingDeclOrd,
-                calleeName: prop.text,
-                receiverName: receiver,
-                kind: "calls",
-                line: prop.startPosition.row + 1,
-                col: prop.startPosition.column
-              });
+              const boundReceivers =
+                obj && obj.type === "identifier" ? lookupReceiverTypes(scope, obj.text) : undefined;
+              if (boundReceivers && boundReceivers.length > 0) {
+                for (const typeName of boundReceivers) {
+                  collector.addOccurrence({
+                    enclosingDeclOrd,
+                    calleeName: prop.text,
+                    receiverName: typeName,
+                    kind: "calls",
+                    line: prop.startPosition.row + 1,
+                    col: prop.startPosition.column
+                  });
+                }
+              } else {
+                const receiver =
+                  obj && (obj.type === "identifier" || obj.type === "this" || obj.type === "super")
+                    ? obj.text
+                    : null;
+                collector.addOccurrence({
+                  enclosingDeclOrd,
+                  calleeName: prop.text,
+                  receiverName: receiver,
+                  kind: "calls",
+                  line: prop.startPosition.row + 1,
+                  col: prop.startPosition.column
+                });
+              }
             }
           }
         }
@@ -550,14 +878,16 @@ export function extractTsJsFacts(root: SyntaxNode): RawExtractedTreeFacts {
       node.parent !== null &&
       (node.parent.type === "internal_module" || node.parent.type === "module");
     const nextAllowVars = node === root || isNamespaceBody;
+    const childScope =
+      node.type === "statement_block" && !isNamespaceBody ? createReceiverScope(scope) : scope;
 
     for (const child of node.namedChildren) {
       const childTopDecl = nextAllowVars && TS_DECLARATION_NODE_TYPES.has(child.type);
-      visitNode(child, enclosingDeclOrd, false, nextAllowVars && !childTopDecl);
+      visitNode(child, enclosingDeclOrd, false, nextAllowVars && !childTopDecl, childScope);
     }
   }
 
-  visitNode(root, null, false, true);
+  visitNode(root, null, false, true, createReceiverScope(null));
   for (const exportedName of deferredLocalExports) {
     collector.markExportedByName(exportedName);
   }

@@ -11,6 +11,7 @@ import {
   ARCHCONTEXT_CODE_FACTS_PROVIDER_ENV,
   BUILTIN_CODE_FACTS_VERSION,
   BuiltinCodeFactsAdapter,
+  CODEGRAPH_IMPORT_NODE_READ_LIMIT,
   builtinRepositoryImportPairs,
   loadBuiltinCapabilityProjectionInputs,
   openBuiltinSymbolReader,
@@ -595,6 +596,184 @@ describe("ADR-0059 Slice S3 builtin code-facts overlay, L2 graph & CodeFactsPort
       expect(retiredCodeFactsProviderWarnings(root, { [ARCHCONTEXT_CODE_FACTS_PROVIDER_ENV]: "builtin" })).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("deduplicates multi-binding import statements before enforcing CODEGRAPH_IMPORT_NODE_READ_LIMIT", async () => {
+    expect(CODEGRAPH_IMPORT_NODE_READ_LIMIT).toBe(64_000);
+    await preloadCodeFactsGrammars();
+    const scratch = mkdtempSync(join(tmpdir(), "builtin-import-dedup-"));
+    const repo = join(scratch, "repo");
+    const dbPath = join(scratch, "code-facts.sqlite");
+    try {
+      writeFiles(repo, {
+        "src/dep.ts": "export const a = 1; export const b = 2; export const c = 3; export const d = 4;\n",
+        "src/app.ts": 'import { a, b, c, d } from "./dep";\nexport const sum = a + b + c + d;\n'
+      });
+      git(repo, "init", "-q");
+      git(repo, "add", ".");
+      git(repo, "commit", "-q", "-m", "init");
+      await syncBuiltinTreeFacts(repo, { databasePath: dbPath });
+
+      const pop = builtinRepositoryImportPairs(repo, 2, "sha256:test", ["src/dep.ts", "src/app.ts"], {
+        databasePath: dbPath
+      });
+      expect(pop.availability).toBe("ready");
+      expect(pop.importNodeCount).toBe(1);
+      expect(pop.importNodeLimitExceeded).toBe(false);
+      expect(pop.pairs).toEqual([{ from: "src/app.ts", specifier: "./dep", to: "src/dep.ts", line: 1 }]);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("resolves nested closures, object-literal arrow methods, factory descendants, and typed/constructed receivers", async () => {
+    await preloadCodeFactsGrammars();
+    const scratch = mkdtempSync(join(tmpdir(), "builtin-l2-0191-"));
+    const repo = join(scratch, "repo");
+    const dbPath = join(scratch, "code-facts.sqlite");
+    try {
+      writeFiles(repo, {
+        "src/sink.ts": [
+          "export function appendLog(): void {}",
+          "export function prepareInbox(): void {}",
+          "export function parseReq(): void {}"
+        ].join("\n") + "\n",
+        "src/model-reader.ts": "export class ModelReader { list(): string[] { return []; } }\n",
+        "src/runner-port.ts": [
+          "export interface ReviewerRunner {",
+          "  settleCompanion(): string;",
+          "  recoverCompanions(): void;",
+          "}"
+        ].join("\n") + "\n",
+        "src/loop.ts": [
+          "export function startLoop() {",
+          "  const gap = () => 1;",
+          "  const settle = () => 2;",
+          "  const cycle = () => {",
+          "    const current = () => true;",
+          "    return current() ? gap() + settle() : 0;",
+          "  };",
+          "  return cycle;",
+          "}"
+        ].join("\n") + "\n",
+        "src/server.ts": [
+          'import { parseReq } from "./sink";',
+          "export function startServer() {",
+          "  const handleRequest = () => parseReq();",
+          "  return handleRequest;",
+          "}"
+        ].join("\n") + "\n",
+        "src/runner.ts": [
+          'import { prepareInbox } from "./sink";',
+          "export const taskRunner = {",
+          "  send: () => prepareInbox()",
+          "};"
+        ].join("\n") + "\n",
+        "src/telemetry.ts": [
+          'import { appendLog } from "./sink";',
+          "export function createTelemetry() {",
+          "  return {",
+          "    finalize() {",
+          "      appendLog();",
+          "    }",
+          "  };",
+          "}"
+        ].join("\n") + "\n",
+        "src/review.ts": [
+          'import { ModelReader } from "./model-reader";',
+          'import type { ReviewerRunner } from "./runner-port";',
+          "const defaults = { tag: () => 1 };",
+          "export type ReviewEffects = ReviewerRunner & Partial<typeof defaults>;",
+          "export function readModel() {",
+          "  const reader = new ModelReader();",
+          "  return reader.list();",
+          "}",
+          "export function runRound(effects: ReviewEffects) {",
+          "  const client = { ...defaults, ...effects };",
+          "  client.recoverCompanions();",
+          "  const commitInbox = () => client.settleCompanion();",
+          "  return commitInbox();",
+          "}"
+        ].join("\n") + "\n"
+      });
+      git(repo, "init", "-q");
+      git(repo, "add", ".");
+      git(repo, "commit", "-q", "-m", "init");
+      await syncBuiltinTreeFacts(repo, { databasePath: dbPath });
+
+      // 1. Nested sibling calls (`startLoop.cycle` -> `gap`, `settle`; `current` is contained inside `cycle`)
+      const opened = openBuiltinSymbolReader(repo, { databasePath: dbPath });
+      expect(opened.availability).toBe("ready");
+      if (opened.availability === "ready") {
+        try {
+          const decls = opened.reader.indexedDeclarations("src/loop.ts", readFileSync(join(repo, "src/loop.ts"))) ?? [];
+          const cycle = decls.find((d) => d.qualifiedName === "startLoop.cycle")!;
+          expect(cycle).toBeDefined();
+          const contained = opened.reader.contained([cycle.id]).get(cycle.id)!;
+          const bodyIds = [cycle.id, ...contained];
+          const callees = [...new Set(
+            bodyIds.flatMap((id) => (opened.reader.callees([id]).get(id) ?? []).map((c) => c.qualifiedName))
+          )].filter((q) => q !== "startLoop.cycle.current").sort();
+          expect(callees).toEqual(["startLoop.gap", "startLoop.settle"]);
+        } finally {
+          opened.reader.close();
+        }
+      }
+
+      // 2. All 5 flow selector patterns prove cleanly
+      const projInputs = loadBuiltinCapabilityProjectionInputs(
+        repo,
+        {
+          nodes: [
+            {
+              schemaVersion: "archcontext.node/v2",
+              id: "capability.demo",
+              kind: "capability",
+              name: "Demo",
+              status: "active",
+              summary: "Verify all 0.19.1 selector patterns",
+              source: {
+                entrypoints: [
+                  {
+                    id: "ep.server",
+                    path: "src/server.ts",
+                    symbols: [{ name: "handleRequest", sinks: [{ id: "s.parse", path: "src/sink.ts", symbol: "parseReq" }] }]
+                  },
+                  {
+                    id: "ep.runner",
+                    path: "src/runner.ts",
+                    symbols: [{ name: "send", sinks: [{ id: "s.inbox", path: "src/sink.ts", symbol: "prepareInbox" }] }]
+                  },
+                  {
+                    id: "ep.telemetry",
+                    path: "src/telemetry.ts",
+                    symbols: [{ name: "createTelemetry", sinks: [{ id: "s.log", path: "src/sink.ts", symbol: "appendLog" }] }]
+                  },
+                  {
+                    id: "ep.review",
+                    path: "src/review.ts",
+                    symbols: [
+                      { name: "readModel", sinks: [{ id: "s.list", path: "src/model-reader.ts", symbol: "list" }] },
+                      { name: "runRound", sinks: [{ id: "s.recover", path: "src/runner-port.ts", symbol: "recoverCompanions" }] },
+                      { name: "commitInbox", sinks: [{ id: "s.settle", path: "src/runner-port.ts", symbol: "settleCompanion" }] }
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          relations: []
+        },
+        { importGraphs: false, databasePath: dbPath }
+      );
+      expect(projInputs.selectorEvidence).toHaveLength(6);
+      for (const ev of projInputs.selectorEvidence) {
+        expect(ev.matched, `${ev.sourcePath}#${ev.sourceSymbol} -> ${ev.sinkPath}#${ev.sinkSymbol}`).toBe(true);
+        expect(ev.ambiguous, `${ev.sourcePath}#${ev.sourceSymbol}`).toBe(false);
+      }
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
     }
   });
 });

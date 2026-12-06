@@ -1498,7 +1498,7 @@ describe("code facts error catalog", () => {
       code: "AC_CODE_FACTS_UNAVAILABLE",
       severity: "error",
       retryable: true,
-      action: "codegraph-init"
+      action: "rebuild-code-facts"
     });
   });
 });

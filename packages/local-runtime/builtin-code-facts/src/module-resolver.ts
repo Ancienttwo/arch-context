@@ -670,23 +670,54 @@ export function buildResolvedL2Graph(
       let resolvedTarget: ResolvedDeclarationNodeV1 | undefined;
 
       // 1. Intra-file resolution
-      if (
-        occ.receiverName === null ||
+      if (occ.receiverName === null) {
+        // Walk enclosing lexical scopes upward (`sourceDecl` -> ancestors -> file top-level) so
+        // nested closures resolve sibling helpers declared in their enclosing function before
+        // falling through to module imports, while preserving shadowing.
+        let scopeOrd: number | null = sourceDecl.declOrd;
+        const visitedScopes = new Set<number>();
+        while (true) {
+          const matches = fileDecls.filter(
+            (d) => d.parentDeclOrd === scopeOrd && d.name === occ.calleeName
+          );
+          if (matches.length === 1) {
+            resolvedTarget = matches[0];
+            break;
+          }
+          if (matches.length > 1 || scopeOrd === null) break;
+          if (visitedScopes.has(scopeOrd)) break;
+          visitedScopes.add(scopeOrd);
+          scopeOrd = declByOrd.get(scopeOrd)?.parentDeclOrd ?? null;
+        }
+      } else if (
         SELF_RECEIVERS.has(occ.receiverName) ||
         occ.receiverName === sourceDecl.rootSymbolKey
       ) {
-        if (occ.receiverName !== null) {
-          // Method/member on `this` / `self` / enclosing class or impl
-          const sameContainer = fileDecls.filter(
-            (d) => d.rootSymbolKey === sourceDecl.rootSymbolKey && d.name === occ.calleeName
+        // Method/member on `this` / `self` / enclosing class or impl
+        const sameContainer = fileDecls.filter(
+          (d) => d.rootSymbolKey === sourceDecl.rootSymbolKey && d.name === occ.calleeName
+        );
+        if (sameContainer.length === 1) resolvedTarget = sameContainer[0];
+      } else {
+        // Intra-file class/interface/namespace receiver (`const x = new LocalClass(); x.method()`)
+        const localOwners = fileDecls.filter(
+          (d) => d.parentDeclOrd === null && d.name === occ.receiverName
+        );
+        if (localOwners.length === 1) {
+          const owner = localOwners[0]!;
+          const directMembers = fileDecls.filter(
+            (d) => d.parentDeclOrd === owner.declOrd && d.name === occ.calleeName
           );
-          if (sameContainer.length === 1) resolvedTarget = sameContainer[0];
-        } else {
-          const topMatches = fileDecls.filter(
-            (d) => d.parentDeclOrd === null && d.name === occ.calleeName
-          );
-          if (topMatches.length === 1) {
-            resolvedTarget = topMatches[0];
+          if (directMembers.length === 1) {
+            resolvedTarget = directMembers[0];
+          } else if (directMembers.length === 0) {
+            const containerMembers = fileDecls.filter(
+              (d) =>
+                d.rootSymbolKey === owner.rootSymbolKey &&
+                d.name === occ.calleeName &&
+                d.declOrd !== owner.declOrd
+            );
+            if (containerMembers.length === 1) resolvedTarget = containerMembers[0];
           }
         }
       }
@@ -739,7 +770,7 @@ export function buildResolvedL2Graph(
           const targetPaths = resolveRustModuleTarget(moduleIndex, entry.path, occ.receiverName);
           resolvedTarget = lookupAcrossModuleTargets(targetPaths, occ.calleeName);
         } else {
-          // Also check if `receiverName` was imported directly as a class/struct/submodule
+          // Also check if `receiverName` was imported directly as a class/interface/struct/submodule
           const directRecv = directImportByLocal.get(occ.receiverName);
           if (directRecv && directRecv.length === 1) {
             const b = directRecv[0]!;
@@ -750,18 +781,40 @@ export function buildResolvedL2Graph(
               b.specifier,
               b.importedName
             );
-            // Either `b.importedName` is a submodule (Python `from pkg import sub; sub.fn()`) or an exported class/namespace with static method
-            const subHit = lookupAcrossModuleTargets(targetPaths, occ.calleeName);
-            if (subHit) {
-              resolvedTarget = subHit;
-            } else if (targetPaths.length === 1) {
-              const targetDecls = declarationsByPath.get(targetPaths[0]!) ?? [];
-              const staticMatches = targetDecls.filter(
-                (d) =>
-                  d.rootSymbolKey === b.importedName &&
-                  d.name === occ.calleeName
+            // First resolve the imported class/interface/namespace (following re-export barrels)
+            // and look up its member `occ.calleeName`.
+            const ownerDecl = lookupAcrossModuleTargets(targetPaths, b.importedName);
+            if (ownerDecl) {
+              const ownerFileDecls = declarationsByPath.get(ownerDecl.path) ?? [];
+              const directMembers = ownerFileDecls.filter(
+                (d) => d.parentDeclOrd === ownerDecl.declOrd && d.name === occ.calleeName
               );
-              if (staticMatches.length === 1) resolvedTarget = staticMatches[0];
+              if (directMembers.length === 1) {
+                resolvedTarget = directMembers[0];
+              } else if (directMembers.length === 0) {
+                const containerMembers = ownerFileDecls.filter(
+                  (d) =>
+                    d.rootSymbolKey === ownerDecl.rootSymbolKey &&
+                    d.name === occ.calleeName &&
+                    d.declOrd !== ownerDecl.declOrd
+                );
+                if (containerMembers.length === 1) resolvedTarget = containerMembers[0];
+              }
+            }
+            if (!resolvedTarget) {
+              // Fallback for submodules (e.g. Python `from pkg import sub; sub.fn()`) or direct target container matches
+              const subHit = lookupAcrossModuleTargets(targetPaths, occ.calleeName);
+              if (subHit) {
+                resolvedTarget = subHit;
+              } else if (targetPaths.length === 1) {
+                const targetDecls = declarationsByPath.get(targetPaths[0]!) ?? [];
+                const staticMatches = targetDecls.filter(
+                  (d) =>
+                    d.rootSymbolKey === b.importedName &&
+                    d.name === occ.calleeName
+                );
+                if (staticMatches.length === 1) resolvedTarget = staticMatches[0];
+              }
             }
           }
         }
@@ -795,7 +848,7 @@ export function buildResolvedL2Graph(
         if (
           RUNTIME_BUILTIN_CALL_NAMES.has(resolvedTarget.name) &&
           !directImportByLocal.has(occ.calleeName) &&
-          !(occ.receiverName && namespaceImportByLocal.has(occ.receiverName))
+          !(occ.receiverName && (namespaceImportByLocal.has(occ.receiverName) || directImportByLocal.has(occ.receiverName)))
         ) {
           continue;
         }
@@ -959,11 +1012,20 @@ export function builtinRepositoryImportPairs(
   };
 
   const allImports: RawImportRecord[] = [];
+  const seenStatement = new Set<string>();
   for (const entry of loaded.manifest.entries) {
     if (!visibleSet.has(entry.path)) continue;
     const blob = loaded.blobsByPath.get(entry.path);
     if (!blob) continue;
     for (const imp of blob.imports) {
+      // Collapse multi-binding statements (multiple named bindings from one specifier on one line)
+      // to one import-statement observation before counting and enforcing `limit`. Keep Python's
+      // `importedName` distinct because `from pkg import sub1, sub2` can resolve to submodules.
+      const statementKey = entry.language === "python"
+        ? `${entry.path}\0${imp.specifier}\0${imp.line}\0${imp.importedName ?? ""}`
+        : `${entry.path}\0${imp.specifier}\0${imp.line}`;
+      if (seenStatement.has(statementKey)) continue;
+      seenStatement.add(statementKey);
       allImports.push({
         filePath: entry.path,
         specifier: imp.specifier,
@@ -991,12 +1053,13 @@ export function builtinRepositoryImportPairs(
   for (const rec of kept) {
     const to = resolveSingleTarget(rec);
     const key = JSON.stringify([rec.filePath, rec.specifier]);
-    const prev = pairsMap.get(key)?.line;
-    const firstLine = prev === undefined ? rec.line : Math.min(prev, rec.line);
+    const prevEntry = pairsMap.get(key);
+    const firstLine = prevEntry?.line === undefined ? rec.line : Math.min(prevEntry.line, rec.line);
+    const resolvedTo = to ?? prevEntry?.to ?? null;
     pairsMap.set(key, {
       from: rec.filePath,
       specifier: rec.specifier,
-      to,
+      to: resolvedTo,
       ...(firstLine >= 1 ? { line: firstLine } : {})
     });
   }
@@ -1228,6 +1291,30 @@ export function verifyBuiltinSymbolKillList(
   }
 }
 
+function collectContainedDeclarationIds(
+  fileDecls: readonly ResolvedDeclarationNodeV1[],
+  rootDeclOrd: number
+): Set<string> {
+  const childrenByParent = new Map<number, ResolvedDeclarationNodeV1[]>();
+  for (const d of fileDecls) {
+    if (d.parentDeclOrd === null) continue;
+    const list = childrenByParent.get(d.parentDeclOrd) ?? [];
+    list.push(d);
+    childrenByParent.set(d.parentDeclOrd, list);
+  }
+  const dest = new Set<string>();
+  const stack = [...(childrenByParent.get(rootDeclOrd) ?? [])];
+  while (stack.length > 0) {
+    const child = stack.pop()!;
+    if (dest.has(child.id)) continue;
+    dest.add(child.id);
+    for (const grand of childrenByParent.get(child.declOrd) ?? []) {
+      stack.push(grand);
+    }
+  }
+  return dest;
+}
+
 /**
  * Opens a zero-copy read-only `CodeGraphSymbolReader` backed by `code-facts.sqlite` and preloaded
  * `web-tree-sitter` grammars (`selector-index.ts` #298).
@@ -1383,23 +1470,7 @@ export function openBuiltinSymbolReader(
           const rootDecl = graph.declarationsById.get(rootId);
           if (!rootDecl) continue;
           const fileDecls = graph.declarationsByPath.get(rootDecl.path) ?? [];
-          const childrenByParent = new Map<number, ResolvedDeclarationNodeV1[]>();
-          for (const d of fileDecls) {
-            if (d.parentDeclOrd === null) continue;
-            const list = childrenByParent.get(d.parentDeclOrd) ?? [];
-            list.push(d);
-            childrenByParent.set(d.parentDeclOrd, list);
-          }
-          const stack = [...(childrenByParent.get(rootDecl.declOrd) ?? [])];
-          const dest = result.get(rootId)!;
-          while (stack.length > 0) {
-            const child = stack.pop()!;
-            if (dest.has(child.id)) continue;
-            dest.add(child.id);
-            for (const grand of childrenByParent.get(child.declOrd) ?? []) {
-              stack.push(grand);
-            }
-          }
+          result.set(rootId, collectContainedDeclarationIds(fileDecls, rootDecl.declOrd));
         }
         return result;
       },
@@ -1498,20 +1569,22 @@ export function loadBuiltinCapabilityProjectionInputs(
     entry.entrypoints.flatMap((entrypoint) =>
       entrypoint.symbols.flatMap((source) =>
         source.sinks.map((sink) => {
-          const sources = (l2.declarationsByPath.get(entrypoint.path) ?? []).filter(
-            (d) => d.name === source.name
-          );
+          const entrypointDecls = l2.declarationsByPath.get(entrypoint.path) ?? [];
+          const sources = entrypointDecls.filter((d) => d.name === source.name);
           const sinkDecls = (l2.declarationsByPath.get(sink.path) ?? []).filter(
             (d) => d.name === sink.symbol
           );
-          const exactEdges = sources.flatMap((src) =>
-            (l2.outgoingSymbolEdges.get(src.id) ?? []).flatMap((edge) => {
-              const target = l2.declarationsById.get(edge.toId);
-              return target && target.path === sink.path && target.name === sink.symbol
-                ? [{ edge, target }]
-                : [];
-            })
-          );
+          const exactEdges = sources.flatMap((src) => {
+            const bodyIds = [src.id, ...collectContainedDeclarationIds(entrypointDecls, src.declOrd)];
+            return bodyIds.flatMap((bodyId) =>
+              (l2.outgoingSymbolEdges.get(bodyId) ?? []).flatMap((edge) => {
+                const target = l2.declarationsById.get(edge.toId);
+                return target && target.path === sink.path && target.name === sink.symbol
+                  ? [{ edge, target }]
+                  : [];
+              })
+            );
+          });
           const calls = exactEdges.filter(({ edge }) => edge.kind === "calls");
           const references = calls.length === 0 ? exactEdges.filter(({ edge }) => edge.kind === "references") : [];
           const sinkIdentities = new Set(calls.map(({ target }) => target.id));

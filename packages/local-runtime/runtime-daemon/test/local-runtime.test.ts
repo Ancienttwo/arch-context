@@ -622,7 +622,7 @@ describe("local runtime foundation", () => {
         code: "AC_CODE_FACTS_UNAVAILABLE",
         reasonCode: "index-missing",
         retryable: true,
-        action: "codegraph-init"
+        action: "rebuild-code-facts"
       });
       expect(refused.error?.message).toContain("archctx sync");
     } finally {

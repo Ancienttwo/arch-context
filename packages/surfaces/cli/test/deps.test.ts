@@ -178,7 +178,7 @@ describe("archctx deps (#301)", () => {
       expect((refused as { error: { code: string; reasonCode?: string } }).error).toMatchObject({
         code: "AC_CODE_FACTS_UNAVAILABLE",
         reasonCode: "code-facts-unavailable",
-        action: "codegraph-init"
+        action: "rebuild-code-facts"
       });
     } finally {
       rmSync(bare, { recursive: true, force: true });
