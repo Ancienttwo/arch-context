@@ -3,7 +3,7 @@ import { indexCodeGraphFixture } from "../../../local-runtime/codegraph-adapter/
 import { execFileSync } from "node:child_process";
 import { type RmDirOptions, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync as nodeRmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { docsAnchorsReportIssues, stableYaml, validateJsonSchema, type DocsAnchorsReportV1, type Json, type JsonEnvelope } from "@archcontext/contracts";
 import { resolveArchitectureDocumentationLayout, loadNativeModelFromArchContext } from "@archcontext/core/projection-engine";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
@@ -101,7 +101,7 @@ const noRuntime = new Proxy({}, {
 
 /** Runs `docs anchors` in-process with an isolated state root, and checks that it wrote nothing. */
 async function runAnchors(root: string, args: string[] = ["--json"]): Promise<DocsAnchorsReportV1> {
-  const stateRoot = join(dirname(root), `.archctx-state-${root.split("/").pop()}`);
+  const stateRoot = join(dirname(root), `.archctx-state-${basename(root)}`);
   const stateExistedBefore = existsSync(stateRoot);
   const previousStateDir = process.env.ARCHCONTEXT_STATE_DIR;
   const statusBefore = git(root, "status", "--porcelain");
@@ -146,7 +146,7 @@ function findings(report: DocsAnchorsReportV1) {
 
 test("docs anchors reports stale citations with CodeGraph, and ignores generated and fenced text", async () => {
   const root = seedFixture();
-  const stateRoot = join(dirname(root), `.archctx-state-${root.split("/").pop()}`);
+  const stateRoot = join(dirname(root), `.archctx-state-${basename(root)}`);
   try {
     indexCodeGraphFixture(root, { ...process.env, ARCHCONTEXT_STATE_DIR: stateRoot });
     const report = await runAnchors(root);
@@ -195,7 +195,7 @@ test("docs anchors without a CodeGraph index still checks paths and lines and re
     ]);
 
     // A real process with no runtime client injected answers the same and starts no daemon.
-    const stateRoot = join(dirname(root), `.archctx-state-process-${root.split("/").pop()}`);
+    const stateRoot = join(dirname(root), `.archctx-state-process-${basename(root)}`);
     const output = execFileSync("bun", [CLI_ENTRY, "docs", "anchors", "--json"], {
       cwd: root,
       encoding: "utf8",

@@ -1192,8 +1192,7 @@ export function verifyBuiltinSymbolKillList(
         const diskPath = join(root, candidatePath);
         if (existsSync(diskPath)) {
           try {
-            const diskMeasured = measureSourceBlob(readFileSync(diskPath));
-            if (diskMeasured.blobSha256 !== entry.blobSha256) {
+            if (!worktreeBytesMatchBlob(readFileSync(diskPath), entry.blobSha256)) {
               firstUnknownReason ??= "code-facts-digest-mismatch";
               continue;
             }
@@ -1346,8 +1345,7 @@ export function openBuiltinSymbolReader(
         const blob = graph.blobsByPath.get(path);
         if (!blob || blob.oversize) return undefined;
         try {
-          const measured = measureSourceBlob(bytes);
-          if (measured.blobSha256 !== blob.blobSha256) return undefined;
+          if (!worktreeBytesMatchBlob(bytes, blob.blobSha256)) return undefined;
         } catch {
           return undefined;
         }
@@ -1547,4 +1545,21 @@ export function loadBuiltinCapabilityProjectionInputs(
     selectorEvidence,
     ...(importPopulation ? { importPopulation } : {})
   };
+}
+
+/**
+ * Whether worktree bytes are the indexed blob. A clean tracked file is indexed from its Git blob, so
+ * with `core.autocrlf` (the Windows default) its checkout differs from the blob only by CRLF line
+ * endings; line numbers are the same, so that checkout still counts as the indexed content.
+ */
+export function worktreeBytesMatchBlob(bytes: Uint8Array, blobSha256: string): boolean {
+  if (measureSourceBlob(bytes).blobSha256 === blobSha256) return true;
+  if (!bytes.includes(0x0d)) return false;
+  const normalized = new Uint8Array(bytes.length);
+  let length = 0;
+  for (let index = 0; index < bytes.length; index += 1) {
+    if (bytes[index] === 0x0d && bytes[index + 1] === 0x0a) continue;
+    normalized[length++] = bytes[index]!;
+  }
+  return measureSourceBlob(normalized.subarray(0, length)).blobSha256 === blobSha256;
 }
