@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { architectureDocsProjectionCompatibilityIssues, architectureDocsProjectionManifestIssues, serializeArchitectureDocsProjectionManifest, validateJsonSchema, type ArchitectureDocsProjectionManifestV4 } from "../src";
+import { architectureDocsProjectionCompatibilityIssues, architectureDocsProjectionManifestIssues, serializeArchitectureDocsProjectionManifest, validateJsonSchema, type ArchitectureDocsProjectionManifestV5 } from "../src";
 
 const fixture = () => JSON.parse(readFileSync(new URL("../fixtures/valid/projection-manifest.json", import.meta.url), "utf8"));
 const schema = JSON.parse(readFileSync(new URL("../../../schemas/runtime/projection-manifest.schema.json", import.meta.url), "utf8"));
 const engine = { rendererVersion: "archcontext.docs-renderer/v6", protocolVersion: "archcontext.projection-request/v1" };
 
 test("optional manifest floors are compatible with exact or newer engines and preserve serialization", () => {
-  const value: ArchitectureDocsProjectionManifestV4 = fixture();
+  const value: ArchitectureDocsProjectionManifestV5 = fixture();
   const withoutFloors = serializeArchitectureDocsProjectionManifest(value);
   expect(architectureDocsProjectionCompatibilityIssues(value, engine)).toEqual([]);
   value.minimumRendererVersion = "archcontext.docs-renderer/v6";
@@ -36,17 +36,17 @@ test("each minimum floor refuses an older engine and malformed version families"
 
 test("future manifests refuse even without floors; old documented rebaseline versions remain distinguishable", () => {
   expect(architectureDocsProjectionCompatibilityIssues({ minimumRendererVersion: "archcontext.docs-renderer/v6" }, engine).length).toBeGreaterThan(0);
-  for (const version of ["archcontext.architecture-docs-projection-manifest/v5", "archcontext.architecture-docs-projection-manifest/v999"]) {
+  for (const version of ["archcontext.architecture-docs-projection-manifest/v6", "archcontext.architecture-docs-projection-manifest/v999"]) {
     expect(architectureDocsProjectionCompatibilityIssues({ ...fixture(), schemaVersion: version }, engine).length).toBeGreaterThan(0);
   }
-  for (const version of ["archcontext.architecture-docs-projection-manifest/v1", "archcontext.architecture-docs-projection-manifest/v2", "archcontext.architecture-docs-projection-manifest/v3"]) {
+  for (const version of ["archcontext.architecture-docs-projection-manifest/v1", "archcontext.architecture-docs-projection-manifest/v2", "archcontext.architecture-docs-projection-manifest/v3", "archcontext.architecture-docs-projection-manifest/v4"]) {
     expect(architectureDocsProjectionCompatibilityIssues({ schemaVersion: version }, engine)).toEqual([]);
-    // A superseded manifest's floors are evaluated against this engine, as v4 floors are (#579).
+    // A superseded manifest's floors are evaluated against this engine, as v5 floors are (#579).
     expect(architectureDocsProjectionCompatibilityIssues({ schemaVersion: version, minimumRendererVersion: "archcontext.docs-renderer/v6" }, engine)).toEqual([]);
     expect(architectureDocsProjectionCompatibilityIssues({ schemaVersion: version, minimumRendererVersion: "archcontext.docs-renderer/v7" }, engine).length).toBeGreaterThan(0);
   }
   // Floors still need a declared schema this engine knows.
-  for (const schemaVersion of [undefined, 3, "archcontext.architecture-docs-projection-manifest/v5"]) {
+  for (const schemaVersion of [undefined, 3, "archcontext.architecture-docs-projection-manifest/v6"]) {
     expect(architectureDocsProjectionCompatibilityIssues({ schemaVersion, minimumRendererVersion: "archcontext.docs-renderer/v6" }, engine)).toContain("projection manifest floors require a current or superseded schema");
   }
 });

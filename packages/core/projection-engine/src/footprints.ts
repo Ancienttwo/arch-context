@@ -8,7 +8,7 @@ import {
   architectureSourceTreeDigest,
   digestJson,
   isRuntimeTopologyNodeKind,
-  type ArchitectureDocumentationProjectionProvenanceV3,
+  type ArchitectureDocumentationProjectionProvenanceV4,
   type Json
 } from "@archcontext/contracts";
 import { assertRepoRelativePath, computeWorktreeDigest, matchesGlob, nativeNodeSource, type NativeModel, type NativeNode } from "@archcontext/core/architecture-domain";
@@ -118,14 +118,14 @@ export function architectureDocumentationProjectionWorktreeDigest(
 }
 
 export function architectureDocumentationProjectionInputDigest(
-  input: Omit<ArchitectureDocumentationProjectionProvenanceV3, "schemaVersion" | "projectionInputDigest">
+  input: Omit<ArchitectureDocumentationProjectionProvenanceV4, "schemaVersion" | "projectionInputDigest">
 ): string {
   return digestJson(input as unknown as Json);
 }
 
 export function architectureDocumentationProjectionProvenance(
-  input: Omit<ArchitectureDocumentationProjectionProvenanceV3, "schemaVersion" | "projectionInputDigest">
-): ArchitectureDocumentationProjectionProvenanceV3 {
+  input: Omit<ArchitectureDocumentationProjectionProvenanceV4, "schemaVersion" | "projectionInputDigest">
+): ArchitectureDocumentationProjectionProvenanceV4 {
   return {
     schemaVersion: ARCHITECTURE_DOCS_PROJECTION_PROVENANCE_SCHEMA_VERSION,
     ...input,
@@ -134,7 +134,7 @@ export function architectureDocumentationProjectionProvenance(
 }
 
 export function assertArchitectureDocumentationProjectionProvenance(
-  provenance: ArchitectureDocumentationProjectionProvenanceV3,
+  provenance: ArchitectureDocumentationProjectionProvenanceV4,
   rendererVersion: typeof ARCHITECTURE_DOCS_RENDERER_VERSION
 ): void {
   const issues = architectureDocsProjectionProvenanceIssues(provenance);

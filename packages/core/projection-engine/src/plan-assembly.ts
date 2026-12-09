@@ -7,9 +7,9 @@ import {
   serializeArchitectureDocsProjectionManifest,
   type AcceptedArchitectureChangeReferenceV1,
   type ArchitectureDigestSetV2,
-  type ArchitectureDocsProjectionManifestTargetV4,
-  type ArchitectureDocsProjectionManifestV4,
-  type ArchitectureDocumentationProjectionProvenanceV3,
+  type ArchitectureDocsProjectionManifestTargetV5,
+  type ArchitectureDocsProjectionManifestV5,
+  type ArchitectureDocumentationProjectionProvenanceV4,
   type ArchitectureProjectionProofEvidenceV2,
   type ArchitectureSemanticStateV1,
   type Json,
@@ -39,11 +39,11 @@ export function assembleArchitectureDocumentationProjectionPlan(input: {
   rendererVersion: typeof ARCHITECTURE_DOCS_RENDERER_VERSION;
   sourceDigest: string;
   projectionDigest: string;
-  provenance: ArchitectureDocumentationProjectionProvenanceV3;
+  provenance: ArchitectureDocumentationProjectionProvenanceV4;
   semanticState: ArchitectureSemanticStateV1;
   architectureDigests: ArchitectureDigestSetV2;
   majorChange: ArchitectureMajorChangeClassificationV1;
-  previousManifest: ArchitectureDocsProjectionManifestV4 | undefined;
+  previousManifest: ArchitectureDocsProjectionManifestV5 | undefined;
   rendered: ArchitectureDocumentationProjectionFile[];
   targets: ProjectionTargetV1[];
   expectedByPath: Map<string, ArchitectureDocumentationProjectionFile>;
@@ -99,7 +99,7 @@ export function assembleArchitectureDocumentationProjectionPlan(input: {
       digestJson(capabilityProofRelevantSelectorEvidence({ capabilityId: capability.capabilityId, flows: model.flows ?? [], evidence: input.selectorEvidence }) as unknown as Json)
     ]))
   };
-  const manifestValue: ArchitectureDocsProjectionManifestV4 = {
+  const manifestValue: ArchitectureDocsProjectionManifestV5 = {
     schemaVersion: ARCHITECTURE_DOCS_PROJECTION_MANIFEST_SCHEMA_VERSION,
     rendererVersion,
     ...(previousManifest?.minimumRendererVersion === undefined ? {} : { minimumRendererVersion: previousManifest.minimumRendererVersion }),
@@ -123,7 +123,7 @@ export function assembleArchitectureDocumentationProjectionPlan(input: {
       ownership: file.target.ownership,
       format: file.target.format,
       outputDigest: file.target.outputDigest
-    } satisfies ArchitectureDocsProjectionManifestTargetV4]))
+    } satisfies ArchitectureDocsProjectionManifestTargetV5]))
   };
   // The writer holds itself to the published contract: a manifest it cannot vouch for is never written.
   const manifestIssues = architectureDocsProjectionManifestIssues(manifestValue);

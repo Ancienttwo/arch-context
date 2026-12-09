@@ -50,13 +50,9 @@ export function localEgressStatus(env: Record<string, string | undefined> = proc
     cloudContentUpload: "deny",
     secureMcpTunnel: "disabled-by-default",
     thirdPartyTelemetry: "disabled",
-    codeGraph: {
+    codeFacts: {
       provider: "builtin",
-      telemetry: "disabled",
-      envVar: "NONE",
-      configuredValue: null,
-      effectiveValue: "disabled",
-      source: "archcontext-default"
+      telemetry: "disabled"
     },
     warnings: []
   };

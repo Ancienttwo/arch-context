@@ -82,7 +82,7 @@ test("full debt reads readiness and imports read-only, starts no process and clo
 for (const [name, options, reason] of [
   ["missing index", { missing: true }, "index-missing"],
   ["stale index", { stale: true }, "pending-source-changes"],
-  ["query refusal", { queryFails: true }, "codegraph-read-failed"],
+  ["query refusal", { queryFails: true }, "code-facts-read-failed"],
   ["index becomes stale during query", { queryMakesStale: true }, "pending-source-changes"]
 ] as const) test(`${name} is unknown coverage without invented dependency/flow debt`, () => {
   const { root } = fixture({

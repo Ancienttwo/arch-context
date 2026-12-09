@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { relative, resolve } from "node:path";
-import { ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH, ARCHITECTURE_DOCS_PROJECTION_MANIFEST_SCHEMA_VERSION, architectureDocsProjectionManifestIssues, architectureDocsProjectionManifestSchemaVersion, isSupersededArchitectureDocsProjectionManifestSchemaVersion, digestJson, isRepoRelativePosixPath, type ArchitectureHistoryReadReason, isRuntimeTopologyNodeKind, stableId, type ArchitectureDocsProjectionManifestV4, type Json, type ProjectionTargetV1 } from "@archcontext/contracts";
+import { ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH, ARCHITECTURE_DOCS_PROJECTION_MANIFEST_SCHEMA_VERSION, architectureDocsProjectionManifestIssues, architectureDocsProjectionManifestSchemaVersion, isSupersededArchitectureDocsProjectionManifestSchemaVersion, digestJson, isRepoRelativePosixPath, type ArchitectureHistoryReadReason, isRuntimeTopologyNodeKind, stableId, type ArchitectureDocsProjectionManifestV5, type Json, type ProjectionTargetV1 } from "@archcontext/contracts";
 import { ARCHITECTURE_HISTORY_PATH } from "./architecture-history";
 export { sourceIncludeAnchors as repoHarnessIncludeAnchors } from "@archcontext/core/architecture-domain";
 
@@ -325,7 +325,7 @@ const OUTPUT_DIGEST_PATTERN = /^sha256:[a-f0-9]{64}$/;
  * records nothing. No current-format manifest records nothing either; the render reads and refuses
  * the manifest itself.
  */
-function committedProjectionOutputs(manifest: ArchitectureDocsProjectionManifestV4 | undefined): CommittedProjectionOutput[] {
+function committedProjectionOutputs(manifest: ArchitectureDocsProjectionManifestV5 | undefined): CommittedProjectionOutput[] {
   if (manifest === undefined) return [];
   const outputs: CommittedProjectionOutput[] = [];
   for (const [targetId, row] of Object.entries(manifest.targets)) {
@@ -368,7 +368,7 @@ export interface CommittedAgentContextOutput {
  * The `agent-context` rows of the committed manifest. Contract files live anywhere in the
  * repository, so these rows are the one record outside `docs/architecture/` that is read back.
  */
-export function committedAgentContextOutputs(manifest: ArchitectureDocsProjectionManifestV4 | undefined): CommittedAgentContextOutput[] {
+export function committedAgentContextOutputs(manifest: ArchitectureDocsProjectionManifestV5 | undefined): CommittedAgentContextOutput[] {
   if (manifest === undefined) return [];
   return Object.entries(manifest.targets).flatMap(([targetId, row]) =>
     row.type === "agent-context" && row.scope.id !== undefined && isRepoRelativePosixPath(row.path)
@@ -377,7 +377,7 @@ export function committedAgentContextOutputs(manifest: ArchitectureDocsProjectio
 }
 
 /** The `generated` (whole-file) rows of `committedProjectionOutputs`. */
-export function committedGeneratedOutputs(manifest: ArchitectureDocsProjectionManifestV4 | undefined): CommittedGeneratedOutput[] {
+export function committedGeneratedOutputs(manifest: ArchitectureDocsProjectionManifestV5 | undefined): CommittedGeneratedOutput[] {
   return committedProjectionOutputs(manifest)
     .filter((output) => output.ownership === "generated")
     .map(({ targetId, path, outputDigest }) => ({ targetId, path, outputDigest }));
@@ -388,7 +388,7 @@ export function committedGeneratedOutputs(manifest: ArchitectureDocsProjectionMa
  * files a layout reads; the render parses the manifest strictly and refuses a superseded or
  * invalid one.
  */
-function currentFormatManifest(body: string): ArchitectureDocsProjectionManifestV4 | undefined {
+function currentFormatManifest(body: string): ArchitectureDocsProjectionManifestV5 | undefined {
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
@@ -397,7 +397,7 @@ function currentFormatManifest(body: string): ArchitectureDocsProjectionManifest
   }
   const record = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : undefined;
   if (record?.schemaVersion !== ARCHITECTURE_DOCS_PROJECTION_MANIFEST_SCHEMA_VERSION) return undefined;
-  return architectureDocsProjectionManifestIssues(parsed).length === 0 ? parsed as ArchitectureDocsProjectionManifestV4 : undefined;
+  return architectureDocsProjectionManifestIssues(parsed).length === 0 ? parsed as ArchitectureDocsProjectionManifestV5 : undefined;
 }
 
 /**

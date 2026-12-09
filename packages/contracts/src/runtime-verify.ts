@@ -1,8 +1,8 @@
 import type { ArchitectureDebtReportV1 } from "./architecture-debt";
 import type { DependencyConstraintEvaluationV1 } from "./architecture";
-import type { DocsAnchorsReportV1 } from "./docs-anchors";
+import type { DocsAnchorsReportV2 } from "./docs-anchors";
 import type { ModelValidationResult } from "./ports";
-import type { ArchitectureFlowSelectorCheckV1 } from "./projection";
+import type { ArchitectureFlowSelectorCheckV2 } from "./projection";
 import type { ProjectionPrVerificationV1 } from "./projection-writer";
 import type { ArchContextError } from "./schema";
 import type { StateMachineCheckReportV1 } from "./state-machine";
@@ -31,10 +31,10 @@ export interface RuntimeVerifyV1 {
   headSha: string;
   checks: {
     validate: RuntimeVerifyCheck<ModelValidationResult>;
-    flows: RuntimeVerifyCheck<ArchitectureFlowSelectorCheckV1>;
+    flows: RuntimeVerifyCheck<ArchitectureFlowSelectorCheckV2>;
     "state-machines": RuntimeVerifyCheck<StateMachineCheckReportV1>;
     constraints: RuntimeVerifyCheck<DependencyConstraintEvaluationV1 & { warnings: string[] }>;
-    docs: RuntimeVerifyCheck<DocsAnchorsReportV1>;
+    docs: RuntimeVerifyCheck<DocsAnchorsReportV2>;
     projection: RuntimeVerifyCheck<ProjectionPrVerificationV1>;
     debt: RuntimeVerifyCheck<ArchitectureDebtReportV1>;
   };

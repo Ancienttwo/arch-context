@@ -1,4 +1,3 @@
-import { CodeFactsProviderSchema } from "./code-facts";
 import type { ArchitectureDebtReportV1 } from "./architecture-debt";
 import type { ProjectionSliceV1 } from "./projection";
 import type { RuntimeVerifyV1 } from "./runtime-verify";
@@ -32,8 +31,8 @@ export const RESOLVE_PATH_SCHEMA_VERSION = "archcontext.resolve-path/v1" as cons
 export const RESOLVE_PATHS_BATCH_SCHEMA_VERSION = "archcontext.resolve-paths-batch/v1" as const;
 
 /**
- * #640: Reported by `archctx doctor --json` and `archctx capabilities --json` so `repo-harness`
- * can verify CodeGraph readiness without parsing unstructured stderr.
+ * #640 / #679: Reported by `archctx doctor --json` and `archctx capabilities --json` so `repo-harness`
+ * can verify built-in code facts readiness without parsing unstructured stderr.
  */
 export const DoctorCodeFactsIssueSchema = StrictObject({
   code: Type.String({ minLength: 1 }),
@@ -41,19 +40,19 @@ export const DoctorCodeFactsIssueSchema = StrictObject({
 });
 
 export const DoctorCodeFactsBodySchema = StrictObject({
-  provider: Type.Optional(CodeFactsProviderSchema),
+  provider: Type.Optional(StringEnum(["builtin"] as const)),
   state: CodeFactsStateSchema,
-  codeGraphVersion: Type.String({ minLength: 1 }),
+  codeFactsVersion: Type.String({ minLength: 1 }),
   issues: Type.Array(DoctorCodeFactsIssueSchema)
 });
 
 export const DoctorCodeFactsSchema = SchemaDocument({
   $id: "https://archcontext.dev/schemas/runtime/doctor-code-facts.schema.json",
-  title: "DoctorCodeFactsV1",
-  description: "Machine-readable CodeGraph readiness report returned in `archctx doctor --json` and capability diagnostics.",
+  title: "DoctorCodeFactsV2",
+  description: "Machine-readable built-in code facts readiness report returned in `archctx doctor --json` and capability diagnostics.",
   schema: DoctorCodeFactsBodySchema
 });
-export type DoctorCodeFactsV1 = Static<typeof DoctorCodeFactsSchema>;
+export type DoctorCodeFactsV2 = Static<typeof DoctorCodeFactsSchema>;
 
 /** #640: `archctx help --json` command surface for downstream command-disposition checks. */
 export const CliHelpOutputBodySchema = StrictObject({

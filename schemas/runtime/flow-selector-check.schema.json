@@ -1,27 +1,27 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://archcontext.dev/schemas/runtime/flow-selector-check.schema.json",
-  "title": "ArchitectureFlowSelectorCheckV1",
-  "description": "The data of `archctx flows check`: the P2 flow proof of every capability that declares a flow, and the proof status of every declared entrypoint-to-sink selector, computed without rendering. Consumers detect it through the flow-selector-check-v1 capability.",
+  "title": "ArchitectureFlowSelectorCheckV2",
+  "description": "The data of `archctx flows check`: the P2 flow proof of every capability that declares a flow, and the proof status of every declared entrypoint-to-sink selector, computed without rendering. Consumers detect it through the flow-selector-check-v2 capability.",
   "additionalProperties": false,
   "type": "object",
   "required": [
     "schemaVersion",
     "ok",
-    "codeGraph",
+    "codeFacts",
     "summary",
     "selectors",
     "capabilities"
   ],
   "properties": {
     "schemaVersion": {
-      "const": "archcontext.flow-selector-check/v1"
+      "const": "archcontext.flow-selector-check/v2"
     },
     "ok": {
       "description": "True when no capability that declares a flow has an unprovable P2 proof.",
       "type": "boolean"
     },
-    "codeGraph": {
+    "codeFacts": {
       "additionalProperties": false,
       "type": "object",
       "required": [

@@ -9,8 +9,8 @@ export const CLI_DOCS_ANCHORS_HELP = {
     "--json": "Accepted for symmetry; output is always JSON.",
     "--help, -h": "Show help without reading the repository."
   },
-  writes: "none; no daemon, no local store. Without a CodeGraph index, path and line checks still run and symbol checks are reported as unchecked (codegraph-unavailable).",
-  capability: "docs-anchors-v1"
+  writes: "none; no daemon, no local store. Without a ready built-in code facts store, path and line checks still run and symbol checks are reported as unchecked (code-facts-unavailable).",
+  capability: "docs-anchors-v2"
 };
 
 export const CLI_PROJECTION_FRESHNESS_HELP = {
@@ -20,7 +20,7 @@ export const CLI_PROJECTION_FRESHNESS_HELP = {
     "--json": "Accepted for symmetry; output is always JSON.",
     "--help, -h": "Show help without reading the repository."
   },
-  writes: "no repository file; no daemon, no local store. It may sync the CodeGraph index, as flows check does. Outside a Git worktree it fails with AC_REPO_NOT_FOUND (git-worktree-required).",
+  writes: "no repository file; no daemon, no local store. It may sync the built-in code facts store, as flows check does. Outside a Git worktree it fails with AC_REPO_NOT_FOUND (git-worktree-required).",
   capability: "projection-freshness-v2"
 };
 
@@ -334,9 +334,9 @@ export function cliHelpEnvelope(command: string, args: string[]): JsonEnvelope {
   case "flows":
     return okEnvelope("flows", {
       command: "archctx flows check [--no-sync] [--json]",
-      description: "Check every declared flow selector against the CodeGraph index without rendering a projection.",
+      description: "Check every declared flow selector against the built-in code facts store without rendering a projection.",
       statuses: "Each selector reports proven, no-direct-call, only-references, false-builtin-call, ambiguous-symbol, evidence-missing or evidence-truncated. Only proven binds a flow step.",
-      writes: "Default: runs codegraph sync and writes the .codegraph index. With --no-sync: no checkout or index writes; the existing index is read in-process through one read-only session (ADR-0058). Neither mode starts a daemon or task session.",
+      writes: "Default: syncs the built-in code facts store (code-facts.sqlite under the runtime state directory) without touching the worktree. With --no-sync: no checkout or store writes; the existing store is read in-process through one read-only session (ADR-0058). Neither mode starts a daemon or task session.",
       noSync: "Requires a complete existing index matching the source population. A missing, unreadable, stale or partial index, or one a build is still writing, fails closed with AC_CODE_FACTS_UNAVAILABLE."
     });
   case "state-machines":
@@ -344,7 +344,7 @@ export function cliHelpEnvelope(command: string, args: string[]): JsonEnvelope {
       command: "archctx state-machines check [--json]",
       description: "Check every state machine declared as a direct child of .archcontext/model/state-machines/ (archctx validate rejects a model file in a subdirectory): each never and final rule, unreachable states, dead steps and deadlocks, and the code anchor of every region and event source.",
       result: "Each broken rule carries its shortest path from the initial state; each holding rule lists the guards that protect it. A rule with a finding reports finding-open or finding-resolved. Each anchor reports its status against the current file.",
-      writes: "None. Reads the model and the files that a source names; starts no daemon or task session. An anchor that names a symbol reads the CodeGraph index read-only and reports unchecked when no index is available."
+      writes: "None. Reads the model and the files that a source names; starts no daemon or task session. An anchor that names a symbol reads the built-in code facts store read-only and reports unchecked when no store is available."
     });
   case "docs":
     if (subcommand === "anchors") return okEnvelope("help", CLI_DOCS_ANCHORS_HELP as unknown as Json);

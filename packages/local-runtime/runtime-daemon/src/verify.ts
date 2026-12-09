@@ -1,4 +1,6 @@
 import {
+  ARCHCONTEXT_CODE_FACTS_PROVIDER,
+  ARCHCONTEXT_CODE_FACTS_VERSION,
   CODE_FACTS_ISSUE_MESSAGES,
   FailureError,
   NativeContextError,
@@ -15,7 +17,6 @@ import { loadStateMachinesFromArchContext } from "@archcontext/core/state-machin
 import { findRepositoryRoot, isGitRevisionArgument, listGitVisibleFiles, readHeadSha, resolveNativeGitSnapshot } from "@archcontext/local-runtime/git-adapter";
 import { listModelFiles, validateModelFiles } from "@archcontext/local-runtime/model-store-yaml";
 import {
-  REQUIRED_CODEGRAPH_VERSION,
   assertBuiltinRepositoryCodeFactsReady,
   builtinCodeFactsStorePresent,
   builtinRepositoryImportPairs,
@@ -186,13 +187,12 @@ function verifyBuiltinCodeFacts(root: string, databasePath?: string): VerifyCode
 function verifyMovingCodeFacts(): VerifyCodeFactsAdapter {
   const moving = {
     facts: {
-      schemaVersion: "archcontext.repository-code-facts/v1" as const,
-      provider: "builtin" as const,
+      schemaVersion: "archcontext.repository-code-facts/v2" as const,
+      provider: ARCHCONTEXT_CODE_FACTS_PROVIDER,
       state: "not-ready" as const,
       indexPresent: true as const,
-      requiredVersion: REQUIRED_CODEGRAPH_VERSION,
-      codeGraphVersion: REQUIRED_CODEGRAPH_VERSION,
-      indexBuiltWithVersion: REQUIRED_CODEGRAPH_VERSION,
+      codeFactsVersion: ARCHCONTEXT_CODE_FACTS_VERSION,
+      indexBuiltWithVersion: ARCHCONTEXT_CODE_FACTS_VERSION,
       extractionVersion: { builtWith: null, current: null },
       indexState: "building",
       reindexRecommended: false,

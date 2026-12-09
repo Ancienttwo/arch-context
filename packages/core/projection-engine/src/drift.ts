@@ -1,7 +1,7 @@
 import {
   ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH,
   digestJson,
-  type ArchitectureDocsProjectionManifestV4,
+  type ArchitectureDocsProjectionManifestV5,
   type Json,
   type ProjectionTargetV1
 } from "@archcontext/contracts";
@@ -32,7 +32,7 @@ export function architectureDocumentationProjectionDrift(input: {
   expectedFiles: ArchitectureDocumentationProjectionFile[];
   expectedManifest: ArchitectureDocumentationExistingFile & { digest: string };
   /** The committed manifest the render classified against, when it is a current-format manifest. */
-  previousManifest: ArchitectureDocsProjectionManifestV4 | undefined;
+  previousManifest: ArchitectureDocsProjectionManifestV5 | undefined;
   existingFiles: ArchitectureDocumentationExistingFile[];
 }): {
   ok: boolean;

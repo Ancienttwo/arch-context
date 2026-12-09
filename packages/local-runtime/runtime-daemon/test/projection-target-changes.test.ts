@@ -2,9 +2,9 @@ import { expect, test } from "bun:test";
 import {
   ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH,
   projectionTargetChangesIssues,
-  type ArchitectureDocsProjectionManifestCapabilityV4,
-  type ArchitectureDocsProjectionManifestTargetV4,
-  type ArchitectureDocsProjectionManifestV4,
+  type ArchitectureDocsProjectionManifestCapabilityV5,
+  type ArchitectureDocsProjectionManifestTargetV5,
+  type ArchitectureDocsProjectionManifestV5,
   type ProjectionFileResultV1,
   type ProjectionTargetChangeV2
 } from "@archcontext/contracts";
@@ -32,24 +32,24 @@ const PATH = {
   [ENTITY_C]: "docs/architecture/modules/flows/gamma.md"
 } as const;
 
-function capability(capabilityId: string, members: string[], overrides: Partial<ArchitectureDocsProjectionManifestCapabilityV4> = {}): ArchitectureDocsProjectionManifestCapabilityV4 {
+function capability(capabilityId: string, members: string[], overrides: Partial<ArchitectureDocsProjectionManifestCapabilityV5> = {}): ArchitectureDocsProjectionManifestCapabilityV5 {
   return {
     capabilityId,
     memberNodeIds: [capabilityId, ...members].sort(),
     semanticFingerprint: digest("a"),
     flowProofFingerprint: digest("b"),
     proofStatus: { p1: "proven", p2: "proven" },
-    facets: {} as ArchitectureDocsProjectionManifestCapabilityV4["facets"],
+    facets: {} as ArchitectureDocsProjectionManifestCapabilityV5["facets"],
     selectorEvidenceDigest: digest("c"),
     ...overrides
   };
 }
 
-function entityRow(targetId: keyof typeof PATH, nodeId: string, outputDigest = digest("1")): ArchitectureDocsProjectionManifestTargetV4 {
+function entityRow(targetId: keyof typeof PATH, nodeId: string, outputDigest = digest("1")): ArchitectureDocsProjectionManifestTargetV5 {
   return { type: "entity-summary", scope: { kind: "entity", id: nodeId, entityKind: "capability" }, path: PATH[targetId], ownership: "mixed", format: "markdown", outputDigest };
 }
 
-function baseRows(): Record<string, ArchitectureDocsProjectionManifestTargetV4> {
+function baseRows(): Record<string, ArchitectureDocsProjectionManifestTargetV5> {
   return {
     [INDEX]: { type: "architecture-index", scope: { kind: "repository" }, path: PATH[INDEX], ownership: "mixed", format: "markdown", outputDigest: digest("2") },
     [MERMAID]: { type: "diagram-mermaid", scope: { kind: "diagram", id: "architecture" }, path: PATH[MERMAID], ownership: "generated", format: "mermaid", outputDigest: digest("3") },
@@ -58,13 +58,13 @@ function baseRows(): Record<string, ArchitectureDocsProjectionManifestTargetV4> 
   };
 }
 
-function manifest(capabilities = [capability(A, [`${A}.child`]), capability(B, [])], targets = baseRows()): ArchitectureDocsProjectionManifestV4 {
+function manifest(capabilities = [capability(A, [`${A}.child`]), capability(B, [])], targets = baseRows()): ArchitectureDocsProjectionManifestV5 {
   return {
-    schemaVersion: "archcontext.architecture-docs-projection-manifest/v4",
+    schemaVersion: "archcontext.architecture-docs-projection-manifest/v5",
     rendererVersion: "archcontext.docs-renderer/v6",
     profile: "repo-harness/v1",
     layoutVersion: "archcontext.docs-layout/v1",
-    generatedFrom: { codeGraphPackage: "@colbymchenry/codegraph", codeGraphVersion: "1.6.4" },
+    generatedFrom: { codeFactsProvider: "builtin", codeFactsVersion: "builtin-v3" },
     semanticBaseline: { modelDigest: digest("d"), capabilities },
     targets
   };
@@ -155,7 +155,7 @@ test("a semantic delta with unchanged rendered bytes is semantic-change on its d
 });
 
 test("agent-context rows sharing one contract file each keep their own target, semantic change and capability (ADR-0056 §9)", () => {
-  const agentRow = (nodeId: string): ArchitectureDocsProjectionManifestTargetV4 => ({ type: "agent-context", scope: { kind: "entity", id: nodeId, entityKind: "capability" }, path: "packages/flows/AGENTS.md", ownership: "mixed", format: "markdown", outputDigest: digest(nodeId === A ? "4" : "5") });
+  const agentRow = (nodeId: string): ArchitectureDocsProjectionManifestTargetV5 => ({ type: "agent-context", scope: { kind: "entity", id: nodeId, entityKind: "capability" }, path: "packages/flows/AGENTS.md", ownership: "mixed", format: "markdown", outputDigest: digest(nodeId === A ? "4" : "5") });
   const AGENT_A = "projection_target.agent-context.agents.capability-flows-alpha";
   const AGENT_B = "projection_target.agent-context.agents.capability-flows-beta";
   const rows = { ...baseRows(), [AGENT_A]: agentRow(A), [AGENT_B]: agentRow(B) };

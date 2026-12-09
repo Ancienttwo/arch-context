@@ -2,9 +2,9 @@ import {
   ARCHITECTURE_DOCS_RENDERER_VERSION as CONTRACT_ARCHITECTURE_DOCS_RENDERER_VERSION,
   type AcceptedArchitectureChangeReferenceV1,
   type ArchitectureDigestSetV2,
-  type ArchitectureDocsProjectionManifestTargetV4,
-  type ArchitectureDocsProjectionManifestV4,
-  type ArchitectureDocumentationProjectionProvenanceV3,
+  type ArchitectureDocsProjectionManifestTargetV5,
+  type ArchitectureDocsProjectionManifestV5,
+  type ArchitectureDocumentationProjectionProvenanceV4,
   type ArchitectureHistory,
   type ArchitectureProjectionProofEvidenceV2,
   type ArchitectureRefreshSignalV2,
@@ -79,7 +79,7 @@ export interface ArchitectureDocumentationProjectionPlan {
   sourceDigest: string;
   projectionDigest: string;
   profile: ArchitectureProjectionProfile;
-  provenance: ArchitectureDocumentationProjectionProvenanceV3;
+  provenance: ArchitectureDocumentationProjectionProvenanceV4;
   semanticState: ArchitectureSemanticStateV1;
   architectureDigests: ArchitectureDigestSetV2;
   majorChange: ArchitectureMajorChangeClassificationV1;
@@ -104,13 +104,13 @@ export interface ArchitectureDocumentationProjectionPlan {
    * and its target rows. Absent without one (no manifest, an unrecognized one, or a superseded one
    * a `docs apply` re-baselines).
    */
-  committedManifest?: ArchitectureDocsProjectionManifestV4;
+  committedManifest?: ArchitectureDocsProjectionManifestV5;
   /**
    * Every current target's manifest row as this render produced it, by targetId. An isolated plan
    * keeps the complete render's rows here, also for the targets whose committed rows its
    * `manifest` carries forward.
    */
-  renderedTargets: ArchitectureDocsProjectionManifestV4["targets"];
+  renderedTargets: ArchitectureDocsProjectionManifestV5["targets"];
   /**
    * Render-equivalent freshness of the committed projection (ADR-0056 §1), from the complete
    * render. An isolated plan keeps it, so `check`, `complete` and `projection freshness` read one
@@ -134,19 +134,19 @@ export const ARCHITECTURE_DOCS_GENERATED_BEGIN_PREFIX = "<!-- BEGIN ARCHCONTEXT:
 export const ARCHITECTURE_DOCS_GENERATED_END_PREFIX = "<!-- END ARCHCONTEXT:generated";
 
 /**
- * The repository and CodeGraph state one projection run read. Runtime-only — refresh signals and
+ * The repository and code-facts state one projection run read. Runtime-only — refresh signals and
  * protocol snapshots, receipts and recovery bindings bind it, the committed manifest does not,
  * because each value can differ between two machines projecting the same commit (#277).
  */
 export interface ArchitectureDocumentationProjectionRuntimeSnapshot {
   headSha: string;
   worktreeDigest: string;
-  /** Digest of the CodeGraph version and the code evidence (import graphs, selector evidence) this run read. */
-  codeGraphDigest: string;
-  /** Binds the index status (checkout path, index time) to the declared source tree; null without an index. */
+  /** Digest of the code-facts version and the code evidence (import graphs, selector evidence) this run read. */
+  codeFactsDigest: string;
+  /** Binds the store status to the declared source tree; null without a store. */
   indexedWorktreeDigest: string | null;
-  /** Whether this machine had a usable `.codegraph` index. */
-  codeGraphStatus: "ready" | "unavailable";
+  /** Whether this machine had a usable built-in code-facts store. */
+  codeFactsStatus: "ready" | "unavailable";
 }
 
 /**

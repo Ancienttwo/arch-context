@@ -248,7 +248,7 @@ try {
     status: "verified",
     nodeVersion: process.version,
     provider: "builtin",
-    codeGraphVersion: adapter.REQUIRED_CODEGRAPH_VERSION,
+    codeFactsVersion: adapter.BUILTIN_CODE_FACTS_VERSION,
     readyIndexReads: "node-sqlite-readonly-preserved; stale-refused",
     readSession: "zero-worktree-files; pending-counted; gate-compatibility-only; no-git-status",
     callSite: { path: "src/main.ts", line: 4 }

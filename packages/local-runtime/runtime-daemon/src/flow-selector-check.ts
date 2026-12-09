@@ -1,7 +1,6 @@
-import { FailureError, okEnvelope, type Json, type JsonEnvelope } from "@archcontext/contracts";
+import { ARCHCONTEXT_CODE_FACTS_VERSION, FailureError, okEnvelope, type Json, type JsonEnvelope } from "@archcontext/contracts";
 import { architectureDocumentationSourceTreeDigest, checkArchitectureFlowSelectors, loadNativeModelFromArchContext, type NativeModel } from "@archcontext/core/projection-engine";
 import {
-  REQUIRED_CODEGRAPH_VERSION,
   assertProjectionCodeFactsAvailable,
   codeFactsReadFailure,
   inspectBuiltinRepositoryCodeFactsReadiness,
@@ -52,7 +51,7 @@ export function runFlowSelectorCheckCommand(
         if (after.facts.state !== "ready") throw codeFactsReadFailure(after);
       }
       return okEnvelope("flows.check", checkArchitectureFlowSelectors({
-        model, selectorEvidence, codeGraph: { availability: "ready", version: REQUIRED_CODEGRAPH_VERSION }
+        model, selectorEvidence, codeFacts: { availability: "ready", version: ARCHCONTEXT_CODE_FACTS_VERSION }
       }) as unknown as Json);
     }
     const sourceFiles = listGitVisibleFiles(root);
@@ -66,7 +65,7 @@ export function runFlowSelectorCheckCommand(
     return okEnvelope("flows.check", checkArchitectureFlowSelectors({
       model,
       selectorEvidence: prepared.selectorEvidence,
-      codeGraph: { availability: prepared.handshake.availability, version: prepared.handshake.actualVersion }
+      codeFacts: { availability: prepared.handshake.availability, version: prepared.handshake.version }
     }) as unknown as Json);
   } catch (error) {
     return selectedProducerFailureEnvelope("flows.check", error, "flows-check");

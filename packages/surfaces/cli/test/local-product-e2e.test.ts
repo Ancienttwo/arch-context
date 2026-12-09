@@ -238,15 +238,12 @@ async function runFirstExperience(
       cloudContentUpload: "deny",
       secureMcpTunnel: "disabled-by-default",
       thirdPartyTelemetry: "disabled",
-      codeGraph: {
+      codeFacts: {
         provider: "builtin",
-        telemetry: "disabled",
-        envVar: "NONE",
-        configuredValue: null,
-        effectiveValue: "disabled",
-        source: "archcontext-default"
+        telemetry: "disabled"
       }
     });
+    expect(doctor.data.egress).not.toHaveProperty("codeGraph");
 
     const init = await runArchctx(repo, "init", "--name", input.productName);
     expect(init.ok).toBe(true);

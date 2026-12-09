@@ -12,7 +12,7 @@ import {
   resolveArchitectureDocumentationLayout,
   type ArchitectureProjectionProfile,
   type NativeModel,
-  type ProseAnchorCodeGraph,
+  type ProseAnchorCodeFacts,
   type ProseAnchorSymbols,
   type ProseAnchorTree
 } from "@archcontext/core/projection-engine";
@@ -53,13 +53,13 @@ export function runDocsAnchorsCommand(cwd: string, options: { profile?: Architec
     opened = inputs?.symbols ?? (
       openBuiltinSymbolReader(root)
     );
-    const codeGraph: ProseAnchorCodeGraph = opened.availability === "ready"
+    const codeFacts: ProseAnchorCodeFacts = opened.availability === "ready"
       ? { availability: "ready", symbols: proseAnchorSymbols(opened.reader, files, contents) }
       : { availability: "unavailable", reasonCode: opened.reasonCode };
     const report = checkProseAnchors({
       profile,
       selectorIds: modelSelectorIds(model),
-      codeGraph,
+      codeFacts,
       tree,
       nodes: model.nodes.map((node) => {
         const documentPath = layout.entityPathByNodeId.get(node.id);

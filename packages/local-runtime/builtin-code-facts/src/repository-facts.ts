@@ -2,6 +2,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import {
+  ARCHCONTEXT_CODE_FACTS_PROVIDER,
+  ARCHCONTEXT_CODE_FACTS_VERSION,
   CODE_FACTS_ISSUE_MESSAGES,
   FailureError,
   INDEX_SEED_SCHEMA_VERSION,
@@ -11,7 +13,6 @@ import {
   type Json
 } from "@archcontext/contracts";
 import { parseJsonOrStableYaml } from "@archcontext/core/architecture-domain";
-import { REQUIRED_CODEGRAPH_PACKAGE, REQUIRED_CODEGRAPH_VERSION } from "./shared-contracts";
 import {
   ARCHITECTURE_DOCS_LAYOUT_VERSION,
   ARCHITECTURE_DOCS_RENDERER_VERSION,
@@ -35,7 +36,7 @@ import type {
   PreparedArchitectureDocumentationProjectionSnapshot,
   PreparedProjectionCodeFacts,
   RepositoryCodeFactsIssueV1,
-  RepositoryCodeFactsV1
+  RepositoryCodeFactsV2
 } from "./shared-contracts";
 import {
   decodeUtf8,
@@ -57,7 +58,7 @@ import {
   syncBuiltinTreeFactsSync
 } from "./tree-manifest";
 
-const REPOSITORY_CODE_FACTS_SCHEMA = "archcontext.repository-code-facts/v1" as const;
+const REPOSITORY_CODE_FACTS_SCHEMA = "archcontext.repository-code-facts/v2" as const;
 const BUILTIN_OPEN_FAILED_MESSAGE = "Code-facts SQLite store could not be opened and read read-only";
 
 function pathExistsNoFollow(targetPath: string): boolean {
@@ -197,7 +198,7 @@ export interface BuiltinRepositoryCodeFactsOptions {
 export function inspectBuiltinRepositoryCodeFactsReadiness(
   root: string,
   options: BuiltinRepositoryCodeFactsOptions = {}
-): { facts: RepositoryCodeFactsV1; retryable: boolean } {
+): { facts: RepositoryCodeFactsV2; retryable: boolean } {
   const tier = options.tier ?? "freshness";
   let repositoryRoot: string;
   try {
@@ -206,11 +207,10 @@ export function inspectBuiltinRepositoryCodeFactsReadiness(
     return {
       facts: {
         schemaVersion: REPOSITORY_CODE_FACTS_SCHEMA,
-        provider: "builtin",
+        provider: ARCHCONTEXT_CODE_FACTS_PROVIDER,
         state: "index-missing",
         indexPresent: false,
-        requiredVersion: REQUIRED_CODEGRAPH_VERSION,
-        codeGraphVersion: REQUIRED_CODEGRAPH_VERSION,
+        codeFactsVersion: ARCHCONTEXT_CODE_FACTS_VERSION,
         issues: []
       },
       retryable: false
@@ -224,9 +224,9 @@ export function inspectBuiltinRepositoryCodeFactsReadiness(
     return {
       facts: {
         schemaVersion: REPOSITORY_CODE_FACTS_SCHEMA,
-        provider: "builtin",
+        provider: ARCHCONTEXT_CODE_FACTS_PROVIDER,
         state: "unavailable",
-        requiredVersion: REQUIRED_CODEGRAPH_VERSION,
+        codeFactsVersion: ARCHCONTEXT_CODE_FACTS_VERSION,
         reasonCode: "index-open-failed",
         message: BUILTIN_OPEN_FAILED_MESSAGE
       },
@@ -238,11 +238,10 @@ export function inspectBuiltinRepositoryCodeFactsReadiness(
     return {
       facts: {
         schemaVersion: REPOSITORY_CODE_FACTS_SCHEMA,
-        provider: "builtin",
+        provider: ARCHCONTEXT_CODE_FACTS_PROVIDER,
         state: "index-missing",
         indexPresent: false,
-        requiredVersion: REQUIRED_CODEGRAPH_VERSION,
-        codeGraphVersion: REQUIRED_CODEGRAPH_VERSION,
+        codeFactsVersion: ARCHCONTEXT_CODE_FACTS_VERSION,
         issues: []
       },
       retryable: false
@@ -253,9 +252,9 @@ export function inspectBuiltinRepositoryCodeFactsReadiness(
     return {
       facts: {
         schemaVersion: REPOSITORY_CODE_FACTS_SCHEMA,
-        provider: "builtin",
+        provider: ARCHCONTEXT_CODE_FACTS_PROVIDER,
         state: "unavailable",
-        requiredVersion: REQUIRED_CODEGRAPH_VERSION,
+        codeFactsVersion: ARCHCONTEXT_CODE_FACTS_VERSION,
         reasonCode: "index-open-failed",
         message: BUILTIN_OPEN_FAILED_MESSAGE
       },
@@ -270,25 +269,24 @@ export function inspectBuiltinRepositoryCodeFactsReadiness(
       return {
         facts: {
           schemaVersion: REPOSITORY_CODE_FACTS_SCHEMA,
-          provider: "builtin",
+          provider: ARCHCONTEXT_CODE_FACTS_PROVIDER,
           state: "index-missing",
           indexPresent: false,
-          requiredVersion: REQUIRED_CODEGRAPH_VERSION,
-          codeGraphVersion: REQUIRED_CODEGRAPH_VERSION,
+          codeFactsVersion: ARCHCONTEXT_CODE_FACTS_VERSION,
           issues: []
         },
         retryable: false
       };
     }
 
-    const builtWithVersion = store.readEngineMeta("built_with_version") ?? REQUIRED_CODEGRAPH_VERSION;
+    const builtWithVersion = store.readEngineMeta("built_with_version") ?? ARCHCONTEXT_CODE_FACTS_VERSION;
     const rawExtractor = store.readEngineMeta("extractor_version");
     const builtWithExtractor = rawExtractor !== undefined ? Number(rawExtractor) : EXTRACTION_VERSION;
     const indexState = store.readEngineMeta("index_state") === "indexing" ? "indexing" as const : "complete" as const;
     const pendingRefs = Math.max(0, Number(store.readEngineMeta("pending_refs") ?? 0) || 0);
 
     const compatIssues: RepositoryCodeFactsIssueV1[] = [];
-    if (builtWithVersion !== REQUIRED_CODEGRAPH_VERSION) {
+    if (builtWithVersion !== ARCHCONTEXT_CODE_FACTS_VERSION) {
       compatIssues.push(makeIssue("version-mismatch"));
     }
     if (!Number.isSafeInteger(builtWithExtractor) || builtWithExtractor !== EXTRACTION_VERSION) {
@@ -303,11 +301,10 @@ export function inspectBuiltinRepositoryCodeFactsReadiness(
       return {
         facts: {
           schemaVersion: REPOSITORY_CODE_FACTS_SCHEMA,
-          provider: "builtin",
+          provider: ARCHCONTEXT_CODE_FACTS_PROVIDER,
           state: compatIssues.length === 0 ? "ready" : "not-ready",
           indexPresent: true,
-          requiredVersion: REQUIRED_CODEGRAPH_VERSION,
-          codeGraphVersion: REQUIRED_CODEGRAPH_VERSION,
+          codeFactsVersion: ARCHCONTEXT_CODE_FACTS_VERSION,
           indexBuiltWithVersion: builtWithVersion,
           extractionVersion: { builtWith: Number.isSafeInteger(builtWithExtractor) ? builtWithExtractor : 0, current: EXTRACTION_VERSION },
           indexState,
@@ -335,11 +332,10 @@ export function inspectBuiltinRepositoryCodeFactsReadiness(
     return {
       facts: {
         schemaVersion: REPOSITORY_CODE_FACTS_SCHEMA,
-        provider: "builtin",
+        provider: ARCHCONTEXT_CODE_FACTS_PROVIDER,
         state: issues.length === 0 ? "ready" : "not-ready",
         indexPresent: true,
-        requiredVersion: REQUIRED_CODEGRAPH_VERSION,
-        codeGraphVersion: REQUIRED_CODEGRAPH_VERSION,
+        codeFactsVersion: ARCHCONTEXT_CODE_FACTS_VERSION,
         indexBuiltWithVersion: builtWithVersion,
         extractionVersion: { builtWith: Number.isSafeInteger(builtWithExtractor) ? builtWithExtractor : 0, current: EXTRACTION_VERSION },
         indexState,
@@ -354,9 +350,9 @@ export function inspectBuiltinRepositoryCodeFactsReadiness(
     return {
       facts: {
         schemaVersion: REPOSITORY_CODE_FACTS_SCHEMA,
-        provider: "builtin",
+        provider: ARCHCONTEXT_CODE_FACTS_PROVIDER,
         state: "unavailable",
-        requiredVersion: REQUIRED_CODEGRAPH_VERSION,
+        codeFactsVersion: ARCHCONTEXT_CODE_FACTS_VERSION,
         reasonCode: "index-open-failed",
         message: BUILTIN_OPEN_FAILED_MESSAGE
       },
@@ -370,7 +366,7 @@ export function inspectBuiltinRepositoryCodeFactsReadiness(
 export function inspectBuiltinRepositoryCodeFacts(
   root: string,
   options: BuiltinRepositoryCodeFactsOptions = {}
-): RepositoryCodeFactsV1 {
+): RepositoryCodeFactsV2 {
   return inspectBuiltinRepositoryCodeFactsReadiness(root, options).facts;
 }
 
@@ -497,13 +493,14 @@ export function prepareBuiltinProjectionCodeFacts(
 ): PreparedProjectionCodeFacts {
   const repositoryRoot = findRepositoryRoot(root);
   const dbPath = options.databasePath ?? defaultCodeFactsStorePath(repositoryRoot);
-  const actualVersion = REQUIRED_CODEGRAPH_VERSION;
-  const binaryDigest = BUILTIN_CODE_FACTS_SCHEMA_DIGEST;
+  const version = ARCHCONTEXT_CODE_FACTS_VERSION;
+  const schemaDigest = BUILTIN_CODE_FACTS_SCHEMA_DIGEST;
 
   if (!pathExistsNoFollow(dbPath)) {
-    const graphDigest = digestJson({
-      schemaVersion: "archcontext.codegraph-projection-handshake/v1",
-      actualVersion,
+    const factsDigest = digestJson({
+      schemaVersion: "archcontext.code-facts-projection-handshake/v2",
+      provider: ARCHCONTEXT_CODE_FACTS_PROVIDER,
+      version,
       availability: "unavailable",
       reasonCode: "index-missing"
     } as unknown as Json);
@@ -511,15 +508,14 @@ export function prepareBuiltinProjectionCodeFacts(
       importGraphs: [],
       selectorEvidence: [],
       handshake: {
-        schemaVersion: "archcontext.codegraph-projection-handshake/v1",
-        packageName: REQUIRED_CODEGRAPH_PACKAGE,
-        requiredVersion: REQUIRED_CODEGRAPH_VERSION,
-        actualVersion,
-        binaryDigest,
+        schemaVersion: "archcontext.code-facts-projection-handshake/v2",
+        provider: ARCHCONTEXT_CODE_FACTS_PROVIDER,
+        version,
+        schemaDigest,
         availability: "unavailable",
         reasonCode: "index-missing",
         indexedWorktreeDigest: null,
-        graphDigest
+        factsDigest
       }
     };
   }
@@ -592,8 +588,9 @@ export function prepareBuiltinProjectionCodeFacts(
     sourceTreeDigest: options.sourceTreeDigest,
     statusDigest: indexDigest
   } as unknown as Json);
-  const graphDigest = digestJson({
-    actualVersion,
+  const factsDigest = digestJson({
+    provider: ARCHCONTEXT_CODE_FACTS_PROVIDER,
+    version,
     importGraphs: inputs.importGraphs,
     selectorEvidence: inputs.selectorEvidence
   } as unknown as Json);
@@ -601,14 +598,13 @@ export function prepareBuiltinProjectionCodeFacts(
   return {
     ...inputs,
     handshake: {
-      schemaVersion: "archcontext.codegraph-projection-handshake/v1",
-      packageName: REQUIRED_CODEGRAPH_PACKAGE,
-      requiredVersion: REQUIRED_CODEGRAPH_VERSION,
-      actualVersion,
-      binaryDigest,
+      schemaVersion: "archcontext.code-facts-projection-handshake/v2",
+      provider: ARCHCONTEXT_CODE_FACTS_PROVIDER,
+      version,
+      schemaDigest,
       availability: "ready",
       indexedWorktreeDigest,
-      graphDigest
+      factsDigest
     }
   };
 }
@@ -659,8 +655,8 @@ export function prepareBuiltinArchitectureDocumentationProjectionSnapshot(
     rendererVersion: ARCHITECTURE_DOCS_RENDERER_VERSION,
     layoutVersion: ARCHITECTURE_DOCS_LAYOUT_VERSION,
     generatedFrom: {
-      codeGraphPackage: prepared.handshake.packageName,
-      codeGraphVersion: prepared.handshake.actualVersion
+      codeFactsProvider: prepared.handshake.provider,
+      codeFactsVersion: prepared.handshake.version
     }
   });
   return {
@@ -669,9 +665,9 @@ export function prepareBuiltinArchitectureDocumentationProjectionSnapshot(
     runtimeSnapshot: {
       headSha: baseHeadSha,
       worktreeDigest,
-      codeGraphDigest: prepared.handshake.graphDigest,
+      codeFactsDigest: prepared.handshake.factsDigest,
       indexedWorktreeDigest: prepared.handshake.indexedWorktreeDigest,
-      codeGraphStatus: prepared.handshake.availability
+      codeFactsStatus: prepared.handshake.availability
     },
     sourceFiles,
     footprints

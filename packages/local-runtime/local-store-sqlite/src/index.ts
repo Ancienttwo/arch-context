@@ -48,7 +48,7 @@ export interface ArchitectureDebtBaseCacheKey {
   repositoryId: string;
   baseSha: string;
   archcontextTreeOid: string | null;
-  codeGraphVersion: string;
+  codeFactsVersion: string;
   engineVersion: string;
   measurementProfile: "edit-time" | "complete";
 }

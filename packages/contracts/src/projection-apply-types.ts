@@ -28,16 +28,16 @@ import type {
   ProjectionFreshnessV2,
   ProjectionHumanActionV1,
   ProjectionPriorCommittedApplyV1,
-  ProjectionSnapshotV1,
+  ProjectionSnapshotV2,
   ProjectionTargetChangeV2
 } from "./projection-types";
 
-export interface ProjectionResultV3 {
+export interface ProjectionResultV4 {
   schemaVersion: typeof PROJECTION_RESULT_SCHEMA_VERSION;
   requestId: string;
   status: ProjectionResultStatus;
-  inputSnapshot: ProjectionSnapshotV1;
-  outputSnapshot: ProjectionSnapshotV1;
+  inputSnapshot: ProjectionSnapshotV2;
+  outputSnapshot: ProjectionSnapshotV2;
   affectedNodeIds: string[];
   files: ProjectionFileResultV1[];
   humanActions: ProjectionHumanActionV1[];
@@ -98,17 +98,17 @@ export interface ProjectionResultV3 {
 export interface ProjectionApplyReceiptV1 {
   schemaVersion: typeof PROJECTION_APPLY_RECEIPT_SCHEMA_VERSION;
   identity: ProjectionApplyIdentityV1;
-  result: ProjectionResultV3;
+  result: ProjectionResultV4;
   /**
    * Present only on receipts written after recovery protocol v1 shipped. Receipts created by
-   * v0.4.7 remain inspectable, but cannot be recovered because they never recorded this exact
-   * approval binding.
+   * earlier protocol versions remain inspectable via their lookupKey/applyId, but fail closed on
+   * automated recovery and readback because their binding schema differs from v3.
    */
-  recovery?: ProjectionApplyRecoveryBindingV2;
+  recovery?: ProjectionApplyRecoveryBindingV3;
 }
 
 /** Immutable approval metadata recorded with a new committed apply receipt, never inferred later. */
-export interface ProjectionApplyRecoveryBindingV2 {
+export interface ProjectionApplyRecoveryBindingV3 {
   schemaVersion: typeof PROJECTION_APPLY_RECOVERY_BINDING_SCHEMA_VERSION;
   targets: ProjectionTarget[];
   changedPaths: string[];
@@ -116,7 +116,7 @@ export interface ProjectionApplyRecoveryBindingV2 {
   expectedResultingDigests: ArchitectureDigestSetV2;
   rendererVersion: typeof ARCHITECTURE_DOCS_RENDERER_VERSION;
   layoutVersion: "archcontext.docs-layout/v1";
-  generatedFrom: ProjectionSnapshotV1["generatedFrom"];
+  generatedFrom: ProjectionSnapshotV2["generatedFrom"];
   ownedOutputDigest: Sha256Digest;
   receiptDigest: Sha256Digest;
   /**
@@ -148,7 +148,7 @@ export type ProjectionApplyRecoveryDeliveryStatus = "delivered" | "already-deliv
  * `proofDigest` intentionally excludes deliveryStatus so an idempotent repeat can change only
  * that explicitly declared field.
  */
-export interface ProjectionApplyRecoveryProofV2 {
+export interface ProjectionApplyRecoveryProofV3 {
   schemaVersion: typeof PROJECTION_APPLY_RECOVERY_PROOF_SCHEMA_VERSION;
   requestId: string;
   requestDigest: Sha256Digest;
@@ -162,26 +162,26 @@ export interface ProjectionApplyRecoveryProofV2 {
   acceptedChange: AcceptedArchitectureChangeReferenceV1;
   expectedResultingDigests: ArchitectureDigestSetV2;
   current: {
-    snapshot: ProjectionSnapshotV1;
+    snapshot: ProjectionSnapshotV2;
     resultingDigests: ArchitectureDigestSetV2;
     ownedOutputDigest: Sha256Digest;
     fixedPointDigest: Sha256Digest;
   };
 }
 
-export interface ProjectionApplyRecoveryResultV2 {
+export interface ProjectionApplyRecoveryResultV3 {
   schemaVersion: typeof PROJECTION_APPLY_RECOVERY_RESULT_SCHEMA_VERSION;
-  proof: ProjectionApplyRecoveryProofV2;
+  proof: ProjectionApplyRecoveryProofV3;
   refreshSignals: ArchitectureRefreshSignalV2[];
 }
 
 /** Non-consuming receipt retrieval; current state is rebuilt for every response. */
-export interface ProjectionApplyReadbackResultV2 {
+export interface ProjectionApplyReadbackResultV3 {
   schemaVersion: typeof PROJECTION_APPLY_READBACK_RESULT_SCHEMA_VERSION;
   requestId: string;
   requestDigest: Sha256Digest;
   receipt: ProjectionApplyReceiptV1;
-  current: ProjectionApplyRecoveryProofV2["current"];
+  current: ProjectionApplyRecoveryProofV3["current"];
   readbackDigest: Sha256Digest;
 }
 
@@ -195,7 +195,7 @@ export interface ProjectionApplyAbsenceV1 {
   absenceDigest: Sha256Digest;
 }
 
-export type ProjectionApplyReadbackV1 = ProjectionApplyReadbackResultV2 | ProjectionApplyAbsenceV1;
+export type ProjectionApplyReadbackV1 = ProjectionApplyReadbackResultV3 | ProjectionApplyAbsenceV1;
 
 export interface ArchctxCapabilitiesV1 {
   schemaVersion: typeof ARCHCTX_CAPABILITIES_SCHEMA_VERSION;

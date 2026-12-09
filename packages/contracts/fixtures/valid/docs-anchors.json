@@ -1,7 +1,7 @@
 {
-  "schemaVersion": "archcontext.docs-anchors/v1",
+  "schemaVersion": "archcontext.docs-anchors/v2",
   "profile": "repo-harness/v1",
-  "codeGraph": {
+  "codeFacts": {
     "availability": "ready"
   },
   "summary": {

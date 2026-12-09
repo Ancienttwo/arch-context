@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "archcontext.projection-result/v3",
+  "schemaVersion": "archcontext.projection-result/v4",
   "requestId": "projection_request.repo_main",
   "status": "applied",
   "inputSnapshot": {
@@ -10,12 +10,16 @@
     "worktreeDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
     "sourceTreeDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
     "modelDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
-    "codeGraphDigest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+    "codeFactsDigest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
     "indexedWorktreeDigest": "sha256:4545454545454545454545454545454545454545454545454545454545454545",
     "projectionInputDigest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
     "rendererVersion": "archcontext.docs-renderer/v6",
     "layoutVersion": "archcontext.docs-layout/v1",
-    "generatedFrom": { "codeGraphPackage": "@colbymchenry/codegraph", "codeGraphVersion": "1.6.4", "codeGraphStatus": "ready" }
+    "generatedFrom": {
+      "codeFactsProvider": "builtin",
+      "codeFactsVersion": "builtin-v3",
+      "codeFactsStatus": "ready"
+    }
   },
   "outputSnapshot": {
     "repositoryId": "repo.example",
@@ -25,14 +29,20 @@
     "worktreeDigest": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
     "sourceTreeDigest": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
     "modelDigest": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
-    "codeGraphDigest": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+    "codeFactsDigest": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
     "indexedWorktreeDigest": "sha256:9898989898989898989898989898989898989898989898989898989898989898",
     "projectionInputDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "rendererVersion": "archcontext.docs-renderer/v6",
     "layoutVersion": "archcontext.docs-layout/v1",
-    "generatedFrom": { "codeGraphPackage": "@colbymchenry/codegraph", "codeGraphVersion": "1.6.4", "codeGraphStatus": "ready" }
+    "generatedFrom": {
+      "codeFactsProvider": "builtin",
+      "codeFactsVersion": "builtin-v3",
+      "codeFactsStatus": "ready"
+    }
   },
-  "affectedNodeIds": ["capability.api"],
+  "affectedNodeIds": [
+    "capability.api"
+  ],
   "files": [
     {
       "path": "docs/architecture/modules/api.md",
@@ -43,5 +53,5 @@
   ],
   "humanActions": [],
   "refreshSignals": [],
-  "receiptDigest": "sha256:40a248cc88b71163fbfed7aad045d975955b98d44b52d43d48a7ffcde0bb7c33"
+  "receiptDigest": "sha256:77958e01ff0bc95472b7bfb85cd806c323331b0b48754f9e133896d7d0eb239f"
 }

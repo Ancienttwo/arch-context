@@ -1,20 +1,20 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://archcontext.dev/schemas/runtime/docs-anchors.schema.json",
-  "title": "DocsAnchorsReportV1",
+  "title": "DocsAnchorsReportV2",
   "description": "Read-only result of `archctx docs anchors`: stale citations in human-owned module document regions and node prose. A signal, not a gate.",
   "additionalProperties": false,
   "type": "object",
   "required": [
     "schemaVersion",
     "profile",
-    "codeGraph",
+    "codeFacts",
     "summary",
     "nodes"
   ],
   "properties": {
     "schemaVersion": {
-      "const": "archcontext.docs-anchors/v1"
+      "const": "archcontext.docs-anchors/v2"
     },
     "profile": {
       "enum": [
@@ -22,7 +22,7 @@
         "repo-harness/v1"
       ]
     },
-    "codeGraph": {
+    "codeFacts": {
       "oneOf": [
         {
           "additionalProperties": false,
@@ -322,7 +322,7 @@
       "properties": {
         "reasonCode": {
           "enum": [
-            "codegraph-unavailable",
+            "code-facts-unavailable",
             "language-unsupported",
             "path-ambiguous"
           ]

@@ -21,7 +21,9 @@ export const PRODUCT_VERSION_MANIFEST_SCHEMA_VERSION = "archcontext.product-vers
  * `EXTRACTION_VERSION` and `grammarVersion` the pinned `@vscode/tree-sitter-wasm` dependency;
  * `local-runtime` tests keep both in step.
  */
+export const ARCHCONTEXT_CODE_FACTS_PROVIDER = "builtin" as const;
 export const ARCHCONTEXT_CODE_FACTS_EXTRACTION_VERSION = 3 as const;
+export const ARCHCONTEXT_CODE_FACTS_VERSION = `builtin-v${ARCHCONTEXT_CODE_FACTS_EXTRACTION_VERSION}` as const;
 export const ARCHCONTEXT_CODE_FACTS_GRAMMAR_PACKAGE = "@vscode/tree-sitter-wasm" as const;
 export const ARCHCONTEXT_CODE_FACTS_GRAMMAR_VERSION = "0.3.1" as const;
 

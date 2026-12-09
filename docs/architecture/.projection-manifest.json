@@ -1,11 +1,11 @@
 {
-  "schemaVersion": "archcontext.architecture-docs-projection-manifest/v4",
+  "schemaVersion": "archcontext.architecture-docs-projection-manifest/v5",
   "rendererVersion": "archcontext.docs-renderer/v6",
   "profile": "repo-harness/v1",
   "layoutVersion": "archcontext.docs-layout/v1",
-  "generatedFrom": {"codeGraphPackage":"@colbymchenry/codegraph","codeGraphVersion":"1.6.2"},
+  "generatedFrom": {"codeFactsProvider":"builtin","codeFactsVersion":"builtin-v3"},
   "semanticBaseline": {
-    "modelDigest": "sha256:104598103514cdc4f1d933c754c6e8c17ac8df1e10a54be7e04ceecd306f8912",
+    "modelDigest": "sha256:826e5626f17bd96b7d467c39777d447981a46e20e4ef09629f84aa3d1f047933",
     "capabilities": [
       {
         "capabilityId": "capability.architecture.context",
@@ -60,7 +60,7 @@
           "module.architecture-context.surfaces",
           "module.architecture-context.tooling"
         ],
-        "semanticFingerprint": "sha256:cf2f77643a81b5a65856cc0ed9d68e5d6338e542f1f200818f9499ba805faffa",
+        "semanticFingerprint": "sha256:08b7ecd7a6b214ea890d77f00e4f45c860e6a696a69c14292638919c5a7d3333",
         "flowProofFingerprint": "sha256:9e24807179fc3ac57f94bca235f2dd13db52c9b7d1cbe0f3c0c8fbfe73017066",
         "proofStatus": {
           "p1": "proven",
@@ -72,7 +72,7 @@
           "interfaces": "sha256:ab9981fa783955f6e9b043dfd3f609248cfc459c9cd8e1f1dab6e7462a715cc1",
           "lifecycle": "sha256:dbdd4b809b7d04c617becd3b1a17bd417abcd7c49090219802f2c85d8de3692e",
           "names": "sha256:1c785726d14b833fee94ed3afdeb553754b7b5d70a28839af15ba5c61e4ccd67",
-          "ownership": "sha256:b3554a765cd64216bbf8ea40a7575c0d3eb30216e50d754ff68e2c5f7093651a",
+          "ownership": "sha256:0cd8d32c98b5ce56ccbd2a4da0ffbe50daf30f4c04dd93557c1f26da49a38c77",
           "placement": "sha256:7eaf4bcbd8617434104f4910414d656c5e43111272e6eb15e8a2fb8479186a25",
           "relations": "sha256:0439faf965ed528c9cf2aaa833702bd54fea309af20982d41b8a9f688c83c465",
           "responsibilities": "sha256:3ead5db2f2d03ec470482cc914c2695cd7b997d332d4da5f5baf76fcb24da62b",
@@ -86,6 +86,6 @@
     "projection_target.architecture.history":
       {"type":"architecture-history","scope":{"kind":"repository"},"path":"docs/architecture/history.md","ownership":"generated","format":"markdown","outputDigest":"sha256:f38ffacaa0ec3b67a6b87e4210a2e5fb4d587728160161e1919ff3657f6902bc"},
     "projection_target.entity.capability-architecture-context":
-      {"type":"entity-summary","scope":{"kind":"entity","id":"capability.architecture.context","entityKind":"capability"},"path":"docs/architecture/modules/architecture/context.md","ownership":"mixed","format":"markdown","outputDigest":"sha256:5eafe6d7180df4a6df8371594c077e66e0eab7acfe2d5fb868c160f4144b899b"}
+      {"type":"entity-summary","scope":{"kind":"entity","id":"capability.architecture.context","entityKind":"capability"},"path":"docs/architecture/modules/architecture/context.md","ownership":"mixed","format":"markdown","outputDigest":"sha256:dcc04376cb57579b6b17420528fd7b4482630d06ae0a0fd8c6cfb3d3d257bcba"}
   }
 }

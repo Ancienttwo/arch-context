@@ -108,7 +108,7 @@ function readCapabilityDependenciesUnchecked(root: string, request: CapabilityDe
     const [reasonCode] = matrix.imports.reasonCodes;
     throw new CapabilityDependenciesError(
       "AC_CODE_FACTS_UNAVAILABLE",
-      `deps needs a CodeGraph index that attests to this worktree (${reasonCode}); run \`codegraph init\` or \`codegraph sync\` and retry`,
+      `deps needs a built-in code facts store that attests to this worktree (${reasonCode}); run \`archctx index seed\` or \`archctx sync\` and retry`,
       reasonCode
     );
   }

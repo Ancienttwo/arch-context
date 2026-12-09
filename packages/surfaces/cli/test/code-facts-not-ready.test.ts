@@ -3,13 +3,12 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { digestJson, failureIssues } from "@archcontext/contracts";
+import { ARCHCONTEXT_CODE_FACTS_VERSION, digestJson, failureIssues } from "@archcontext/contracts";
 import { canonicalRepositoryRoot, repositoryFingerprint } from "@archcontext/core/architecture-domain";
 import { architectureDocumentationProjectionWorktreeDigest, loadNativeModelFromArchContext } from "@archcontext/core/projection-engine";
 import {
   BuiltinCodeFactsAdapter,
   EXTRACTION_VERSION,
-  REQUIRED_CODEGRAPH_VERSION,
   inspectBuiltinRepositoryCodeFacts,
   prepareBuiltinArchitectureDocumentationProjectionSnapshot
 } from "@archcontext/local-runtime/builtin-code-facts";
@@ -114,7 +113,7 @@ test("CLI checkpoint refuses an unreadable non-file code-facts store and succeed
 test("checkpoint accepts pending edits without sync but still refuses an incompatible index", () => {
   const input = fixture();
   try {
-    input.setFacts({ builtWithVersion: REQUIRED_CODEGRAPH_VERSION });
+    input.setFacts({ builtWithVersion: ARCHCONTEXT_CODE_FACTS_VERSION });
     writeFileSync(join(input.root, "src/index.ts"), "export const ready = 2;\n", "utf8");
     const doctor = inspectBuiltinRepositoryCodeFacts(input.root);
     expect(doctor).toMatchObject({ state: "not-ready", reindexRecommended: false });
@@ -135,7 +134,7 @@ test("a cached code-facts snapshot cannot hide a later index version mismatch", 
   try {
     const adapter = new BuiltinCodeFactsAdapter();
     const workspace = { root: input.root, repositoryId: "repo.fixture", headSha: "a".repeat(40) };
-    input.setFacts({ builtWithVersion: REQUIRED_CODEGRAPH_VERSION });
+    input.setFacts({ builtWithVersion: ARCHCONTEXT_CODE_FACTS_VERSION });
     await adapter.ensureReady(workspace);
     input.setFacts({ builtWithVersion: "1.6.1" });
     await expect(adapter.ensureReady(workspace)).rejects.toMatchObject({ code: "AC_CODE_FACTS_NOT_READY" });
@@ -147,7 +146,7 @@ test("pending edits keep cold sync working", async () => {
   try {
     const adapter = new BuiltinCodeFactsAdapter();
     const workspace = { root: input.root, repositoryId: "repo.fixture", headSha: "a".repeat(40) };
-    input.setFacts({ builtWithVersion: REQUIRED_CODEGRAPH_VERSION });
+    input.setFacts({ builtWithVersion: ARCHCONTEXT_CODE_FACTS_VERSION });
     writeFileSync(join(input.root, "src/added.ts"), "export const added = true;\n", "utf8");
     await expect(adapter.ensureReady(workspace, { syncOnMiss: true })).resolves.toMatchObject({ provider: "builtin" });
   } finally { input.cleanup(); }
@@ -158,7 +157,7 @@ test("pending edits after a cached read ask for a sync instead of reusing the ca
   try {
     const adapter = new BuiltinCodeFactsAdapter();
     const workspace = { root: input.root, repositoryId: "repo.fixture", headSha: "a".repeat(40) };
-    input.setFacts({ builtWithVersion: REQUIRED_CODEGRAPH_VERSION });
+    input.setFacts({ builtWithVersion: ARCHCONTEXT_CODE_FACTS_VERSION });
     const before = await adapter.ensureReady(workspace);
     writeFileSync(join(input.root, "src/added.ts"), "export const added = true;\n", "utf8");
     await expect(adapter.ensureReady(workspace)).rejects.toMatchObject({ code: "AC_CODE_FACTS_NOT_READY" });

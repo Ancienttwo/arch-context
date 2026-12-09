@@ -12,8 +12,8 @@ export interface ProjectionImportEvidence {
   sourceFiles: readonly string[];
   /** The run's import read. Absent when it did not run, which a ready index means: no node declares a footprint. */
   population: ProjectionImportPopulationV1 | undefined;
-  /** The run's CodeGraph handshake verdict. */
-  codeGraphStatus: "ready" | "unavailable";
+  /** The run's code-facts handshake verdict. */
+  codeFactsStatus: "ready" | "unavailable";
   worktreeDigest: string;
 }
 
@@ -50,8 +50,8 @@ export function projectionArchitectureDebt(model: NativeModel, evidence: Project
     importNodeLimit: population.importNodeLimit,
     importNodeLimitExceeded: population.importNodeLimitExceeded,
     codeFacts: {
-      availability: evidence.codeGraphStatus,
-      indexedWorktreeDigest: evidence.codeGraphStatus === "ready" ? evidence.worktreeDigest : null
+      availability: evidence.codeFactsStatus,
+      indexedWorktreeDigest: evidence.codeFactsStatus === "ready" ? evidence.worktreeDigest : null
     },
     edgeLimit: 0
   });

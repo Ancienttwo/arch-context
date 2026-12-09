@@ -13,7 +13,7 @@ import {
   projectionResultRequestModeIssues,
   projectionTargetChangeClassification,
   projectionTargetChangesIssues,
-  type ProjectionResultV3,
+  type ProjectionResultV4,
   type ProjectionTargetChangeV2
 } from "../src/projection";
 
@@ -49,13 +49,13 @@ function change(path: string, fields: Partial<ProjectionTargetChangeV2>): Projec
   return { ...merged, classification: fields.classification ?? projectionTargetChangeClassification(merged) };
 }
 
-function signed(result: Omit<ProjectionResultV3, "receiptDigest"> & { receiptDigest?: unknown }): ProjectionResultV3 {
+function signed(result: Omit<ProjectionResultV4, "receiptDigest"> & { receiptDigest?: unknown }): ProjectionResultV4 {
   const { receiptDigest: _receiptDigest, ...payload } = result;
-  return { ...payload, receiptDigest: projectionResultReceiptDigest(payload) } as ProjectionResultV3;
+  return { ...payload, receiptDigest: projectionResultReceiptDigest(payload) } as ProjectionResultV4;
 }
 
-const fixture = readJson("packages/contracts/fixtures/valid/projection-result.json") as unknown as ProjectionResultV3;
-const files: ProjectionResultV3["files"] = [
+const fixture = readJson("packages/contracts/fixtures/valid/projection-result.json") as unknown as ProjectionResultV4;
+const files: ProjectionResultV4["files"] = [
   { path: MANIFEST, action: "update", preimageDigest: digest("1"), outputDigest: digest("2") },
   { path: CATALOG, action: "update", preimageDigest: digest("3"), outputDigest: digest("4") }
 ];
@@ -177,7 +177,7 @@ test("every non-manifest files[] action has a change of its path, and no change 
   expect(issues([changes[0]!, changes[2]!])).toContain(`changes must name the files[] update of ${CATALOG}; only the projection manifest has none`);
   // Also a rejected path, and a create or a delete.
   for (const action of ["create", "delete"] as const) {
-    const extra: ProjectionResultV3["files"][number] = action === "create"
+    const extra: ProjectionResultV4["files"][number] = action === "create"
       ? { path: RENDERER, action, preimageDigest: null, outputDigest: digest("5") }
       : { path: RENDERER, action, preimageDigest: digest("5"), outputDigest: null };
     expect(issues([changes[0]!, changes[1]!], [...files, extra])).toContain(`changes must name the files[] ${action} of ${RENDERER}; only the projection manifest has none`);

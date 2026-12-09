@@ -61,7 +61,7 @@ import {
   architectureProjectionOutputsDigest,
   isSupersededArchitectureDocsProjectionManifestSchemaVersion,
   serializeArchitectureDocsProjectionManifest,
-  type ArchitectureDocsProjectionManifestV4
+  type ArchitectureDocsProjectionManifestV5
 } from "../src/projection-manifest";
 import {
   ARCHCTX_FEATURES,
@@ -75,6 +75,7 @@ import {
   projectionApplyLookupKey,
   projectionApplyReadbackRequestFromReceipt,
   PROJECTION_APPLY_READBACK_RESULT_SCHEMA_VERSION,
+  PROJECTION_APPLY_RECOVERY_BINDING_SCHEMA_VERSION,
   projectionApplyReadbackRequestInvariantIssues,
   projectionApplyRecoveryProofInvariantIssues,
   projectionApplyRecoveryProofDigest,
@@ -89,16 +90,16 @@ import {
   projectionResultInvariantIssues,
   projectionResultRequestModeIssues,
   type ArchitectureRefreshSignalV2,
-  type ProjectionApplyRecoveryProofV2,
+  type ProjectionApplyRecoveryProofV3,
   type ProjectionApplyReceiptV1,
   type ProjectionApplyRecoveryIntentV1,
-  type ProjectionApplyRecoveryResultV2,
+  type ProjectionApplyRecoveryResultV3,
   type ProjectionArchitectureDebtV1,
   type ProjectionFreshnessV2,
   type ProjectionRequestV1,
-  type ProjectionResultV3
+  type ProjectionResultV4
 } from "../src/projection";
-import { DOCS_ANCHOR_FINDING_KINDS, DOCS_ANCHOR_UNCHECKED_REASON_CODES, docsAnchorsReportIssues, type DocsAnchorsReportV1 } from "../src/docs-anchors";
+import { DOCS_ANCHOR_FINDING_KINDS, DOCS_ANCHOR_UNCHECKED_REASON_CODES, docsAnchorsReportIssues, type DocsAnchorsReportV2 } from "../src/docs-anchors";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -314,7 +315,7 @@ test("JSON schema object keywords bound the property count and check every prope
 
 test("projection result contract denies raw bodies and keeps deterministic result arrays", () => {
   const schema = readJson("schemas/runtime/projection-result.schema.json");
-  const valid = readJson("packages/contracts/fixtures/valid/projection-result.json") as unknown as ProjectionResultV3;
+  const valid = readJson("packages/contracts/fixtures/valid/projection-result.json") as unknown as ProjectionResultV4;
   expect(projectionResultInvariantIssues(valid)).toEqual([]);
   const withRawBody = {
     ...valid,
@@ -363,8 +364,8 @@ test("projection result contract denies raw bodies and keeps deterministic resul
     inputSnapshot: {
       ...valid.inputSnapshot,
       generatedFrom: {
-        codeGraphPackage: "@colbymchenry/codegraph",
-        codeGraphVersion: "1.6.4"
+        codeFactsProvider: "builtin",
+        codeFactsVersion: "builtin-v3"
       }
     }
   } as any).valid).toBe(false);
@@ -373,7 +374,7 @@ test("projection result contract denies raw bodies and keeps deterministic resul
     ...valid,
     inputSnapshot: {
       ...valid.inputSnapshot,
-      generatedFrom: { ...valid.inputSnapshot.generatedFrom, codeGraphBinaryDigest: `sha256:${"4".repeat(64)}` }
+      generatedFrom: { ...valid.inputSnapshot.generatedFrom, codeFactsBinaryDigest: `sha256:${"4".repeat(64)}` }
     }
   } as any).valid).toBe(false);
   expect(validateJsonSchema(schema as any, {
@@ -381,22 +382,22 @@ test("projection result contract denies raw bodies and keeps deterministic resul
     inputSnapshot: {
       ...valid.inputSnapshot,
       indexedWorktreeDigest: null,
-      generatedFrom: { ...valid.inputSnapshot.generatedFrom, codeGraphStatus: "unavailable" }
+      generatedFrom: { ...valid.inputSnapshot.generatedFrom, codeFactsStatus: "unavailable" }
     }
   } as any).valid).toBe(true);
-  for (const codeGraphVersion of ["1.4.0", "1.6.1"]) {
+  for (const codeFactsVersion of ["1.6.4", "builtin-v2"]) {
     expect(validateJsonSchema(schema as any, {
       ...valid,
       outputSnapshot: {
         ...valid.outputSnapshot,
-        generatedFrom: { ...valid.outputSnapshot.generatedFrom, codeGraphVersion }
+        generatedFrom: { ...valid.outputSnapshot.generatedFrom, codeFactsVersion }
       }
     } as any).valid).toBe(false);
   }
 });
 
 test("projection result receipt binds refresh signals without a circular hash", () => {
-  const valid = readJson("packages/contracts/fixtures/valid/projection-result.json") as unknown as ProjectionResultV3;
+  const valid = readJson("packages/contracts/fixtures/valid/projection-result.json") as unknown as ProjectionResultV4;
   const fixture = readJson("packages/contracts/fixtures/valid/architecture-refresh-signal.json") as unknown as ArchitectureRefreshSignalV2;
   const unboundSignal: ArchitectureRefreshSignalV2 = {
     ...fixture,
@@ -411,7 +412,7 @@ test("projection result receipt binds refresh signals without a circular hash", 
   const { receiptDigest: _fixtureReceipt, ...basePayload } = valid;
   const payload = { ...basePayload, refreshSignals: [unboundSignal] };
   const receiptDigest = projectionResultReceiptDigest(payload);
-  const result: ProjectionResultV3 = {
+  const result: ProjectionResultV4 = {
     ...payload,
     refreshSignals: [{ ...unboundSignal, projectionReceiptDigest: receiptDigest }],
     receiptDigest
@@ -432,8 +433,8 @@ test("projection result keeps its embedded refresh signal schema synchronized", 
 
 test("plan previews are bounded, action-typed and never ride a committed apply (#264)", () => {
   const schema = readJson("schemas/runtime/projection-result.schema.json");
-  const fixture = readJson("packages/contracts/fixtures/valid/projection-result.json") as unknown as ProjectionResultV3;
-  const withFiles = (files: ProjectionResultV3["files"], extra: Partial<ProjectionResultV3> = {}): ProjectionResultV3 => {
+  const fixture = readJson("packages/contracts/fixtures/valid/projection-result.json") as unknown as ProjectionResultV4;
+  const withFiles = (files: ProjectionResultV4["files"], extra: Partial<ProjectionResultV4> = {}): ProjectionResultV4 => {
     const { receiptDigest: _receipt, ...payload } = { ...fixture, status: "planned" as const, ...extra, files };
     return { ...payload, receiptDigest: projectionResultReceiptDigest(payload) };
   };
@@ -469,7 +470,7 @@ test("plan previews are bounded, action-typed and never ride a committed apply (
 
   // Bound to its request mode, a preview is rejected on every non-plan result, whatever its status.
   // A check or plan result always carries changes (#327); the mode check reads only its presence.
-  const modeBound = (result: ProjectionResultV3, mode: string): ProjectionResultV3 => mode === "check" || mode === "plan" ? { ...result, changes: [] } : result;
+  const modeBound = (result: ProjectionResultV4, mode: string): ProjectionResultV4 => mode === "check" || mode === "plan" ? { ...result, changes: [] } : result;
   expect(projectionResultRequestModeIssues(modeBound(valid, "plan"), "plan")).toEqual([]);
   for (const mode of ["check", "apply", "adopt"] as const) {
     expect(projectionResultRequestModeIssues(modeBound(valid, mode), mode)).toEqual([`files[].preview is only allowed on a plan result, never when mode=${mode}`]);
@@ -541,10 +542,11 @@ test("the projection manifest contract matches the schema and the writer's curre
     ...manifest,
     semanticBaseline: { ...manifest.semanticBaseline, capabilities: manifest.semanticBaseline.capabilities.map((entry: any) => ({ ...entry, ...patch })) }
   });
-  const v2Provenance = { schemaVersion: "archcontext.architecture-docs-projection-provenance/v3", sourceTreeDigest: `sha256:${"1".repeat(64)}`, modelDigest: `sha256:${"2".repeat(64)}`, projectionInputDigest: `sha256:${"3".repeat(64)}`, rendererVersion: manifest.rendererVersion, layoutVersion: manifest.layoutVersion, generatedFrom: manifest.generatedFrom };
+  const v4Provenance = { schemaVersion: "archcontext.architecture-docs-projection-provenance/v4", sourceTreeDigest: `sha256:${"1".repeat(64)}`, modelDigest: `sha256:${"2".repeat(64)}`, projectionInputDigest: `sha256:${"3".repeat(64)}`, rendererVersion: manifest.rendererVersion, layoutVersion: manifest.layoutVersion, generatedFrom: manifest.generatedFrom };
   const rejected: Array<[string, unknown]> = [
     ["v2 schemaVersion", { ...manifest, schemaVersion: "archcontext.architecture-docs-projection-manifest/v2" }],
-    ["committed provenance (#327)", { ...manifest, provenance: v2Provenance }],
+    ["v4 schemaVersion (#679)", { ...manifest, schemaVersion: "archcontext.architecture-docs-projection-manifest/v4" }],
+    ["committed provenance (#327)", { ...manifest, provenance: v4Provenance }],
     ["global sourceDigest (#327)", { ...manifest, sourceDigest: `sha256:${"4".repeat(64)}` }],
     ["global projectionDigest (#327)", { ...manifest, projectionDigest: `sha256:${"4".repeat(64)}` }],
     ["receiptDigest (#327)", { ...manifest, receiptDigest: `sha256:${"4".repeat(64)}` }],
@@ -553,8 +555,9 @@ test("the projection manifest contract matches the schema and the writer's curre
     ["baseline digests (#327)", { ...manifest, semanticBaseline: { ...manifest.semanticBaseline, digests: {} } }],
     ["row sourceDigest (#327)", withTarget({ sourceDigest: `sha256:${"4".repeat(64)}` })],
     ["row rendererVersion (#327)", withTarget({ rendererVersion: manifest.rendererVersion })],
-    ["binary digest (#266)", { ...manifest, generatedFrom: { ...manifest.generatedFrom, codeGraphBinaryDigest: `sha256:${"9".repeat(64)}` } }],
-    ["CodeGraph status (#277)", { ...manifest, generatedFrom: { ...manifest.generatedFrom, codeGraphStatus: "ready" } }],
+    ["binary digest (#266)", { ...manifest, generatedFrom: { ...manifest.generatedFrom, codeFactsBinaryDigest: `sha256:${"9".repeat(64)}` } }],
+    ["code-facts status (#277)", { ...manifest, generatedFrom: { ...manifest.generatedFrom, codeFactsStatus: "ready" } }],
+    ["retired codeGraph generatedFrom (#679)", { ...manifest, generatedFrom: { codeGraphPackage: "@colbymchenry/codegraph", codeGraphVersion: "1.6.4" } }],
     ["empty renderer", { ...manifest, rendererVersion: "" }],
     ["targets array", { ...manifest, targets: Object.values(manifest.targets) }],
     ["v3 schemaVersion (ADR-0056)", { ...manifest, schemaVersion: "archcontext.architecture-docs-projection-manifest/v3" }],
@@ -594,7 +597,7 @@ test("the projection manifest contract matches the schema and the writer's curre
 });
 
 test("the projection manifest's global digests are computed from its rows (#327)", () => {
-  const manifest = readJson("packages/contracts/fixtures/valid/projection-manifest.json") as unknown as ArchitectureDocsProjectionManifestV4;
+  const manifest = readJson("packages/contracts/fixtures/valid/projection-manifest.json") as unknown as ArchitectureDocsProjectionManifestV5;
   const digests = architectureDocsProjectionManifestDigests(manifest);
   expect(digests.modelDigest).toBe(manifest.semanticBaseline.modelDigest as any);
   expect(digests.flowProofDigest).toBe(architectureDocsProjectionManifestSemanticState(manifest).flowProofFingerprint as any);
@@ -616,7 +619,8 @@ test("the projection manifest's global digests are computed from its rows (#327)
     .toBe("archcontext.architecture-docs-projection-manifest/v2");
   expect(isSupersededArchitectureDocsProjectionManifestSchemaVersion("archcontext.architecture-docs-projection-manifest/v2")).toBe(true);
   expect(isSupersededArchitectureDocsProjectionManifestSchemaVersion("archcontext.architecture-docs-projection-manifest/v3")).toBe(true);
-  expect(isSupersededArchitectureDocsProjectionManifestSchemaVersion("archcontext.architecture-docs-projection-manifest/v4")).toBe(false);
+  expect(isSupersededArchitectureDocsProjectionManifestSchemaVersion("archcontext.architecture-docs-projection-manifest/v4")).toBe(true);
+  expect(isSupersededArchitectureDocsProjectionManifestSchemaVersion("archcontext.architecture-docs-projection-manifest/v5")).toBe(false);
   expect(architectureDocsProjectionManifestSchemaVersion("{ not json")).toBeUndefined();
 });
 
@@ -633,7 +637,7 @@ test("projection readback schema embeds canonical request and result contracts",
   expect(readback.$defs.recoveryBinding.properties.changedPaths).toEqual(request.properties.changedPaths);
   // The readback result embeds ArchitectureDigestSetV2, so its version moved with it (ADR-0056 §4).
   expect(readback.$defs.readbackResult.properties.schemaVersion.const).toBe(PROJECTION_APPLY_READBACK_RESULT_SCHEMA_VERSION);
-  expect(PROJECTION_APPLY_READBACK_RESULT_SCHEMA_VERSION).toBe("archcontext.projection-apply-readback-result/v2");
+  expect(PROJECTION_APPLY_READBACK_RESULT_SCHEMA_VERSION).toBe("archcontext.projection-apply-readback-result/v3");
   const valid = readJson("packages/contracts/fixtures/valid/projection-request.json") as unknown as ProjectionRequestV1;
   expect(projectionApplyReadbackRequestInvariantIssues(valid)).toContain("readback requires an accepted apply request");
   expect(projectionApplyReadbackRequestInvariantIssues({ ...valid, profile: "wrong" } as any)).toContain("readback request protocol is invalid");
@@ -645,7 +649,7 @@ test("projection readback schema embeds canonical request and result contracts",
 test("a committed receipt yields the exact readback request its recovery binding approved (#278)", () => {
   const fixture = readJson("packages/contracts/fixtures/valid/projection-request.json") as unknown as ProjectionRequestV1;
   const acceptedChange = { changeSetId: "changeset.observed", eventId: "event.observed", reasonCodes: ["responsibility-changed" as const], affectedNodeIds: ["capability.example"] };
-  const recovery = { targets: ["agent-context", "architecture-docs"], changedPaths: ["src/a.ts"], originalExpectedSnapshot: fixture.expected };
+  const recovery = { schemaVersion: PROJECTION_APPLY_RECOVERY_BINDING_SCHEMA_VERSION, targets: ["agent-context", "architecture-docs"], changedPaths: ["src/a.ts"], originalExpectedSnapshot: fixture.expected };
   const receipt = { result: { requestId: "projection_request.observed" }, identity: { acceptedChange }, recovery } as unknown as ProjectionApplyReceiptV1;
   const readbackRequest = projectionApplyReadbackRequestFromReceipt(receipt);
   expect(readbackRequest).toEqual({
@@ -659,8 +663,12 @@ test("a committed receipt yields the exact readback request its recovery binding
     acceptedChange
   });
   expect(projectionApplyReadbackRequestInvariantIssues(readbackRequest!)).toEqual([]);
-  // Without a recovery binding readback cannot prove the receipt, so no request is offered.
+  // Without a recovery binding or with a superseded v2 binding readback cannot prove the receipt, so no request is offered.
   expect(projectionApplyReadbackRequestFromReceipt({ ...receipt, recovery: undefined })).toBeUndefined();
+  expect(projectionApplyReadbackRequestFromReceipt({
+    ...receipt,
+    recovery: { ...recovery, schemaVersion: "archcontext.projection-apply-recovery-binding/v2" }
+  } as unknown as ProjectionApplyReceiptV1)).toBeUndefined();
 });
 
 test("projection absence binds the original request and exact current snapshot", () => {
@@ -702,11 +710,11 @@ test("projection apply recovery schemas require one exact intent, proof, or resu
   expect(validateJsonSchema(schema, proof as unknown as Json).valid).toBe(true);
   expect(validateJsonSchema(schema, {
     ...proof,
-    current: { ...proof.current, snapshot: { ...proof.current.snapshot, generatedFrom: { ...proof.current.snapshot.generatedFrom, codeGraphStatus: "unavailable" } } }
+    current: { ...proof.current, snapshot: { ...proof.current.snapshot, generatedFrom: { ...proof.current.snapshot.generatedFrom, codeFactsStatus: "unavailable" } } }
   } as unknown as Json).valid).toBe(false);
   const digest = `sha256:${"a".repeat(64)}` as const;
-  const delivered: ProjectionApplyRecoveryResultV2 = {
-    schemaVersion: "archcontext.projection-apply-recovery-result/v2",
+  const delivered: ProjectionApplyRecoveryResultV3 = {
+    schemaVersion: "archcontext.projection-apply-recovery-result/v3",
     proof,
     refreshSignals: []
   };
@@ -734,7 +742,7 @@ test("projection apply recovery schemas require one exact intent, proof, or resu
   } as any)).toContain("already-delivered recovery result cannot repeat refreshSignals");
 });
 
-function recoveryProofFixture(intent: ProjectionApplyRecoveryIntentV1): ProjectionApplyRecoveryProofV2 {
+function recoveryProofFixture(intent: ProjectionApplyRecoveryIntentV1): ProjectionApplyRecoveryProofV3 {
   const digest = `sha256:${"a".repeat(64)}` as const;
   const snapshot = {
     repositoryId: "repo.example",
@@ -744,19 +752,19 @@ function recoveryProofFixture(intent: ProjectionApplyRecoveryIntentV1): Projecti
     worktreeDigest: digest,
     sourceTreeDigest: digest,
     modelDigest: digest,
-    codeGraphDigest: digest,
+    codeFactsDigest: digest,
     indexedWorktreeDigest: digest,
     projectionInputDigest: digest,
     rendererVersion: "archcontext.docs-renderer/v6" as const,
     layoutVersion: "archcontext.docs-layout/v1" as const,
     generatedFrom: {
-      codeGraphPackage: "@colbymchenry/codegraph" as const,
-      codeGraphVersion: "1.6.4" as const,
-      codeGraphStatus: "ready" as const
+      codeFactsProvider: "builtin" as const,
+      codeFactsVersion: "builtin-v3" as const,
+      codeFactsStatus: "ready" as const
     }
   };
   const payload = {
-    schemaVersion: "archcontext.projection-apply-recovery-proof/v2" as const,
+    schemaVersion: "archcontext.projection-apply-recovery-proof/v3" as const,
     requestId: intent.requestId,
     requestDigest: digest,
     receipt: {
@@ -807,7 +815,7 @@ test("refresh-required signals bind the exact accepted ChangeSet event and taxon
 
 test("prior committed applies stay bound to the request, the digest and a both-or-neither recovery identity", () => {
   const schema = readJson("schemas/runtime/projection-result.schema.json");
-  const valid = readJson("packages/contracts/fixtures/valid/projection-result.json") as unknown as ProjectionResultV3;
+  const valid = readJson("packages/contracts/fixtures/valid/projection-result.json") as unknown as ProjectionResultV4;
   const entry = {
     applyId: `sha256:${"a".repeat(64)}` as const,
     lookupKey: `sha256:${"b".repeat(64)}` as const,
@@ -822,12 +830,12 @@ test("prior committed applies stay bound to the request, the digest and a both-o
   const withPrior = (priorCommittedApplies: unknown[]) => {
     const { receiptDigest: _receiptDigest, ...payload } = valid;
     const withoutReceipt = { ...payload, priorCommittedApplies };
-    const receiptDigest = projectionResultReceiptDigest(withoutReceipt as unknown as Omit<ProjectionResultV3, "receiptDigest">);
+    const receiptDigest = projectionResultReceiptDigest(withoutReceipt as unknown as Omit<ProjectionResultV4, "receiptDigest">);
     return {
       ...withoutReceipt,
       refreshSignals: withoutReceipt.refreshSignals.map((signal) => ({ ...signal, projectionReceiptDigest: receiptDigest })),
       receiptDigest
-    } as unknown as ProjectionResultV3;
+    } as unknown as ProjectionResultV4;
   };
 
   const accepted = withPrior([entry]);
@@ -858,14 +866,14 @@ test("prior committed applies stay bound to the request, the digest and a both-o
 
 test("orphaned-document-review human actions name exactly one reviewable path (#268)", () => {
   const schema = readJson("schemas/runtime/projection-result.schema.json");
-  const valid = readJson("packages/contracts/fixtures/valid/projection-result.json") as unknown as ProjectionResultV3;
+  const valid = readJson("packages/contracts/fixtures/valid/projection-result.json") as unknown as ProjectionResultV4;
   const requestPayloadDigest = `sha256:${"e".repeat(64)}` as const;
-  const review = (path: string | undefined, reasonCode: ProjectionResultV3["humanActions"][number]["reasonCode"] = "orphaned-document-review") =>
+  const review = (path: string | undefined, reasonCode: ProjectionResultV4["humanActions"][number]["reasonCode"] = "orphaned-document-review") =>
     ({ reasonCode, affectedNodeIds: [], ...(path === undefined ? {} : { path }), requestPayloadDigest });
-  const withActions = (humanActions: ProjectionResultV3["humanActions"], files = valid.files) => {
+  const withActions = (humanActions: ProjectionResultV4["humanActions"], files = valid.files) => {
     const { receiptDigest: _receiptDigest, ...payload } = valid;
     const withoutReceipt = { ...payload, status: "human-action-required" as const, humanActions, files };
-    return { ...withoutReceipt, receiptDigest: projectionResultReceiptDigest(withoutReceipt) } as ProjectionResultV3;
+    return { ...withoutReceipt, receiptDigest: projectionResultReceiptDigest(withoutReceipt) } as ProjectionResultV4;
   };
   const modulePath = "docs/architecture/modules/runtime-harness/automation-budget.md";
   const accepted = withActions([review(modulePath)]);
@@ -890,7 +898,7 @@ test("orphaned-document-review human actions name exactly one reviewable path (#
 
 test("a replayed result keeps the committed receipt digest and needs a committed apply (#265)", () => {
   const schema = readJson("schemas/runtime/projection-result.schema.json");
-  const valid = readJson("packages/contracts/fixtures/valid/projection-result.json") as unknown as ProjectionResultV3;
+  const valid = readJson("packages/contracts/fixtures/valid/projection-result.json") as unknown as ProjectionResultV4;
   const applyReceipt = {
     schemaVersion: "archcontext.projection-apply-identity/v1" as const,
     applyId: `sha256:${"a".repeat(64)}` as const,
@@ -904,31 +912,31 @@ test("a replayed result keeps the committed receipt digest and needs a committed
   };
   const { receiptDigest: _fixtureReceipt, ...payload } = valid;
   const committedPayload = { ...payload, applyReceipt };
-  const committed: ProjectionResultV3 = { ...committedPayload, receiptDigest: projectionResultReceiptDigest(committedPayload) };
-  const replayed: ProjectionResultV3 = { ...committed, replayed: true, written: false };
+  const committed: ProjectionResultV4 = { ...committedPayload, receiptDigest: projectionResultReceiptDigest(committedPayload) };
+  const replayed: ProjectionResultV4 = { ...committed, replayed: true, written: false };
   expect(projectionResultReceiptDigest({ ...committedPayload, replayed: true, written: false })).toBe(committed.receiptDigest);
   expect(projectionResultReceiptDigest({ ...committedPayload, replayed: true, written: true })).toBe(committed.receiptDigest);
   expect(projectionResultInvariantIssues(replayed)).toEqual([]);
   expect(validateJsonSchema(schema as any, replayed as any).valid).toBe(true);
-  const restored: ProjectionResultV3 = { ...committed, replayed: true, written: true };
+  const restored: ProjectionResultV4 = { ...committed, replayed: true, written: true };
   expect(projectionResultInvariantIssues(restored)).toEqual([]);
   expect(validateJsonSchema(schema as any, restored as any).valid).toBe(true);
 
   // A replay always says whether it wrote, and only a replay carries `written` (#325).
-  const unsaid: ProjectionResultV3 = { ...committed, replayed: true };
+  const unsaid: ProjectionResultV4 = { ...committed, replayed: true };
   expect(projectionResultInvariantIssues(unsaid)).toContain("written must be present exactly when replayed is present");
   expect(validateJsonSchema(schema as any, unsaid as any).valid).toBe(false);
-  const writtenOnly: ProjectionResultV3 = { ...committed, written: false };
+  const writtenOnly: ProjectionResultV4 = { ...committed, written: false };
   expect(projectionResultInvariantIssues(writtenOnly)).toContain("written must be present exactly when replayed is present");
   expect(validateJsonSchema(schema as any, writtenOnly as any).valid).toBe(false);
   expect(projectionResultInvariantIssues({ ...replayed, written: "no" } as any)).toContain("written must be a boolean when present");
   expect(validateJsonSchema(schema as any, { ...replayed, written: "no" } as any).valid).toBe(false);
 
-  const withoutReceipt: ProjectionResultV3 = { ...valid, replayed: true, written: false };
+  const withoutReceipt: ProjectionResultV4 = { ...valid, replayed: true, written: false };
   expect(projectionResultInvariantIssues(withoutReceipt)).toContain("replayed is only allowed on a committed apply result with applyReceipt");
   expect(validateJsonSchema(schema as any, withoutReceipt as any).valid).toBe(false);
   const planned = { ...committedPayload, status: "planned" as const };
-  const plannedReplay: ProjectionResultV3 = { ...planned, receiptDigest: projectionResultReceiptDigest(planned), replayed: true, written: false };
+  const plannedReplay: ProjectionResultV4 = { ...planned, receiptDigest: projectionResultReceiptDigest(planned), replayed: true, written: false };
   expect(projectionResultInvariantIssues(plannedReplay)).toContain("replayed is only allowed on a committed apply result with applyReceipt");
   expect(validateJsonSchema(schema as any, plannedReplay as any).valid).toBe(false);
   expect(validateJsonSchema(schema as any, { ...replayed, replayed: false } as any).valid).toBe(false);
@@ -936,12 +944,12 @@ test("a replayed result keeps the committed receipt digest and needs a committed
 
 test("a declined acceptObservedMajorChange is explicit and replaces the unresolved major change (#275)", () => {
   const schema = readJson("schemas/runtime/projection-result.schema.json");
-  const valid = readJson("packages/contracts/fixtures/valid/projection-result.json") as unknown as ProjectionResultV3;
+  const valid = readJson("packages/contracts/fixtures/valid/projection-result.json") as unknown as ProjectionResultV4;
   const requestPayloadDigest = `sha256:${"e".repeat(64)}` as const;
-  const result = (status: ProjectionResultV3["status"], humanActions: ProjectionResultV3["humanActions"], majorChangeAcceptance: unknown = "declined-unprovable-proof") => {
+  const result = (status: ProjectionResultV4["status"], humanActions: ProjectionResultV4["humanActions"], majorChangeAcceptance: unknown = "declined-unprovable-proof") => {
     const { receiptDigest: _receiptDigest, ...payload } = valid;
-    const withoutReceipt = { ...payload, status, humanActions, majorChangeAcceptance } as Omit<ProjectionResultV3, "receiptDigest">;
-    return { ...withoutReceipt, receiptDigest: projectionResultReceiptDigest(withoutReceipt) } as ProjectionResultV3;
+    const withoutReceipt = { ...payload, status, humanActions, majorChangeAcceptance } as Omit<ProjectionResultV4, "receiptDigest">;
+    return { ...withoutReceipt, receiptDigest: projectionResultReceiptDigest(withoutReceipt) } as ProjectionResultV4;
   };
   const unprovable = { reasonCode: "unprovable-required-flow" as const, affectedNodeIds: ["capability.api"], requestPayloadDigest };
   const declined = result("human-action-required", [unprovable]);
@@ -964,8 +972,8 @@ test("a declined acceptObservedMajorChange is explicit and replaces the unresolv
 
 test("a partial projection carries coverage, never counts as acceptance and never writes a carried-forward target (#327)", () => {
   const schema = readJson("schemas/runtime/projection-result.schema.json");
-  const valid = readJson("packages/contracts/fixtures/valid/projection-result.json") as unknown as ProjectionResultV3;
-  const coverage: NonNullable<ProjectionResultV3["coverage"]> = {
+  const valid = readJson("packages/contracts/fixtures/valid/projection-result.json") as unknown as ProjectionResultV4;
+  const coverage: NonNullable<ProjectionResultV4["coverage"]> = {
     complete: false,
     blockedCapabilityIds: ["capability.web"],
     blockedTargets: [{ targetId: "projection_target.entity.capability.web", path: "docs/architecture/modules/web.md", capabilityIds: ["capability.web"], reasonCodes: ["unprovable-required-flow", "verified-flow-proof-changed"] }],
@@ -973,8 +981,8 @@ test("a partial projection carries coverage, never counts as acceptance and neve
   };
   const result = (extra: Record<string, unknown>) => {
     const { receiptDigest: _receiptDigest, ...payload } = valid;
-    const withoutReceipt = { ...payload, ...extra } as Omit<ProjectionResultV3, "receiptDigest">;
-    return { ...withoutReceipt, receiptDigest: projectionResultReceiptDigest(withoutReceipt) } as ProjectionResultV3;
+    const withoutReceipt = { ...payload, ...extra } as Omit<ProjectionResultV4, "receiptDigest">;
+    return { ...withoutReceipt, receiptDigest: projectionResultReceiptDigest(withoutReceipt) } as ProjectionResultV4;
   };
   for (const status of ["planned-partial", "applied-partial"] as const) {
     const partial = result({ status, coverage });
@@ -999,7 +1007,7 @@ test("a partial projection carries coverage, never counts as acceptance and neve
   const complete = result({ status: "planned-partial", coverage: { ...coverage, complete: true } });
   expect(projectionResultInvariantIssues(complete)).toContain("coverage.complete must be false; a result that covers every target omits coverage");
   expect(validateJsonSchema(schema as any, complete as any).valid).toBe(false);
-  const applyReceipt = { schemaVersion: "archcontext.projection-apply-identity/v1" } as unknown as ProjectionResultV3["applyReceipt"];
+  const applyReceipt = { schemaVersion: "archcontext.projection-apply-identity/v1" } as unknown as ProjectionResultV4["applyReceipt"];
   const receipted = result({ status: "applied-partial", coverage, applyReceipt });
   expect(projectionResultInvariantIssues(receipted)).toContain("applied-partial status never carries applyReceipt");
   expect(validateJsonSchema(schema as any, receipted as any).valid).toBe(false);
@@ -1068,7 +1076,7 @@ test("the Node engine range is enforced from its one constant, as a distinct non
 
 test("check freshness is schema-valid, receipt-bound and internally consistent (#259)", () => {
   const schema = readJson("schemas/runtime/projection-result.schema.json");
-  const valid = readJson("packages/contracts/fixtures/valid/projection-result.json") as unknown as ProjectionResultV3;
+  const valid = readJson("packages/contracts/fixtures/valid/projection-result.json") as unknown as ProjectionResultV4;
   const stale: ProjectionFreshnessV2 = {
     ok: false,
     reasonCodes: ["projection-output-changed"],
@@ -1108,7 +1116,7 @@ test("check freshness is schema-valid, receipt-bound and internally consistent (
 
 test("check and plan architecture debt is schema-valid, receipt-bound, mode-bound and internally consistent (#326)", () => {
   const schema = readJson("schemas/runtime/projection-result.schema.json");
-  const valid = readJson("packages/contracts/fixtures/valid/projection-result.json") as unknown as ProjectionResultV3;
+  const valid = readJson("packages/contracts/fixtures/valid/projection-result.json") as unknown as ProjectionResultV4;
   const debt: ProjectionArchitectureDebtV1 = {
     coverage: "complete",
     coverageReasonCodes: [],
@@ -1128,7 +1136,7 @@ test("check and plan architecture debt is schema-valid, receipt-bound, mode-boun
   expect(projectionResultReceiptDigest({ ...payload, architectureDebt: debt })).not.toBe(projectionResultReceiptDigest(payload));
   const signed = (architectureDebt: ProjectionArchitectureDebtV1) => {
     const withoutReceipt = { ...payload, architectureDebt };
-    return { ...withoutReceipt, receiptDigest: projectionResultReceiptDigest(withoutReceipt) } as ProjectionResultV3;
+    return { ...withoutReceipt, receiptDigest: projectionResultReceiptDigest(withoutReceipt) } as ProjectionResultV4;
   };
   expect(projectionResultInvariantIssues(signed(debt))).toEqual([]);
   // Debt never rides on a committed apply, and is bound to check and plan requests.
@@ -1201,12 +1209,12 @@ test("dependency-constraint-evaluation schema holds the runbook's layerEdges abs
 
 test("docs anchors report contract: schema and invariants agree with the TypeScript constants", () => {
   const schema = readJson("schemas/runtime/docs-anchors.schema.json") as any;
-  const valid = readJson("packages/contracts/fixtures/valid/docs-anchors.json") as unknown as DocsAnchorsReportV1;
+  const valid = readJson("packages/contracts/fixtures/valid/docs-anchors.json") as unknown as DocsAnchorsReportV2;
   expect(docsAnchorsReportIssues(valid)).toEqual([]);
   expect(schema.$defs.finding.properties.kind.enum).toEqual([...DOCS_ANCHOR_FINDING_KINDS]);
   expect(schema.properties.summary.properties.byKind.required).toEqual([...DOCS_ANCHOR_FINDING_KINDS]);
   expect(schema.$defs.unchecked.properties.reasonCode.enum).toEqual([...DOCS_ANCHOR_UNCHECKED_REASON_CODES]);
-  expect(archctxCapabilities(ARCHCONTEXT_PRODUCT_VERSION).features).toContain("docs-anchors-v1");
+  expect(archctxCapabilities(ARCHCONTEXT_PRODUCT_VERSION).features).toContain("docs-anchors-v2");
 
   const [evals, hook] = valid.nodes;
   expect(docsAnchorsReportIssues({ ...valid, nodes: [hook!, evals!] })).toContain("nodes.nodeId must be sorted and unique");
@@ -1218,11 +1226,11 @@ test("docs anchors report contract: schema and invariants agree with the TypeScr
   expect(docsAnchorsReportIssues(withFinding({ ...moved, currentLines: [] }))).toContain("nodes[1].findings[0].currentLines must be non-empty, sorted and unique");
   expect(docsAnchorsReportIssues(withFinding({ ...moved, kind: "missing-path", currentLines: undefined }))).not.toContain("nodes[1].findings[0].currentLines is present only on line-moved");
   expect(docsAnchorsReportIssues(withFinding({ ...moved, kind: "missing-path" }))).toContain("nodes[1].findings[0].currentLines is present only on line-moved");
-  expect(docsAnchorsReportIssues({ ...valid, nodes: [{ ...evals!, unchecked: [{ ...hook!.unchecked[0]!, reasonCode: "codegraph-unavailable" }] }, hook!], summary: { ...valid.summary, unchecked: 2 } }))
-    .toEqual(["codegraph-unavailable is reported only when codeGraph.availability is unavailable"]);
+  expect(docsAnchorsReportIssues({ ...valid, nodes: [{ ...evals!, unchecked: [{ ...hook!.unchecked[0]!, reasonCode: "code-facts-unavailable" }] }, hook!], summary: { ...valid.summary, unchecked: 2 } }))
+    .toEqual(["code-facts-unavailable is reported only when codeFacts.availability is unavailable"]);
 
   expect(validateJsonSchema(schema, { ...valid, extra: true } as unknown as Json).valid).toBe(false);
-  expect(validateJsonSchema(schema, { ...valid, codeGraph: { availability: "unavailable" } } as unknown as Json).valid).toBe(false);
+  expect(validateJsonSchema(schema, { ...valid, codeFacts: { availability: "unavailable" } } as unknown as Json).valid).toBe(false);
   expect(validateJsonSchema(schema, withFinding({ ...moved, kind: "stale" as never }) as unknown as Json).valid).toBe(false);
   expect(validateJsonSchema(schema, withFinding({ ...moved, origin: { kind: "document", path: "../outside.md", line: 1 } }) as unknown as Json).valid).toBe(false);
 });
@@ -1242,7 +1250,7 @@ test("capabilities fixture is the exact static handshake advertised by contracts
 test("capabilities schema accepts a well-formed feature flag it does not list, so older validators accept newer releases", () => {
   const fixture = readJson("packages/contracts/fixtures/valid/archctx-capabilities.json") as unknown as ReturnType<typeof archctxCapabilities>;
   expect(fixture.features).toContain("code-facts-unavailable-error-v1");
-  expect(fixture.features).toContain("projection-manifest-contract-v4");
+  expect(fixture.features).toContain("projection-manifest-contract-v5");
   const schema = readJson("schemas/runtime/archctx-capabilities.schema.json") as any;
   const items = schema.properties.features.items as { pattern: string; examples: string[] };
   expect(items.examples).toEqual([...ARCHCTX_FEATURES]);
@@ -1262,7 +1270,7 @@ test("ARCHITECTURE_FLOW_SELECTOR_PROOF_STATUSES is the flow selector check schem
   const schema = readJson("schemas/runtime/flow-selector-check.schema.json") as any;
   expect(schema.properties.selectors.items.properties.status.enum).toEqual([...ARCHITECTURE_FLOW_SELECTOR_PROOF_STATUSES]);
   expect(schema.properties.schemaVersion.const).toBe(ARCHITECTURE_FLOW_SELECTOR_CHECK_SCHEMA_VERSION);
-  expect(ARCHCTX_FEATURES).toContain("flow-selector-check-v1");
+  expect(ARCHCTX_FEATURES).toContain("flow-selector-check-v2");
 });
 
 test("RECOMMENDATION_STATUSES is the recommendation schema's status enum", () => {
@@ -1697,12 +1705,12 @@ function fixtureNameFromSchemaVersion(schemaVersion: Json): string {
     "archcontext.architecture-event/v1": "architecture-event",
     "archcontext.architecture-snapshot/v2": "architecture-snapshot",
     "archcontext.projection-target/v1": "projection-target",
-    "archcontext.projection-result/v3": "projection-result",
+    "archcontext.projection-result/v4": "projection-result",
     "archcontext.projection-publish-run/v1": "projection-publish-run",
     "archcontext.projection-publish-status/v1": "projection-publish-status",
     "archcontext.projection-pr-verification/v1": "projection-pr-verification",
     "archcontext.projection-slice/v1": "projection-slice",
-    "archcontext.architecture-docs-projection-manifest/v4": "projection-manifest",
+    "archcontext.architecture-docs-projection-manifest/v5": "projection-manifest",
     "archcontext.evidence-item/v2": "evidence-item",
     "archcontext.evidence-binding/v1": "evidence-binding",
     "archcontext.recommendation-run/v1": "recommendation-run",
@@ -1711,7 +1719,7 @@ function fixtureNameFromSchemaVersion(schemaVersion: Json): string {
     "archcontext.runtime-refactor-scan/v1": "runtime-refactor-scan",
     "archcontext.capability-dependencies/v1": "capability-dependencies",
     "archcontext.dependency-constraint-evaluation/v1": "dependency-constraint-evaluation",
-    "archcontext.docs-anchors/v1": "docs-anchors",
+    "archcontext.docs-anchors/v2": "docs-anchors",
     "archcontext.runtime-recommendation-show/v1": "runtime-recommendation-show",
     "archcontext.recommendation-feedback/v1": "recommendation-feedback",
     "archcontext.retrieval-config/v1": "retrieval-config",

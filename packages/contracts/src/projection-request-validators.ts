@@ -23,7 +23,7 @@ import type {
   ProjectionRequestV1,
   ProjectionTargetChangeV2
 } from "./projection-types";
-import type { ProjectionResultV3 } from "./projection-apply-types";
+import type { ProjectionResultV4 } from "./projection-apply-types";
 import { ISO_INSTANT, SHA256_DIGEST, sortedUniqueIssues } from "./projection-validation-helpers";
 import { digestJson, isRepoRelativePosixPath, type Json } from "./schema";
 
@@ -68,7 +68,7 @@ export function projectionRequestInvariantIssues(input: ProjectionRequestV1): st
  * not carry: only a `plan` result previews what it would write (#264); `check`, `apply` and
  * `adopt` results never carry `files[].preview`, whatever their status.
  */
-export function projectionResultRequestModeIssues(input: ProjectionResultV3, mode: ProjectionMode): string[] {
+export function projectionResultRequestModeIssues(input: ProjectionResultV4, mode: ProjectionMode): string[] {
   const issues: string[] = [];
   if (mode !== "plan" && input.files.some((file) => file.preview !== undefined)) {
     issues.push(`files[].preview is only allowed on a plan result, never when mode=${mode}`);
@@ -319,7 +319,7 @@ export function projectionPriorCommittedAppliesIssues(
  * receipt payload to avoid a circular hash; every signal must then bind that receipt via
  * projectionReceiptDigest, which projectionResultInvariantIssues verifies.
  */
-export function projectionResultReceiptDigest(input: Omit<ProjectionResultV3, "receiptDigest">): Sha256Digest {
+export function projectionResultReceiptDigest(input: Omit<ProjectionResultV4, "receiptDigest">): Sha256Digest {
   const { replayed: _replayed, written: _written, ...payload } = input;
   const refreshSignals = payload.refreshSignals.map(({ projectionReceiptDigest: _projectionReceiptDigest, ...signal }) => signal);
   return digestJson({ ...payload, refreshSignals } as unknown as Json) as Sha256Digest;

@@ -11,8 +11,8 @@ import {
   architectureDocsProjectionManifestIssues,
   architectureDocsProjectionManifestSchemaVersion,
   isSupersededArchitectureDocsProjectionManifestSchemaVersion,
-  type ArchitectureDocsProjectionManifestTargetV4,
-  type ArchitectureDocsProjectionManifestV4,
+  type ArchitectureDocsProjectionManifestTargetV5,
+  type ArchitectureDocsProjectionManifestV5,
   type ProjectionFreshnessStaleTargetV2
 } from "@archcontext/contracts";
 import type { ArchitectureProjectionProfile } from "./layout";
@@ -78,7 +78,7 @@ export class ProjectionManifestInvalidError extends ProjectionPreconditionError 
  * `projection-manifest-upgrade-required`; any other manifest that is not a valid current-format
  * manifest is refused with `projection-manifest-invalid`.
  */
-export function parseArchitectureDocsProjectionManifest(body: string): ArchitectureDocsProjectionManifestV4 {
+export function parseArchitectureDocsProjectionManifest(body: string): ArchitectureDocsProjectionManifestV5 {
   const schemaVersion = architectureDocsProjectionManifestSchemaVersion(body);
   if (isSupersededArchitectureDocsProjectionManifestSchemaVersion(schemaVersion)) throw new ProjectionManifestUpgradeRequiredError(schemaVersion!);
   let parsed: unknown;
@@ -89,7 +89,7 @@ export function parseArchitectureDocsProjectionManifest(body: string): Architect
   }
   const issues = architectureDocsProjectionManifestIssues(parsed);
   if (issues.length > 0) throw new ProjectionManifestInvalidError(issues);
-  return parsed as ArchitectureDocsProjectionManifestV4;
+  return parsed as ArchitectureDocsProjectionManifestV5;
 }
 
 /**
@@ -99,7 +99,7 @@ export function parseArchitectureDocsProjectionManifest(body: string): Architect
  * superseded manifest is refused unless `docs apply` re-baselines; a current-format manifest that
  * fails its contract is refused. An unrecognized declared schema or unsupported floor is refused.
  */
-export function previousArchitectureDocsProjectionManifest(body: string | undefined, rebaselineSuperseded: boolean): ArchitectureDocsProjectionManifestV4 | undefined {
+export function previousArchitectureDocsProjectionManifest(body: string | undefined, rebaselineSuperseded: boolean): ArchitectureDocsProjectionManifestV5 | undefined {
   if (body === undefined) return undefined;
   let candidate: unknown;
   try { candidate = JSON.parse(body); } catch { /* Existing malformed/missing-baseline handling remains below. */ }
@@ -120,7 +120,7 @@ export function previousArchitectureDocsProjectionManifest(body: string | undefi
  * declared `schemaVersion` or floors carries no baseline and reads as undefined, as for a render.
  * `projection freshness` reads the committed profile through it.
  */
-export function readCommittedArchitectureDocsProjectionManifest(body: string): ArchitectureDocsProjectionManifestV4 | undefined {
+export function readCommittedArchitectureDocsProjectionManifest(body: string): ArchitectureDocsProjectionManifestV5 | undefined {
   return previousArchitectureDocsProjectionManifest(body, false);
 }
 
@@ -132,8 +132,8 @@ export function readCommittedArchitectureDocsProjectionManifest(body: string): A
  */
 export function evaluateArchitectureProjectionFreshness(input: {
   committedManifestBody: string | undefined;
-  committedManifest: ArchitectureDocsProjectionManifestV4 | undefined;
-  renderedTargets: ArchitectureDocsProjectionManifestV4["targets"];
+  committedManifest: ArchitectureDocsProjectionManifestV5 | undefined;
+  renderedTargets: ArchitectureDocsProjectionManifestV5["targets"];
   renderedManifestBody: string;
 }): ArchitectureProjectionFreshnessEvaluation {
   if (input.committedManifest === undefined) return architectureProjectionFreshnessWithoutBaseline(input.committedManifestBody);

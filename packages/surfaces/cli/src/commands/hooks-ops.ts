@@ -337,7 +337,7 @@ export function runtimePathsReport(cwd: string) {
     ...paths,
     runtimeRepositoryId: repositoryFingerprint(paths.repositoryRoot),
     repositoryTruthDir: join(paths.repositoryRoot, ".archcontext"),
-    codeGraphIndexDir: join(paths.repositoryRoot, ".codegraph"),
+    codeFactsStorePath: join(paths.repositoryStateDir, "code-facts.sqlite"),
     npmGlobalInstallState: "forbidden",
     overrides: { stateRootEnv: "ARCHCONTEXT_STATE_DIR", localStorePathEnv: "ARCHCONTEXT_LOCAL_STORE_PATH" }
   };

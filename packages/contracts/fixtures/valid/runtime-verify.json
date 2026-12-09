@@ -48,9 +48,9 @@
     "docs": {
       "ok": true,
       "data": {
-        "schemaVersion": "archcontext.docs-anchors/v1",
+        "schemaVersion": "archcontext.docs-anchors/v2",
         "profile": "default",
-        "codeGraph": {
+        "codeFacts": {
           "availability": "unavailable",
           "reasonCode": "index-missing"
         },

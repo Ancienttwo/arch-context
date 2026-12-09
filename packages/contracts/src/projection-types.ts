@@ -1,4 +1,5 @@
 import type { EvidenceCoverageLevelV2 } from "./ledger-records";
+import type { ARCHCONTEXT_CODE_FACTS_PROVIDER, ARCHCONTEXT_CODE_FACTS_VERSION } from "./product-version";
 import type {
   ARCHITECTURE_DOCS_RENDERER_VERSION,
   ARCHITECTURE_PROOF_P1_STATUSES,
@@ -117,19 +118,19 @@ export interface ProjectionRequestV1 {
   acceptObservedMajorChange?: true;
 }
 
-export interface ProjectionSnapshotV1 extends ProjectionExpectedSnapshotV1 {
+export interface ProjectionSnapshotV2 extends ProjectionExpectedSnapshotV1 {
   baseHeadSha: string;
   sourceTreeDigest: Sha256Digest;
   modelDigest: Sha256Digest;
-  codeGraphDigest: Sha256Digest;
+  codeFactsDigest: Sha256Digest;
   indexedWorktreeDigest: Sha256Digest | null;
   projectionInputDigest: Sha256Digest;
   rendererVersion: typeof ARCHITECTURE_DOCS_RENDERER_VERSION;
   layoutVersion: "archcontext.docs-layout/v1";
   generatedFrom: {
-    codeGraphPackage: "@colbymchenry/codegraph";
-    codeGraphVersion: "1.6.4";
-    codeGraphStatus: "ready" | "unavailable";
+    codeFactsProvider: typeof ARCHCONTEXT_CODE_FACTS_PROVIDER;
+    codeFactsVersion: typeof ARCHCONTEXT_CODE_FACTS_VERSION;
+    codeFactsStatus: "ready" | "unavailable";
   };
 }
 

@@ -1,8 +1,8 @@
 import {
   projectionTargetChangeClassification,
   type ArchitectureCapabilitySemanticStateV1,
-  type ArchitectureDocsProjectionManifestTargetV4,
-  type ArchitectureDocsProjectionManifestV4,
+  type ArchitectureDocsProjectionManifestTargetV5,
+  type ArchitectureDocsProjectionManifestV5,
   type ProjectionCoverageBlockedTargetV1,
   type ProjectionFileResultV1,
   type ProjectionTargetChangePlannedAction,
@@ -13,9 +13,9 @@ import {
 /** What one `check` or `plan` render knows, and the result's own write decision. */
 export interface ProjectionTargetChangeInput {
   /** The committed current-format manifest the render classified against; undefined without one. */
-  committed: ArchitectureDocsProjectionManifestV4 | undefined;
+  committed: ArchitectureDocsProjectionManifestV5 | undefined;
   /** Every current target's row as the complete render produced it, carried-forward targets included. */
-  renderedTargets: Record<string, ArchitectureDocsProjectionManifestTargetV4>;
+  renderedTargets: Record<string, ArchitectureDocsProjectionManifestTargetV5>;
   /** The digest of the current model (`provenance.modelDigest`), which the committed `semanticBaseline.modelDigest` anchors. */
   modelDigest: string;
   /** The current semantic state of every capability. */
@@ -84,7 +84,7 @@ export function classifyProjectionTargetChanges(input: ProjectionTargetChangeInp
   // current path. The region left at the old path is reported by the run's status and its
   // `orphaned-document-review` human action; changes[] names that path only when another target
   // still renders there.
-  const entries: Array<{ targetId: string; path: string; current?: ArchitectureDocsProjectionManifestTargetV4; committed?: ArchitectureDocsProjectionManifestTargetV4 }> = [];
+  const entries: Array<{ targetId: string; path: string; current?: ArchitectureDocsProjectionManifestTargetV5; committed?: ArchitectureDocsProjectionManifestTargetV5 }> = [];
   const coveredTargetIds = new Set<string>();
   const coveredPaths = new Set<string>();
   const add = (entry: (typeof entries)[number]) => {

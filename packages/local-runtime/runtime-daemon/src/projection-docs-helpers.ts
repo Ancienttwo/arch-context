@@ -4,13 +4,13 @@ import {
   ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH,
   digestJson,
   type AcceptedArchitectureChangeReferenceV1,
-  type ArchitectureDocumentationProjectionProvenanceV3,
+  type ArchitectureDocumentationProjectionProvenanceV4,
   type ArchitectureHistory,
   type ArchitectureRefreshSignalV2,
   type Json,
   type JsonEnvelope,
   type ProjectionRequestV1,
-  type ProjectionResultV3,
+  type ProjectionResultV4,
   type Sha256Digest,
   type StateMachineV1
 } from "@archcontext/contracts";
@@ -90,7 +90,7 @@ export function committedArchitectureDocsProfile(root: string): ArchitectureProj
 
 export function withProjectionMetadata(
   envelope: JsonEnvelope,
-  provenance: ArchitectureDocumentationProjectionProvenanceV3,
+  provenance: ArchitectureDocumentationProjectionProvenanceV4,
   runtimeSnapshot: ArchitectureDocumentationProjectionRuntimeSnapshot,
   majorChange: ArchitectureMajorChangeClassificationV1,
   refreshSignals: ArchitectureRefreshSignalV2[],
@@ -178,7 +178,7 @@ export function projectionDeletableOrphans(projection: BuiltArchitectureDocsProj
 
 export function projectionOrphanDeleteOperations(projection: BuiltArchitectureDocsProjection): Array<{
   operation: { path: string; expectedHash: string; delete: true };
-  result: ProjectionResultV3["files"][number];
+  result: ProjectionResultV4["files"][number];
 }> {
   const existingByPath = new Map(projection.loaded.existingFiles.map((file) => [file.path, file.onDisk]));
   return projectionDeletableOrphans(projection).map((orphan) => {

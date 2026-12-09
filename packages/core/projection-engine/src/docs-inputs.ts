@@ -7,7 +7,7 @@ import {
   architectureDocsProjectionManifestSchemaVersion,
   digestJson,
   isSupersededArchitectureDocsProjectionManifestSchemaVersion,
-  type ArchitectureFlowSelectorCheckV1,
+  type ArchitectureFlowSelectorCheckV2,
   type Json
 } from "@archcontext/contracts";
 import { nativeNodeSource, parseJsonOrStableYaml, parseArchitectureDecisionRecord, type NativeModel } from "@archcontext/core/architecture-domain";
@@ -197,12 +197,12 @@ export function semanticArchitectureNodes(model: NativeModel): SemanticArchitect
 export function checkArchitectureFlowSelectors(input: {
   model: NativeModel;
   selectorEvidence: ArchitectureSelectorEvidenceV1[];
-  codeGraph: ArchitectureFlowSelectorCheckV1["codeGraph"];
-}): ArchitectureFlowSelectorCheckV1 {
+  codeFacts: ArchitectureFlowSelectorCheckV2["codeFacts"];
+}): ArchitectureFlowSelectorCheckV2 {
   const model = normalizeNativeModel(input.model);
   return {
     schemaVersion: ARCHITECTURE_FLOW_SELECTOR_CHECK_SCHEMA_VERSION,
-    codeGraph: input.codeGraph,
+    codeFacts: input.codeFacts,
     ...checkSemanticFlowSelectors({
       nodes: semanticArchitectureNodes(model),
       relations: model.relations,

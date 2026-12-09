@@ -51,10 +51,12 @@ test("report shows policy denial for enabled features, CLI npm intent and teleme
   const enabled = localEgressStatus({ ...env, ARCHCONTEXT_EGRESS_MODE: "configured" }, live);
   expect(enabled.effectiveOutbound).toBe("non-local");
   expect(enabled.nonLocalEgress.every(c => c.status === "enabled")).toBe(true);
-  expect(localEgressStatus({ DO_NOT_TRACK: "0" })).toMatchObject({
+  const report = localEgressStatus({ DO_NOT_TRACK: "0" });
+  expect(report).toMatchObject({
     ok: true,
     effectiveOutbound: "local-only",
     thirdPartyTelemetry: "disabled",
-    codeGraph: { provider: "builtin", telemetry: "disabled", envVar: "NONE", effectiveValue: "disabled" }
+    codeFacts: { provider: "builtin", telemetry: "disabled" }
   });
+  expect(report).not.toHaveProperty("codeGraph");
 });

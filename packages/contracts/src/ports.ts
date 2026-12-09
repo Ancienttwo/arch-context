@@ -315,13 +315,9 @@ export interface LocalEgressReport {
   cloudContentUpload: "deny";
   secureMcpTunnel: "disabled-by-default";
   thirdPartyTelemetry: "disabled";
-  codeGraph: {
+  codeFacts: {
     provider: "builtin";
     telemetry: "disabled";
-    envVar: "NONE";
-    configuredValue: null;
-    effectiveValue: "disabled";
-    source: "archcontext-default";
   };
   warnings: string[];
 }

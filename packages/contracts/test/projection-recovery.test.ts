@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { ERROR_CATALOG, PROJECTION_COMMITTED_MANUAL_ONLY, failureEnvelope, failureIssues, knownFailure, normalizeFailureResult, projectionApplyCommittedDetails, projectionApplyManualOnlyDetails, projectionApplyReadbackRequestFromReceipt, projectionApplyRecoveryDetailsBytes, projectionApplyRecoveryDetailsFit, type ProjectionApplyReceiptV1, type ProjectionCommittedReason } from "../src";
+import { ERROR_CATALOG, PROJECTION_APPLY_RECOVERY_BINDING_SCHEMA_VERSION, PROJECTION_COMMITTED_MANUAL_ONLY, failureEnvelope, failureIssues, knownFailure, normalizeFailureResult, projectionApplyCommittedDetails, projectionApplyManualOnlyDetails, projectionApplyReadbackRequestFromReceipt, projectionApplyReceiptInvariantIssues, projectionApplyRecoveryDetailsBytes, projectionApplyRecoveryDetailsFit, type ProjectionApplyReceiptV1, type ProjectionCommittedReason } from "../src";
 
 function projectionApplyCommittedEnvelope(requestId: string, value: ProjectionApplyReceiptV1, reasonCode: ProjectionCommittedReason, written?: boolean) {
   return projectionApplyRecoveryDetailsFit(value)
@@ -19,7 +19,7 @@ function receipt(pathBytes = 0, requestId = "request.recovery"): ProjectionApply
       lookupKey: sha("a"), applyId: sha("b"),
       acceptedChange: { changeSetId: "changeset.recovery", eventId: "event.recovery", reasonCodes: ["responsibility-changed"], affectedNodeIds: ["capability.example"] }
     },
-    recovery: { targets: ["architecture-docs"], changedPaths: pathBytes ? ["src/" + "界".repeat(pathBytes) + ".ts"] : [], originalExpectedSnapshot: fixture.expected, requestDigest: sha("c") }
+    recovery: { schemaVersion: PROJECTION_APPLY_RECOVERY_BINDING_SCHEMA_VERSION, targets: ["architecture-docs"], changedPaths: pathBytes ? ["src/" + "界".repeat(pathBytes) + ".ts"] : [], originalExpectedSnapshot: fixture.expected, requestDigest: sha("c") }
   } as unknown as ProjectionApplyReceiptV1;
 }
 
@@ -101,4 +101,88 @@ test("dedicated metadata cannot change the catalog attributes or admit an unknow
     expect(() => knownFailure("AC_PROJECTION_APPLY_COMMITTED", "projection-accepted-change-committed", details, attributes)).toThrow();
   }
   expect(() => knownFailure("AC_PROJECTION_APPLY_COMMITTED", "projection-accepted-change-committed", { ...details, receipt: {} })).toThrow();
+});
+
+test("legacy 0.19.1 committed apply receipts fail closed without fabricating a readback request while keeping lookupKey and applyId (#679)", () => {
+  const validResult = JSON.parse(readFileSync(new URL("../fixtures/valid/projection-result.json", import.meta.url), "utf8"));
+  const validRequest = JSON.parse(readFileSync(new URL("../fixtures/valid/projection-request.json", import.meta.url), "utf8"));
+  const legacySnapshot = (snapshot: any) => ({
+    repositoryId: snapshot.repositoryId,
+    workspaceId: snapshot.workspaceId,
+    headSha: snapshot.headSha,
+    baseHeadSha: snapshot.baseHeadSha,
+    worktreeDigest: snapshot.worktreeDigest,
+    sourceTreeDigest: snapshot.sourceTreeDigest,
+    modelDigest: snapshot.modelDigest,
+    codeGraphDigest: snapshot.codeFactsDigest,
+    indexedWorktreeDigest: snapshot.indexedWorktreeDigest,
+    projectionInputDigest: snapshot.projectionInputDigest,
+    rendererVersion: snapshot.rendererVersion,
+    layoutVersion: snapshot.layoutVersion,
+    generatedFrom: { codeGraphPackage: "@colbymchenry/codegraph", codeGraphVersion: "1.6.4", codeGraphStatus: "ready" }
+  });
+  const legacyIdentity = {
+    schemaVersion: "archcontext.projection-apply-identity/v1",
+    lookupKey: sha("a"),
+    applyId: sha("b"),
+    repositoryId: validResult.outputSnapshot.repositoryId,
+    workspaceId: validResult.outputSnapshot.workspaceId,
+    acceptedChange: {
+      changeSetId: "changeset.legacy",
+      eventId: "event.legacy",
+      reasonCodes: ["responsibility-changed"],
+      affectedNodeIds: ["capability.api"]
+    },
+    semanticCommit: { changeSetId: "changeset.legacy.commit", idempotencyKey: "projection.legacy" },
+    ownedFilesDigest: sha("c"),
+    refreshSignalsDigest: sha("d")
+  };
+  const legacyReceipt = {
+    schemaVersion: "archcontext.projection-apply-receipt/v1",
+    identity: legacyIdentity,
+    result: {
+      ...validResult,
+      schemaVersion: "archcontext.projection-result/v3",
+      applyReceipt: legacyIdentity,
+      inputSnapshot: legacySnapshot(validResult.inputSnapshot),
+      outputSnapshot: legacySnapshot(validResult.outputSnapshot)
+    },
+    recovery: {
+      schemaVersion: "archcontext.projection-apply-recovery-binding/v2",
+      targets: ["architecture-docs"],
+      changedPaths: ["src/a.ts"],
+      originalExpectedSnapshot: validRequest.expected,
+      expectedResultingDigests: { modelDigest: sha("1"), flowProofDigest: sha("2"), projectionDigest: sha("3") },
+      rendererVersion: "archcontext.docs-renderer/v6",
+      layoutVersion: "archcontext.docs-layout/v1",
+      generatedFrom: { codeGraphPackage: "@colbymchenry/codegraph", codeGraphVersion: "1.6.4", codeGraphStatus: "ready" },
+      ownedOutputDigest: sha("4"),
+      receiptDigest: validResult.receiptDigest,
+      requestDigest: sha("5")
+    }
+  } as unknown as ProjectionApplyReceiptV1;
+
+  const issues = projectionApplyReceiptInvariantIssues(legacyReceipt);
+  expect(issues).toContain("projection result schemaVersion is invalid");
+  expect(issues).toContain("recovery schemaVersion is invalid");
+  // Automated readback refuses a superseded recovery binding rather than translating it.
+  expect(projectionApplyReadbackRequestFromReceipt(legacyReceipt)).toBeUndefined();
+  // Explicit legacy inspection/recovery details still surface complete lookupKey/applyId without readbackRequest.
+  const committedDetails = projectionApplyCommittedDetails(legacyReceipt, false);
+  expect(committedDetails).toEqual({
+    requestId: validResult.requestId,
+    lookupKey: sha("a"),
+    applyId: sha("b"),
+    requestDigest: sha("5"),
+    written: false
+  });
+  expect(Object.hasOwn(committedDetails, "readbackRequest")).toBe(false);
+  const manualDetails = projectionApplyManualOnlyDetails(legacyReceipt, false);
+  expect(manualDetails).toMatchObject({
+    requestId: validResult.requestId,
+    lookupKey: sha("a"),
+    applyId: sha("b"),
+    manualRecoveryRequired: true,
+    written: false
+  });
 });

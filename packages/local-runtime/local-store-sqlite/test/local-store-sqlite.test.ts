@@ -266,7 +266,7 @@ describe("@archcontext/local-runtime/local-store-sqlite discardable cache", () =
       repositoryId: "repo.1",
       baseSha: "abc123",
       archcontextTreeOid: null,
-      codeGraphVersion: "1.6.4",
+      codeFactsVersion: "builtin-v3",
       engineVersion: "0.17.1/2",
       measurementProfile: "edit-time"
     };

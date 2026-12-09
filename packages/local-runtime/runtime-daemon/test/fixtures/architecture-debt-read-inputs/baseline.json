@@ -17,7 +17,7 @@
         },
         "coverage": "partial",
         "coverageReasonCodes": [
-          "anchors:codegraph-unavailable",
+          "anchors:code-facts-unavailable",
           "dependencies:deferred-to-complete",
           "dependencies:not-evaluated",
           "flows:deferred-to-complete",
@@ -35,7 +35,7 @@
             "check": "anchors",
             "coverage": "partial",
             "reasonCodes": [
-              "codegraph-unavailable"
+              "code-facts-unavailable"
             ]
           },
           {
@@ -70,7 +70,7 @@
         ],
         "items": [],
         "actionsRequired": [],
-        "digest": "sha256:8cd3312ebe1706208898191a061e05f055aa2a47df9482d998b7362c2acae695"
+        "digest": "sha256:ee098fc5a69235b9b94d446325fa398a28eb73024f7e4409e351f507bf995c92"
       }
     },
     {
@@ -398,7 +398,7 @@
         },
         "coverage": "partial",
         "coverageReasonCodes": [
-          "anchors:codegraph-unavailable",
+          "anchors:code-facts-unavailable",
           "dependencies:deferred-to-complete",
           "dependencies:not-evaluated",
           "flows:deferred-to-complete",
@@ -416,7 +416,7 @@
             "check": "anchors",
             "coverage": "partial",
             "reasonCodes": [
-              "codegraph-unavailable"
+              "code-facts-unavailable"
             ]
           },
           {
@@ -451,7 +451,7 @@
         ],
         "items": [],
         "actionsRequired": [],
-        "digest": "sha256:67edf82bea4322032d72434a3d822267d75a17874a9d2876bdd7560f861b60ed"
+        "digest": "sha256:45e3a6c84fad67017ff42f4d96a6973af29c00833efd516b9aba067a5fa06c4a"
       }
     },
     {
@@ -471,7 +471,7 @@
         },
         "coverage": "partial",
         "coverageReasonCodes": [
-          "anchors:codegraph-unavailable",
+          "anchors:code-facts-unavailable",
           "dependencies:deferred-to-complete",
           "dependencies:not-evaluated",
           "flows:deferred-to-complete",
@@ -489,7 +489,7 @@
             "check": "anchors",
             "coverage": "partial",
             "reasonCodes": [
-              "codegraph-unavailable"
+              "code-facts-unavailable"
             ]
           },
           {
@@ -546,7 +546,7 @@
         "actionsRequired": [
           "archctx docs anchors --json"
         ],
-        "digest": "sha256:38a173147d191f896553884d635de522be07e2b3a1f3eff068d5b53558211201"
+        "digest": "sha256:28bac545842475b018732f3bf2c26e73ecfc995cd90e167c9330be7baa904826"
       }
     },
     {
@@ -564,7 +564,7 @@
         },
         "coverage": "partial",
         "coverageReasonCodes": [
-          "anchors:codegraph-unavailable",
+          "anchors:code-facts-unavailable",
           "dependencies:deferred-to-complete",
           "dependencies:not-evaluated",
           "flows:deferred-to-complete",
@@ -582,7 +582,7 @@
             "check": "anchors",
             "coverage": "partial",
             "reasonCodes": [
-              "codegraph-unavailable"
+              "code-facts-unavailable"
             ]
           },
           {
@@ -639,7 +639,7 @@
         "actionsRequired": [
           "archctx docs anchors --json"
         ],
-        "digest": "sha256:dabffeb7b6f2d459e0c3679b9a71b76889aadfa4c0ce81a942209532c6361623"
+        "digest": "sha256:6ecfb1e1bbde30836d3970faf53bac8dd571361b7a6e753ffbf284976f34cd48"
       }
     }
   ]

@@ -4,7 +4,7 @@ import type { ArchitectureDebtEvidence } from "@archcontext/core/review-engine";
 import {
   inspectBuiltinRepositoryCodeFacts,
   loadBuiltinCapabilityProjectionInputs,
-  type RepositoryCodeFactsV1
+  type RepositoryCodeFactsV2
 } from "@archcontext/local-runtime/builtin-code-facts";
 import { listGitVisibleFiles } from "@archcontext/local-runtime/git-adapter";
 import { projectionArchitectureDebt } from "./projection-architecture-debt";
@@ -44,7 +44,7 @@ export function readArchitectureDebtCodeFacts(
     });
   } catch {
     // Read-only open/query refusal is observable. Never retry with a writable handle or sync.
-    return unavailable(["codegraph-read-failed"]);
+    return unavailable(["code-facts-read-failed"]);
   }
   const after = inspectBuiltinRepositoryCodeFacts(root, {
     ...(options.databasePath ? { databasePath: options.databasePath } : {}),
@@ -56,16 +56,16 @@ export function readArchitectureDebtCodeFacts(
   }
   return {
     dependencies: projectionArchitectureDebt(model, {
-      root, sourceFiles, population: inputs.importPopulation, codeGraphStatus: "ready", worktreeDigest
+      root, sourceFiles, population: inputs.importPopulation, codeFactsStatus: "ready", worktreeDigest
     }),
     flows: checkArchitectureFlowSelectors({
       model, selectorEvidence: inputs.selectorEvidence,
-      codeGraph: { availability: "ready", version: after.codeGraphVersion }
+      codeFacts: { availability: "ready", version: after.codeFactsVersion }
     })
   };
 }
 
-function inspectionReasons(facts: RepositoryCodeFactsV1): string[] {
+function inspectionReasons(facts: RepositoryCodeFactsV2): string[] {
   if (facts.state === "unavailable") return [facts.reasonCode];
   return [...new Set([
     ...(facts.state === "index-missing" ? ["index-missing"] : []),

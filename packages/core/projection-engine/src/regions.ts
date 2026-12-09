@@ -1,6 +1,6 @@
 import {
   digestJson,
-  type ArchitectureDocsProjectionManifestV4,
+  type ArchitectureDocsProjectionManifestV5,
   type Json,
   type ProjectionMixedTargetV1
 } from "@archcontext/contracts";
@@ -93,7 +93,7 @@ export function generatedOutputDigest(targetId: string, body: string): string {
  * they document. A removed node is gone from the model, so this is where its skeleton is derived
  * from. No current-format manifest records none.
  */
-export function committedEntitySummaryTargets(manifest: ArchitectureDocsProjectionManifestV4 | undefined): Map<string, { path: string; nodeId: string }> {
+export function committedEntitySummaryTargets(manifest: ArchitectureDocsProjectionManifestV5 | undefined): Map<string, { path: string; nodeId: string }> {
   const targets = new Map<string, { path: string; nodeId: string }>();
   for (const [targetId, row] of Object.entries(manifest?.targets ?? {})) {
     if (row.type === "entity-summary" && typeof row.scope.id === "string") targets.set(targetId, { path: row.path, nodeId: row.scope.id });

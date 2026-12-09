@@ -147,8 +147,8 @@ function capabilityEntriesIssues(value: unknown, prefix: string, withSelectorEvi
 function generatedFromIssues(value: unknown, prefix: string): string[] {
   const generatedFrom = record(value);
   if (!generatedFrom) return [`${prefix} must be an object`];
-  const issues = exactKeys(generatedFrom, ["codeGraphPackage", "codeGraphVersion"], [], prefix);
-  for (const field of ["codeGraphPackage", "codeGraphVersion"] as const) {
+  const issues = exactKeys(generatedFrom, ["codeFactsProvider", "codeFactsVersion"], [], prefix);
+  for (const field of ["codeFactsProvider", "codeFactsVersion"] as const) {
     if (!isNonEmptyString(generatedFrom[field])) issues.push(`${prefix}.${field} must be a non-empty string`);
   }
   return issues;
