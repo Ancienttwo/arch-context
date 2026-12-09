@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Json } from "@archcontext/contracts";
@@ -17,6 +17,7 @@ import {
   createLandscape,
   createInterventionId,
   crossRepoImpact,
+  isContainedWorktreeFile,
   landscapeDigest,
   landscapeYaml,
   parseCrossRepoRelationFile,
@@ -120,6 +121,17 @@ describe("@archcontext/core/architecture-domain", () => {
         expect(() => computeWorktreeDigest(root, ["file-link.txt"])).toThrow(WorktreeCheckoutBoundaryError);
       } catch (error) {
         if (!["EPERM", "EACCES", "ENOTSUP"].includes((error as { code?: string }).code ?? "")) throw error;
+      }
+
+      // Contained regular files remain classified as contained without opening the file itself
+      // (matters on macOS/Bun where realpathSync.native opens O_RDONLY and fails EACCES on 0o000).
+      const lockedPath = join(root, "real", "locked.txt");
+      writeFileSync(lockedPath, "locked\n");
+      if (process.platform !== "win32") chmodSync(lockedPath, 0o000);
+      try {
+        expect(isContainedWorktreeFile(root, "real/locked.txt")).toBe(true);
+      } finally {
+        if (process.platform !== "win32") chmodSync(lockedPath, 0o600);
       }
     } finally {
       rmSync(rootLink, { recursive: true, force: true });
