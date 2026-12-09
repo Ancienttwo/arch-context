@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadCapabilitySourceFootprintDigests, type NativeModel } from "@archcontext/core/projection-engine";
@@ -502,6 +502,41 @@ describe("projection source files (#257)", () => {
         "app/test/index.test.ts"
       ]);
     } finally {
+      removeTempRoot(root);
+    }
+  });
+
+  test("excludes files reached through symlinked or redirected parent directories (#685)", () => {
+    const root = createFootprintFixture();
+    const outside = mkdtempSync(join(tmpdir(), "archctx-git-visible-outside-"));
+    try {
+      mkdirSync(join(root, "app/linked"), { recursive: true });
+      mkdirSync(join(root, "app/internal"), { recursive: true });
+      writeFileSync(join(root, "app/linked/target.ts"), "export const tracked = 1;\n");
+      writeFileSync(join(root, "app/internal/target.ts"), "export const internal = 1;\n");
+      commitAll(root, "track files under directories that will be redirected");
+
+      // Replace tracked parent directories with links to an external dir and an internal dir.
+      writeFileSync(join(outside, "target.ts"), "export const external = 1;\n");
+      rmSync(join(root, "app/linked"), { recursive: true, force: true });
+      rmSync(join(root, "app/internal"), { recursive: true, force: true });
+      const dirLinkType = process.platform === "win32" ? "junction" : "dir";
+      symlinkSync(outside, join(root, "app/linked"), dirLinkType);
+      symlinkSync(join(root, "app/src"), join(root, "app/internal"), dirLinkType);
+
+      // Git still reports the cached paths, but canonical checkout filtering drops both.
+      const visible = listGitVisibleFiles(root);
+      expect(visible).not.toContain("app/linked/target.ts");
+      expect(visible).not.toContain("app/internal/target.ts");
+      expect(visible).not.toContain("app/linked");
+      expect(visible).not.toContain("app/internal");
+      expect(visible).toEqual([
+        ".gitignore",
+        "app/src/index.ts",
+        "app/test/index.test.ts"
+      ]);
+    } finally {
+      removeTempRoot(outside);
       removeTempRoot(root);
     }
   });

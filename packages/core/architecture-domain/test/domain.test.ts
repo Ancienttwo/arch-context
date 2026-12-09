@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { Json } from "@archcontext/contracts";
 import {
   DuplicateModelKeyError,
+  WorktreeCheckoutBoundaryError,
   assertRepoRelativePath,
   activeRepositoriesForTask,
   addCrossRepoRelation,
@@ -12,6 +13,7 @@ import {
   bindRepository,
   computeReviewWorktreeDigest,
   computeWorktreeDigest,
+  computeWorktreeDigests,
   createLandscape,
   createInterventionId,
   crossRepoImpact,
@@ -81,6 +83,49 @@ describe("@archcontext/core/architecture-domain", () => {
   test("worktree digest refuses a missing or old-style file list instead of digesting nothing", () => {
     expect(() => computeWorktreeDigest(process.cwd(), undefined as unknown as string[])).toThrow("computeWorktreeDigest requires the Git-visible file list");
     expect(() => computeWorktreeDigest(process.cwd(), { ignore: ["x"] } as unknown as string[])).toThrow("computeWorktreeDigest requires the Git-visible file list");
+  });
+
+  test("worktree digest enforces canonical checkout containment and rejects symlinked parents or out-of-scope entries (#685)", () => {
+    const root = mkdtempSync(join(tmpdir(), "archctx-domain-boundary-"));
+    const outside = mkdtempSync(join(tmpdir(), "archctx-domain-outside-"));
+    const rootLink = join(tmpdir(), `archctx-domain-root-link-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+    try {
+      mkdirSync(join(root, "real"), { recursive: true });
+      writeFileSync(join(root, "real", "inside.txt"), "inside\n");
+      writeFileSync(join(outside, "external.txt"), "outside-v1\n");
+
+      expect(() => computeWorktreeDigest(root, ["../external.txt"])).toThrow(WorktreeCheckoutBoundaryError);
+      expect(() => computeWorktreeDigest(root, ["/etc/hosts"])).toThrow(WorktreeCheckoutBoundaryError);
+      expect(() => computeWorktreeDigest(root, ["real/../real/inside.txt"])).toThrow(WorktreeCheckoutBoundaryError);
+      expect(() => computeWorktreeDigests(root, ["real/inside.txt"], { files: ["../external.txt"], options: {} })).toThrow(WorktreeCheckoutBoundaryError);
+
+      const dirLinkType = process.platform === "win32" ? "junction" : "dir";
+      symlinkSync(outside, join(root, "redirected"), dirLinkType);
+      symlinkSync(join(root, "real"), join(root, "internal-link"), dirLinkType);
+      expect(() => computeWorktreeDigest(root, ["redirected/external.txt"])).toThrow(WorktreeCheckoutBoundaryError);
+      expect(() => computeWorktreeDigest(root, ["internal-link/inside.txt"])).toThrow(WorktreeCheckoutBoundaryError);
+      expect(() => computeWorktreeDigests(root, ["real/inside.txt"], { files: ["redirected/external.txt"], options: {} })).toThrow(WorktreeCheckoutBoundaryError);
+
+      // A symlinked checkout root still hashes regular in-checkout files identically to the canonical root.
+      try {
+        symlinkSync(root, rootLink, dirLinkType);
+        expect(computeWorktreeDigest(rootLink, ["real/inside.txt"])).toBe(computeWorktreeDigest(root, ["real/inside.txt"]));
+      } catch (error) {
+        if (!["EPERM", "EACCES", "ENOTSUP"].includes((error as { code?: string }).code ?? "")) throw error;
+      }
+
+      // Direct file symlinks are rejected even when pointing inside the checkout.
+      try {
+        symlinkSync(join(root, "real", "inside.txt"), join(root, "file-link.txt"), "file");
+        expect(() => computeWorktreeDigest(root, ["file-link.txt"])).toThrow(WorktreeCheckoutBoundaryError);
+      } catch (error) {
+        if (!["EPERM", "EACCES", "ENOTSUP"].includes((error as { code?: string }).code ?? "")) throw error;
+      }
+    } finally {
+      rmSync(rootLink, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   test("worktree digest ignores configured generated state", () => {

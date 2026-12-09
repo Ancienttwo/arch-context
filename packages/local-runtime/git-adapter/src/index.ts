@@ -1,9 +1,9 @@
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { bindRepository, matchesGlob, type GitTrackedTreeEntry, type RepositoryBinding } from "@archcontext/core/architecture-domain";
+import { bindRepository, isContainedWorktreeFile, matchesGlob, type GitTrackedTreeEntry, type RepositoryBinding } from "@archcontext/core/architecture-domain";
 import { digestJson, type Json } from "@archcontext/contracts";
 import { isGitRevisionArgument, localGitEnv, readGitBlobTree, readGitBlobs, stripGitLineTerminator } from "./blob-reader";
 import { GitVisibleFilesUnavailableError } from "./sparse-worktree";
@@ -113,8 +113,9 @@ export async function withDetachedGitWorktree<T>(root: string, commitSha: string
  * gitignored file — a build artifact, a cache, a nested `node_modules`, a local secret — is never
  * part of a capability's source, even when a `source.include` glob matches it, and never moves a
  * digest. Reads the index and the worktree only, never history, so it behaves the same in a
- * shallow clone. Paths that are not regular files in the worktree (a tracked file deleted locally,
- * a symlink, a submodule) are dropped: there are no bytes to digest.
+ * shallow clone. Paths that are not regular files contained within the canonical checkout root
+ * (a tracked file deleted locally, a symlink, a file reached through a symlinked or redirected
+ * parent directory, a submodule) are dropped: they are out of scope for repository-local digests.
  *
  * `pathspec` narrows the listing to one repo-relative directory (`git ls-files -- <pathspec>`) for a
  * reader that needs only that directory; paths stay relative to `root`.
@@ -133,14 +134,10 @@ export function listGitVisibleFiles(root: string, pathspec?: string): string[] {
     const detail = typeof stderr === "string" && stderr.trim() !== "" ? stderr.trim() : error instanceof Error ? error.message : String(error);
     throw new GitVisibleFilesUnavailableError(root, detail);
   }
+  const canonicalRoot = realpathSync.native(resolve(root));
+  const verifiedDirectories = new Map<string, boolean>();
   return [...new Set(output.split("\0").filter(Boolean))]
-    .filter((path) => {
-      try {
-        return lstatSync(join(root, path)).isFile();
-      } catch {
-        return false;
-      }
-    })
+    .filter((path) => isContainedWorktreeFile(canonicalRoot, path, { canonicalRoot, verifiedDirectories }))
     .sort((left, right) => left.localeCompare(right));
 }
 

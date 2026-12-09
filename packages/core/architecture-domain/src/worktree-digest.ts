@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { readFileSync, realpathSync, statSync } from "node:fs";
-import { resolve } from "node:path";
-import { digestJson, isRepoRelativePosixPath, stableId, type Json } from "@archcontext/contracts";
+import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readFileSync, realpathSync } from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { digestJson, isCanonicalRepoRelativePosixPath, isRepoRelativePosixPath, stableId, type Json } from "@archcontext/contracts";
 
 export interface RepositoryBinding {
   repositoryId: string;
@@ -65,6 +65,108 @@ export function normalizeDottedId(value: string): string {
     .join(".");
 }
 
+export interface ContainedWorktreeFile {
+  canonicalPath: string;
+  dev: bigint;
+  ino: bigint;
+}
+
+export interface ContainedWorktreeCheckOptions {
+  canonicalRoot?: string;
+  verifiedDirectories?: Map<string, boolean>;
+}
+
+export class WorktreeCheckoutBoundaryError extends Error {
+  constructor(
+    readonly path: string,
+    readonly reason: string
+  ) {
+    super(`Worktree path outside canonical checkout (${reason}): ${path}`);
+    this.name = "WorktreeCheckoutBoundaryError";
+  }
+}
+
+function isStrictlyInsideRoot(canonicalRoot: string, canonicalTarget: string): boolean {
+  const rel = relative(canonicalRoot, canonicalTarget);
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+function resolveExistingCanonicalRoot(root: string): string {
+  return realpathSync.native(resolve(root));
+}
+
+/**
+ * Verifies that `path` is a canonical repo-relative POSIX path to an existing regular file under
+ * the canonical checkout root, with no symlinked or redirected parent directories and no final
+ * symlink. Throws `WorktreeCheckoutBoundaryError` when the path is out of scope or traverses a
+ * symlink, and lets `ENOENT` propagate for missing paths that stayed inside the checkout.
+ */
+export function resolveContainedWorktreeFile(
+  root: string,
+  path: string,
+  options: ContainedWorktreeCheckOptions = {}
+): ContainedWorktreeFile {
+  if (!isCanonicalRepoRelativePosixPath(path)) {
+    throw new WorktreeCheckoutBoundaryError(path, "invalid-repo-relative-path");
+  }
+  const canonicalRoot = options.canonicalRoot ?? resolveExistingCanonicalRoot(root);
+  const verifiedDirectories = options.verifiedDirectories;
+  const segments = path.split("/");
+
+  for (let index = 0; index < segments.length - 1; index += 1) {
+    const prefix = segments.slice(0, index + 1).join("/");
+    const cached = verifiedDirectories?.get(prefix);
+    if (cached === true) continue;
+    if (cached === false) {
+      throw new WorktreeCheckoutBoundaryError(path, "redirected-parent-directory");
+    }
+    const dirPath = join(canonicalRoot, ...segments.slice(0, index + 1));
+    const dirStat = lstatSync(dirPath);
+    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+      verifiedDirectories?.set(prefix, false);
+      throw new WorktreeCheckoutBoundaryError(path, dirStat.isSymbolicLink() ? "symlink-parent-directory" : "non-directory-parent");
+    }
+    const canonicalDir = realpathSync.native(dirPath);
+    if (!isStrictlyInsideRoot(canonicalRoot, canonicalDir)) {
+      verifiedDirectories?.set(prefix, false);
+      throw new WorktreeCheckoutBoundaryError(path, "parent-escapes-checkout");
+    }
+    verifiedDirectories?.set(prefix, true);
+  }
+
+  const filePath = join(canonicalRoot, ...segments);
+  const fileStat = lstatSync(filePath, { bigint: true });
+  if (fileStat.isSymbolicLink()) {
+    throw new WorktreeCheckoutBoundaryError(path, "symlink-file");
+  }
+  if (!fileStat.isFile()) {
+    throw new WorktreeCheckoutBoundaryError(path, "non-regular-file");
+  }
+  const canonicalPath = realpathSync.native(filePath);
+  if (!isStrictlyInsideRoot(canonicalRoot, canonicalPath)) {
+    throw new WorktreeCheckoutBoundaryError(path, "file-escapes-checkout");
+  }
+  return { canonicalPath, dev: fileStat.dev, ino: fileStat.ino };
+}
+
+/**
+ * Returns `true` only when `path` resolves to an existing regular file strictly inside the
+ * canonical checkout root without traversing any symlinked or redirected directory. Out-of-scope,
+ * symlinked, missing, or non-regular entries return `false`.
+ */
+export function isContainedWorktreeFile(
+  root: string,
+  path: string,
+  options: ContainedWorktreeCheckOptions = {}
+): boolean {
+  try {
+    resolveContainedWorktreeFile(root, path, options);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Digest of the worktree files a precondition binds. `files` is the repository's Git-visible
  * universe (tracked plus untracked, non-ignored regular files), listed by the local runtime's Git
@@ -72,9 +174,17 @@ export function normalizeDottedId(value: string): string {
  * nested `node_modules`, build output, a desktop worktree — can never move the digest. The fixed
  * ignores and `options.ignore` exclude further paths from that universe. A tracked file deleted
  * locally is absent from the listing, so the deletion still changes the digest.
+ *
+ * Every non-ignored entry is independently verified for canonical checkout containment across all
+ * parent directories and opened without following symlinks; out-of-scope, symlinked, or redirected
+ * paths fail closed with `WorktreeCheckoutBoundaryError`.
  */
 export function computeWorktreeDigest(root: string, files: readonly string[], options: WorktreeDigestOptions = {}): string {
-  return digestJson(worktreeDigestPaths(files, options).map((path) => readWorktreeDigestEntry(root, path)));
+  const paths = worktreeDigestPaths(files, options);
+  if (paths.length === 0) return digestJson([]);
+  const canonicalRoot = resolveExistingCanonicalRoot(root);
+  const verifiedDirectories = new Map<string, boolean>();
+  return digestJson(paths.map((path) => readWorktreeDigestEntry(canonicalRoot, path, verifiedDirectories)));
 }
 
 /** Hashes two views of one worktree, reusing the content hash for files shared by both. */
@@ -83,15 +193,19 @@ export function computeWorktreeDigests(
   gitVisibleFiles: readonly string[],
   secondView: { files: readonly string[]; options: WorktreeDigestOptions }
 ): [string, string] {
+  const firstPaths = worktreeDigestPaths(gitVisibleFiles, {});
+  const secondPaths = worktreeDigestPaths(secondView.files, secondView.options);
+  const canonicalRoot = firstPaths.length > 0 || secondPaths.length > 0 ? resolveExistingCanonicalRoot(root) : undefined;
+  const verifiedDirectories = new Map<string, boolean>();
   const entries = new Map<string, ReturnType<typeof readWorktreeDigestEntry>>();
   const digest = (paths: string[]) => digestJson(paths.map((path) => {
     const existing = entries.get(path);
     if (existing) return existing;
-    const entry = readWorktreeDigestEntry(root, path);
+    const entry = readWorktreeDigestEntry(canonicalRoot!, path, verifiedDirectories);
     entries.set(path, entry);
     return entry;
   }));
-  return [digest(worktreeDigestPaths(gitVisibleFiles, {})), digest(worktreeDigestPaths(secondView.files, secondView.options))];
+  return [digest(firstPaths), digest(secondPaths)];
 }
 
 function worktreeDigestPaths(files: readonly string[], options: WorktreeDigestOptions): string[] {
@@ -110,12 +224,31 @@ function worktreeDigestPaths(files: readonly string[], options: WorktreeDigestOp
     .sort();
 }
 
-function readWorktreeDigestEntry(root: string, path: string) {
-  const absolute = resolve(root, path);
+function readWorktreeDigestEntry(canonicalRoot: string, path: string, verifiedDirectories: Map<string, boolean>) {
+  const checked = resolveContainedWorktreeFile(canonicalRoot, path, { canonicalRoot, verifiedDirectories });
+  let fd: number;
+  try {
+    fd = openSync(checked.canonicalPath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ELOOP") {
+      throw new WorktreeCheckoutBoundaryError(path, "symlink-file");
+    }
+    throw error;
+  }
+  let bytes: Buffer;
+  try {
+    const opened = fstatSync(fd, { bigint: true });
+    if (!opened.isFile() || opened.dev !== checked.dev || opened.ino !== checked.ino) {
+      throw new WorktreeCheckoutBoundaryError(path, "file-identity-changed");
+    }
+    bytes = readFileSync(fd);
+  } finally {
+    closeSync(fd);
+  }
   return {
     path,
-    size: statSync(absolute).size,
-    digest: createHash("sha256").update(readFileSync(absolute)).digest("hex")
+    size: bytes.length,
+    digest: createHash("sha256").update(bytes).digest("hex")
   };
 }
 

@@ -62,14 +62,19 @@ export {
   type TargetState
 } from "./landscape";
 export {
+  WorktreeCheckoutBoundaryError,
   assertRepoRelativePath,
   bindRepository,
   canonicalRepositoryRoot,
   computeReviewWorktreeDigest,
   computeWorktreeDigest,
   computeWorktreeDigests,
+  isContainedWorktreeFile,
   normalizeDottedId,
   repositoryFingerprint,
+  resolveContainedWorktreeFile,
+  type ContainedWorktreeCheckOptions,
+  type ContainedWorktreeFile,
   type GitTrackedTreeEntry,
   type RepositoryBinding,
   type ReviewWorktreeDigestInput,
