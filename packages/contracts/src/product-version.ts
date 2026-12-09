@@ -11,7 +11,7 @@ import {
 
 export const ARCHCONTEXT_PRODUCT_NAME = "archctx" as const;
 export const ARCHCONTEXT_PRODUCT_VERSION = "0.19.1" as const;
-export const ARCHCONTEXT_PACKAGE_MANAGER = "bun@1.4.4" as const;
+export const ARCHCONTEXT_PACKAGE_MANAGER = "bun@1.4.5" as const;
 export const ARCHCONTEXT_NODE_RANGE = ">=22.22 <27" as const;
 export const LOCAL_RUNTIME_RPC_SCHEMA_VERSION = "archcontext.runtime-rpc/v2" as const;
 export const ARCHCONTEXT_SCHEMA_SET_VERSION = "2026-07-11.explorer-view-v2" as const;
