@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0046.refactor-decisions-in-git
 title: Refactor Decisions in Git
-status: accepted
 decidedAt: 2026-10-13
 appliesTo:
   - module.architecture-context.contracts

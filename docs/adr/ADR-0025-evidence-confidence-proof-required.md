@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0025.evidence-confidence-proof-required
 title: Evidence Confidence and Proof Required
-status: accepted
 decidedAt: 2026-06-19
 appliesTo:
   - component.architecture-context.core.refactor-decision

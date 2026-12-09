@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0030.model-interop-adapters
 title: Model Interop Adapters
-status: accepted
 decidedAt: 2026-06-19
 appliesTo:
   - module.architecture-context.surfaces

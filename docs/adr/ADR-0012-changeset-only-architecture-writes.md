@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0012.changeset-only-architecture-writes
 title: ChangeSet-only Architecture Writes
-status: accepted
 decidedAt: 2026-06-19
 appliesTo:
   - component.architecture-context.core.changeset-engine

@@ -10,8 +10,7 @@ import { readConfig, RECEIPT_GATE_STEPS } from "./verify-ci.mjs";
 const PACKAGE_JSON = readFileSync("package.json", "utf8");
 const WORKFLOW = readFileSync(".github/workflows/verify.yml", "utf8");
 const VERIFY_GOVERNANCE = readFileSync("scripts/verify-governance.mjs", "utf8");
-const ADR_INDEX = readFileSync("docs/adr/README.md", "utf8");
-const ADR_SUPERSEDED = readFileSync("docs/adr/ADR-0052-governance-composite-verification-receipt.md", "utf8");
+const ADR_INDEX = readFileSync("docs/adr-index.md", "utf8");
 const ADR_0055 = readFileSync("docs/adr/ADR-0055-governance-receipt-spans-run-attempts.md", "utf8");
 const SCRIPT_SURFACE_POLICY = readFileSync("docs/adr/ADR-0051-script-surface-policy.md", "utf8");
 const ROOT_PACKAGE = JSON.parse(PACKAGE_JSON) as { scripts?: Record<string, string> };
@@ -161,12 +160,7 @@ describe("governance verify workflow", () => {
   test("ADR-0055 supersedes ADR-0052 and states the run-scoped receipt rule", () => {
     expect(ADR_INDEX).toContain("ADR-0055 | Governance Receipt Spans the Run Attempts of One SHA");
     expect(ADR_INDEX.indexOf("| ADR-0055 |")).toBeGreaterThan(ADR_INDEX.indexOf("| ADR-0054 |"));
-    expect(ADR_SUPERSEDED).toContain("status: superseded");
-    expect(ADR_SUPERSEDED).toContain("supersededBy: adr.0055.governance-receipt-spans-run-attempts");
-    // This PR changes ADR-0052's frontmatter only. This assertion pins one representative sentence of
-    // the body that would be rewritten if the old rule were restated here; it is not a byte-diff.
-    expect(ADR_SUPERSEDED).toContain('Only "Re-run all jobs" can produce a Governance receipt.');
-    expect(ADR_0055).toContain("status: accepted");
+    expect(existsSync("docs/adr/ADR-0052-governance-composite-verification-receipt.md")).toBe(false);
     expect(ADR_0055).toContain("  - adr.0052.governance-composite-verification-receipt");
     for (const statement of [
       "a receipt spans the attempts of one run on one SHA",

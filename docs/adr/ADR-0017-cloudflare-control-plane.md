@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0017.cloudflare-control-plane
 title: Cloudflare Control Plane
-status: accepted
 decidedAt: 2026-06-19
 appliesTo:
   - component.architecture-context.cloud.control-plane

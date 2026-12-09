@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0050.architecture-ledger-authority-matrix
 title: Architecture Ledger Authority Matrix
-status: accepted
 decidedAt: 2026-06-25
 appliesTo:
   - module.architecture-context.contracts
@@ -20,7 +19,6 @@ supersedes: []
 
 > Moved from `docs/architecture/` by [#434](https://github.com/Ancienttwo/arch-context/issues/434); ledger contract: [ADR-0040](ADR-0040-hybrid-architecture-ledger.md).
 
-> Status: AL0 accepted contract
 > ADR: `docs/adr/ADR-0040-hybrid-architecture-ledger.md`
 > Contract source: `packages/contracts/src/ledger.ts`
 

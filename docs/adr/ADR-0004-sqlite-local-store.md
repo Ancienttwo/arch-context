@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0004.sqlite-local-store
 title: SQLite Local Store
-status: accepted
 decidedAt: 2026-06-19
 appliesTo:
   - component.architecture-context.local-runtime.local-store-sqlite

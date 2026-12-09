@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0009.target-state-vs-migration-state
 title: Target State vs Migration State
-status: accepted
 decidedAt: 2026-06-19
 appliesTo:
   - component.architecture-context.core.architecture-domain

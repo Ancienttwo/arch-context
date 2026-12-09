@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0001.agentic-architecture-control-loop
 title: Agentic Architecture Control Loop
-status: accepted
 decidedAt: 2026-06-19
 appliesTo:
   - component.architecture-context.core.application

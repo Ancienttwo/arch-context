@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0037.runtime-state-placement
 title: Runtime State Placement and Identity
-status: accepted
 decidedAt: 2026-06-23
 appliesTo:
   - component.architecture-context.local-runtime.local-store-sqlite

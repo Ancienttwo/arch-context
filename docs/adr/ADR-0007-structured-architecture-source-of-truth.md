@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0007.structured-architecture-source-of-truth
 title: Structured Architecture Source of Truth
-status: accepted
 decidedAt: 2026-06-19
 appliesTo:
   - module.architecture-context.local-runtime

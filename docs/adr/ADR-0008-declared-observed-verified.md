@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0008.declared-observed-verified
 title: Declared / Observed / Verified
-status: accepted
 decidedAt: 2026-06-19
 appliesTo:
   - component.architecture-context.core.review-engine

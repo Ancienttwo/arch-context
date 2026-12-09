@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0006.cli-and-mcp-thin-adapters
 title: CLI and MCP as Thin Adapters
-status: accepted
 decidedAt: 2026-06-19
 appliesTo:
   - component.architecture-context.surfaces.cli

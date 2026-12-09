@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0035.github-governance-privacy-contract
 title: GitHub Governance Privacy Contract
-status: accepted
 decidedAt: 2026-06-20
 appliesTo:
   - module.architecture-context.cloud

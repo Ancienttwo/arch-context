@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0032.browser-architecture-explorer
 title: Browser Architecture Explorer
-status: accepted
 decidedAt: 2026-06-20
 appliesTo:
   - component.architecture-context.local-runtime.runtime-daemon

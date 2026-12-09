@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0044.authority-aware-explorer-view-compiler
 title: Authority-Aware Explorer View Compiler
-status: accepted
 decidedAt: 2026-07-11
 appliesTo:
   - module.architecture-context.contracts

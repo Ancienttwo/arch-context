@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0011.architecture-intervention
 title: Architecture Intervention
-status: accepted
 decidedAt: 2026-06-19
 appliesTo:
   - component.architecture-context.core.refactor-decision

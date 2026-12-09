@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0029.notification-providers
 title: Notification Providers
-status: accepted
 decidedAt: 2026-06-19
 appliesTo:
   - module.architecture-context.contracts

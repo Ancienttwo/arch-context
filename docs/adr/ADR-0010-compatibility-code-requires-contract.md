@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0010.compatibility-code-requires-contract
 title: Compatibility Code Requires Contract
-status: accepted
 decidedAt: 2026-06-19
 appliesTo:
   - component.architecture-context.core.policy-engine

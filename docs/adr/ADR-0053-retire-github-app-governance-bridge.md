@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0053.retire-github-app-governance-bridge
 title: Retire the GitHub App Governance Bridge
-status: accepted
 decidedAt: 2026-11-03
 appliesTo:
   - module.architecture-context.cloud
@@ -18,9 +17,7 @@ supersedes:
 
 # ADR-0053: Retire the GitHub App Governance Bridge
 
-> **Status**: Accepted by the owner on #478 on 2026-11-05 (decision https://github.com/Ancienttwo/arch-context/pull/478#issuecomment-6640095044). Follow-up issues implement the removal. The acceptance commit moved ADR-0015, ADR-0016, ADR-0024 and ADR-0027 to `superseded` with `supersededBy: adr.0053.retire-github-app-governance-bridge`, and applied the ADR-0003, ADR-0017 and ADR-0035 amendments below.
->
-> **Origin**: PR #478 (owner decision https://github.com/Ancienttwo/arch-context/pull/478#issuecomment-6636922610)
+> **Origin**: PR #478 (owner decision https://github.com/Ancienttwo/arch-context/pull/478#issuecomment-6636922610, accepted 2026-11-05 in https://github.com/Ancienttwo/arch-context/pull/478#issuecomment-6640095044). Supersedes ADR-0015, ADR-0016, ADR-0024 and ADR-0027 (removed from `docs/adr/`), and applies the ADR-0003, ADR-0017 and ADR-0035 amendments below.
 >
 > **Implementation**: Rollout step 3 landed in #501 (merge `cbc5761a`, 2026-11-08) and the residue cleanup that followed it. It ships as `archctx` and `archctx-contracts` 0.12.0. Step 1 was re-checked on 2026-11-08: `/rulesets` and `/rules/branches/main` return `[]`, and `main` has no branch protection. For step 2, the `archcontext-staging` App posted one check run on the #496 and #499 heads and none on the #501 head or later. 0.12.0 was published on 2026-11-09 from `478fc5c1` (tag `v0.12.0`). Step 4 ran on 2026-11-09: the Worker `archcontext-fg2-staging` was deleted along with its secrets, and the `archcontext.repoharness.com` custom domain no longer exists. Only three secrets were ever set: `ARCHCONTEXT_READBACK_SECRET` was absent. Step 5: the local key copies `_ops/env/fg2-staging.env` and `_ops/env/fg2-staging.github-app.private-key.pem` were deleted. The owner deleted the App registration (ID `4102781`) and its private key from the App settings page on 2026-11-09. `GET /apps/archcontext-staging` now returns 404. Step 6 ran on 2026-11-09: the D1 database `archcontext-control-plane-staging` (`27f60a8d-e93a-4e7a-b7cc-035f4f842b26`) was deleted without an export. It had served no queries in the previous 24 hours.
 

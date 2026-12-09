@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0049.architecture-layers-and-runtime-topology
 title: Architecture Layers and the Runtime Topology View
-status: proposed
 decidedAt: 2026-10-25
 appliesTo:
   - module.architecture-context.contracts

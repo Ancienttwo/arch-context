@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0055.governance-receipt-spans-run-attempts
 title: Governance Receipt Spans the Run Attempts of One SHA
-status: accepted
 decidedAt: 2026-11-11
 appliesTo:
   - module.architecture-context.tooling
@@ -12,15 +11,13 @@ supersedes:
 
 # ADR-0055: Governance Receipt Spans the Run Attempts of One SHA
 
-> **Status**: Accepted by the owner on [#533](https://github.com/Ancienttwo/arch-context/issues/533) on 2026-11-11 (decision https://github.com/Ancienttwo/arch-context/issues/533#issuecomment-6787375028, option B). It supersedes [ADR-0052](ADR-0052-governance-composite-verification-receipt.md), which moves to `superseded`.
 > **Owner**: Governance Verify
-> **Origin**: [#533](https://github.com/Ancienttwo/arch-context/issues/533). ADR-0052 built the composite receipt in [#462](https://github.com/Ancienttwo/arch-context/pull/467).
+> **Origin**: [#533](https://github.com/Ancienttwo/arch-context/issues/533) (owner decision https://github.com/Ancienttwo/arch-context/issues/533#issuecomment-6787375028, option B, superseding ADR-0052 built in [#462](https://github.com/Ancienttwo/arch-context/pull/467)); impact-scoped Verify folded in from [#603](https://github.com/Ancienttwo/arch-context/issues/603).
 > **Verification**: `bun test scripts/verify-sharding-workflow.test.ts scripts/governance-verify-workflow.test.ts`
-> **Amended**: [#603](https://github.com/Ancienttwo/arch-context/issues/603) puts Verify on an impact plan. The receipt rule is unchanged. Section 3's event list, section 4 and the job-evidence readers of sections 2 and 5 now follow the [amendment](#amendment-603-impact-scoped-verify).
 
 ## Context
 
-`bun run verify:governance --ci-inspect` ([`scripts/verify-governance.mjs`](../../scripts/verify-governance.mjs) `main`) first reads a receipt for the full verification that ran earlier in the same workflow run, then runs the other 23 inspections. [ADR-0052](ADR-0052-governance-composite-verification-receipt.md) made that receipt composite: the Linux full verification runs as one pre job, N test shard jobs and one post job ([verify-sharding runbook](../runbooks/verify-sharding.md)).
+`bun run verify:governance --ci-inspect` ([`scripts/verify-governance.mjs`](../../scripts/verify-governance.mjs) `main`) first reads a receipt for the full verification that ran earlier in the same workflow run, then runs the other 23 inspections. ADR-0052 made that receipt composite: the Linux full verification runs as one pre job, N test shard jobs and one post job ([verify-sharding runbook](../runbooks/verify-sharding.md)).
 
 ADR-0052 bound the receipt to a single **run attempt**. Every expected job's `run_attempt` had to equal the run's, the discovery plan's subject carried the attempt, and the plan and shard artifacts were named per attempt. ADR-0052 section 6 recorded the consequence deliberately: only "Re-run all jobs" could produce a receipt, and "Re-run failed jobs" was expected to fail.
 
@@ -69,9 +66,13 @@ N is the `shards` value of the `ubuntu-latest` / `22.22.x` row in `splitTargets`
 
 The Linux split jobs are dedicated jobs and stay outside the release-only generic split matrix. They run on every event (`pull_request`, `push` and `workflow_dispatch`), as the single job did before ADR-0052. Their results never depend on another OS target's legs. The impact planner keeps the Governance target out of its generic `split` and `shards` outputs. The `Governance Verify` check name does not change.
 
-### 4. Release validation
+### 4. Impact-scoped Verify and release validation
 
-A `workflow_dispatch` run is release validation ([amendment](#amendment-603-impact-scoped-verify)). It runs the Linux pre job, the N Linux shard jobs, the Linux post job and `Governance Verify` together with every other Verify job. Governance accepts its receipt by the same rule as on any other event. [`docs/runbooks/governance-revalidation.md`](../runbooks/governance-revalidation.md) gives the procedure. The runbook links this ADR for the receipt rule and does not restate it. Historical evidence in `docs/verification/20260925-governance-revalidation.json` keeps its original single-job meaning and is not re-read under this rule.
+Verify runs under the repo-harness impact-scoped CI policy ([#603](https://github.com/Ancienttwo/arch-context/issues/603)). The receipt rules of sections 1 to 3 apply on every event: the Linux pre, shard and post jobs run the complete suite on every event, and Governance reads them by the same names and gate steps.
+
+- **Impact plan.** The `Verify plan` job (`node scripts/verify-ci.mjs impact`) selects affected platform families from [`.github/verify-scope.json`](../../.github/verify-scope.json) and the reviewed workspace graph [`.github/verify-workspaces.json`](../../.github/verify-workspaces.json). A `pull_request` or `push` run is routine: it runs the Linux receipt jobs, Governance, and only the platform families whose owned paths changed. Because the Linux receipt jobs run the complete suite, they cover every affected workspace.
+- **Release validation.** Only `workflow_dispatch` selects the complete release matrix: the macOS and Windows split jobs, node compat on the six Node 24 and 25 targets, the targeted families, the Linux receipt jobs, and `Governance Verify`. The dispatch carries the exact approved commit SHA in its `sha` input, and the ref must be `refs/heads/main` or `refs/heads/release/<name>`. The planner and the gate both check the ref and the SHA for dispatch runs only. Governance accepts the dispatch receipt by the same rule as on any other event. [`docs/runbooks/governance-revalidation.md`](../runbooks/governance-revalidation.md) gives the procedure and links this ADR for the receipt rule without restating it. Historical evidence in `docs/verification/20260925-governance-revalidation.json` keeps its original single-job meaning and is not re-read under this rule.
+- **One gate.** `Verify gate` runs with `if: always()` and accepts a run only when the plan is for this SHA, event, mode, ref and base, its families equal a selection recomputed from its file list, every selected job succeeded, and every unselected job was skipped.
 
 ### 5. What does not change from ADR-0052
 
@@ -92,11 +93,7 @@ The composite form ADR-0052 introduced stays exactly as it was written, except f
 - Governance reads job and step names. Renaming a Linux split job or one of the section 2 gate steps is a receipt change and needs a superseding ADR.
 - When the suite grows, N goes up in one config row. The receipt follows without a code change.
 
-## Amendment (#603): impact-scoped Verify
+## Retired Options
 
-[#603](https://github.com/Ancienttwo/arch-context/issues/603) applies the repo-harness impact-scoped CI policy to Verify. The receipt of sections 1 to 3 does not change: the Linux pre, shard and post jobs run the complete suite on every event, and Governance reads them by the same names and gate steps.
-
-- **Impact plan.** The `Verify plan` job (`node scripts/verify-ci.mjs impact`) replaces the topology job and its `linux`/`matrix` lanes. A `pull_request` or `push` run is routine: it runs the Linux receipt jobs, Governance, and only the platform families whose owned paths changed. The selector map is [`.github/verify-scope.json`](../../.github/verify-scope.json) and the reviewed workspace graph is [`.github/verify-workspaces.json`](../../.github/verify-workspaces.json). The Linux receipt jobs are the plan's affected-workspace job. They run the complete suite, so they cover every affected workspace.
-- **Release validation.** Only `workflow_dispatch` selects the complete matrix: the macOS and Windows split jobs, node compat on the six Node 24 and 25 targets, the targeted families and the Linux receipt. The dispatch carries the exact approved commit SHA in its `sha` input, and the ref must be `refs/heads/main` or `refs/heads/release/<name>`. The planner and the gate both check the ref and the SHA, for dispatch runs only.
-- **One gate.** `Verify gate` runs with `if: always()` and replaces the job-evidence collector and the nine `OS / Node version` summaries. It accepts a run only when the plan is for this SHA, event, mode, ref and base, its families equal a selection recomputed from its file list, every selected job succeeded and every unselected job was skipped. `jobVerdicts`, `collectJobVerdicts` and the `verify-job-evidence-attempt-N` artifact are retired with the collector.
-- Section 4's manual revalidation of exactly N + 3 jobs is retired: a dispatch now runs the whole release matrix.
+- **Attempt-bound receipts (ADR-0052):** binding every receipt job and plan/shard artifact to a single attempt forced "Re-run all jobs" on transient infrastructure failures and prevented "Re-run failed jobs" from producing a valid Governance receipt.
+- **Lane-based topology and job-evidence collector (retired in #603):** the `linux`/`matrix` topology job, `jobVerdicts`, `collectJobVerdicts`, `verify-job-evidence-attempt-N`, the nine `OS / Node version` summaries, and manual `workflow_dispatch` runs limited to N + 3 jobs were replaced by `Verify plan`, `Verify gate`, and full-matrix release validation on `workflow_dispatch`.

@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0026.multi-repo-architecture-context
 title: Multi-repo Architecture Context
-status: accepted
 decidedAt: 2026-06-19
 appliesTo:
   - component.architecture-context.core.architecture-domain
