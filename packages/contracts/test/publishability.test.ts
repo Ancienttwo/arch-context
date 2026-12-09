@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import {
   preparePublicContractsReleaseStage,
-  cleanupPublicContractsReleaseStage
+  cleanupPublicContractsReleaseStage,
+  readSingleNpmPackEntry
 } from "../../../scripts/contracts-release-stage.mjs";
 
 type PackEntry = {
@@ -44,7 +45,7 @@ describe("@archcontext/contracts source package", () => {
         cwd: stage.workspace,
         encoding: "utf8"
       });
-      const [entry] = JSON.parse(raw) as PackEntry[];
+      const entry = readSingleNpmPackEntry(JSON.parse(raw)) as PackEntry;
       expect(entry.name).toBe("archctx-contracts");
       const files = entry.files.map((file) => file.path).sort();
 

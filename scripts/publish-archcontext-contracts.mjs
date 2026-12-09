@@ -13,7 +13,8 @@ import {
   CONTRACTS_SOURCE_PACKAGE_NAME,
   preparePublicContractsReleaseStage,
   buildPublicContractsReleaseManifest,
-  publicContractsReleaseManifestIssues
+  publicContractsReleaseManifestIssues,
+  readSingleNpmPackEntry
 } from "./contracts-release-stage.mjs";
 
 const root = resolve(fileURLToPath(new URL("../", import.meta.url)));
@@ -204,7 +205,8 @@ function npmPackDryRun(manifest, env) {
     return { ok: false, exitCode: result.status, fileCount: 0, reason: summarizeFailure(result) };
   }
   try {
-    const [entry] = JSON.parse(result.stdout);
+    const entry = readSingleNpmPackEntry(JSON.parse(result.stdout));
+    if (!Array.isArray(entry.files)) throw new Error("npm pack --dry-run --json did not return a pack entry");
     const files = entry.files.map((file) => file.path);
     const hasSource = files.some((file) => file.startsWith("src/"));
     const hasFixtures = files.some((file) => file.startsWith("fixtures/valid/"));

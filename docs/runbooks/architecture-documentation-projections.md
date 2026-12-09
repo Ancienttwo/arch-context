@@ -129,7 +129,7 @@ archctx asks Git which of these paths, and which model files present under them,
 
 ## Upgrading to manifest v5
 
-This contract bump (#679, following ADR-0059) retires all remaining `codeGraph`-named public wire fields and the frozen `@colbymchenry/codegraph` / `1.6.4` provenance tokens across the projection, diagnostics, and check contracts. There are no dual fields, aliases, or automatic v4-to-v5 translators: a committed v1, v2, v3, or v4 manifest is read only for its `schemaVersion` and fails closed with `AC_PRECONDITION_FAILED` and `reasonCode: "projection-manifest-upgrade-required"`.
+archctx 0.20.0 (#679, following ADR-0059) retires all remaining `codeGraph`-named public wire fields and the frozen `@colbymchenry/codegraph` / `1.6.4` provenance tokens across the projection, diagnostics, and check contracts. There are no dual fields, aliases, or automatic v4-to-v5 translators: a committed v1, v2, v3, or v4 manifest is read only for its `schemaVersion` and fails closed with `AC_PRECONDITION_FAILED` and `reasonCode: "projection-manifest-upgrade-required"`.
 
 Release note:
 
