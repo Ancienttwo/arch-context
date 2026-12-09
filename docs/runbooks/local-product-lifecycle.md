@@ -34,7 +34,7 @@ Expected install state:
 
 - One `archctx` command owns CLI, daemon launcher, and MCP stdio entrypoint.
 - The CLI entry, `archctx daemon start` and the daemon it spawns run only on Node.js `>=22.22 <27` (`ARCHCONTEXT_NODE_RANGE`). Any other Node.js version fails every command with `AC_NODE_VERSION_UNSUPPORTED` (not retryable; `error.details` carries `nodeVersion` and `supportedRange`) before a daemon starts.
-- MCP host config points to `archctx mcp`; it does not create a second store or CodeGraph handle.
+- MCP host config points to `archctx mcp`; it does not create a second store or code facts handle.
 - MCP runtime tool calls start the same local daemon on first use when needed; `mcp status` remains a host configuration readback and does not prove daemon health.
 - The daemon is started lazily by runtime commands or explicitly by `archctx daemon start`.
 - No Cloud account, subscription, or LLM provider is required for Local Core.
@@ -112,7 +112,7 @@ Data not retained by Local Core:
 
 Manual cleanup policy:
 
-- Deleting the workspace runtime state directory reported by `archctx paths` removes derived daemon/session state and can be rebuilt from Git-tracked model files plus CodeGraph.
+- Deleting the workspace runtime state directory reported by `archctx paths` removes derived daemon/session state and can be rebuilt from Git-tracked model files plus the built-in code facts store.
 - Deleting `.archcontext/model` removes the repository architecture source of truth and is not part of uninstall.
 - `.archcontext/.local` remains ignored for legacy migration, explicit overrides, and non-secret discovery pointers; it is not the canonical runtime state location.
 - Destructive data deletion must be an explicit user action, not a side effect of `archctx uninstall`, `archctx mcp remove`, or package removal.

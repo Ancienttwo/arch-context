@@ -16,9 +16,9 @@ A daemon exits within its idle window once its worktree is deleted. To stop it s
 
 Every command checks its whole argument list before it runs or starts the daemon. `--help` and `-h` print help and never run the command. An unknown flag, or a value flag without its value, fails with `AC_SCHEMA_INVALID` (not retryable). The global `--format` and `--json` flags are accepted everywhere. `archctx prepare` and `archctx context` read bare words as the task text only when no option is given; with options, pass the task as `--task "<text>"`.
 
-## CodeGraph unavailable
+## Code facts unavailable
 
-Run diagnostics and do not make architecture conclusions from missing evidence. Rebuild the CodeGraph index, then rerun `archctx sync`.
+Run `archctx doctor --json` and do not make architecture conclusions from missing evidence. Populate or refresh the built-in code facts store with `archctx sync` (or `archctx index seed`), then retry.
 
 ## Stale context
 

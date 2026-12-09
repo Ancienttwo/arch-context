@@ -155,7 +155,7 @@ bun test scripts/architecture-ledger-al10-rollout-workflow-readback.test.ts pack
 | Ledger append fails in `dual` | Abort the whole operation or recover both sides before success is reported |
 | Projection write fails after event append | Mark operation interrupted; do not report completion until projection is rebuilt or event is rolled back/superseded |
 | Branch/head changes during queued job | Cancel or supersede the job; stale job cannot append events |
-| SQLite corruption | Return to `yaml`; rebuild local state from Git projections and CodeGraph facts |
+| SQLite corruption | Return to `yaml`; rebuild local state from Git projections and built-in code facts |
 | Subagent output has unknown IDs | Reject with actionable reason; keep output as non-authoritative evidence at most |
 | Raw source/diff appears in ledger payload | Treat as privacy bug and block release |
 

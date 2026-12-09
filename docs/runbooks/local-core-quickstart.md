@@ -47,8 +47,8 @@ archctx status
 
 Expected local behavior:
 
-- `archctx doctor` reports Git, SQLite, CodeGraph, filesystem permission, product version, daemon, runtime paths, and egress state.
-- `archctx paths` reports repository truth, CodeGraph index, storage repository/worktree identity, and OS user-data runtime paths.
+- `archctx doctor` reports Git, SQLite, built-in code facts, filesystem permission, product version, daemon, runtime paths, and egress state.
+- `archctx paths` reports repository truth, code facts store, storage repository/worktree identity, and OS user-data runtime paths.
 - `archctx init` writes the repository-local `.archcontext/` model files.
 - `archctx sync` updates local derived runtime state.
 - `archctx prepare` compiles local task context through the daemon.
@@ -63,7 +63,7 @@ archctx mcp install --host codex
 archctx mcp status --host codex
 ```
 
-The host entrypoint is `archctx mcp`. It talks to the same repository daemon through local RPC and does not create a second Store, CodeGraph handle, or ChangeSet engine. When the host first calls a runtime-dependent MCP tool such as `archcontext_prepare_task`, `archctx mcp` starts the same local daemon if it is not already running, then reconnects through the daemon connection file. Listing MCP tools does not start the daemon. `archctx mcp status` reports host configuration readiness, not daemon health.
+The host entrypoint is `archctx mcp`. It talks to the same repository daemon through local RPC and does not create a second Store, code facts handle, or ChangeSet engine. When the host first calls a runtime-dependent MCP tool such as `archcontext_prepare_task`, `archctx mcp` starts the same local daemon if it is not already running, then reconnects through the daemon connection file. Listing MCP tools does not start the daemon. `archctx mcp status` reports host configuration readiness, not daemon health.
 
 ## Stop The Local Daemon
 

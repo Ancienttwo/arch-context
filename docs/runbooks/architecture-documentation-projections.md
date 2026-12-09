@@ -75,19 +75,15 @@ Drift and `freshness.staleTargets` cover only generated regions. To check the ci
 - `missing-symbol`: the file of `path#symbol` does not declare the symbol, or no current source file contains the name of a call-shaped `name()`. The index is not used for this check, because it can be stale after a rename or a delete. A plain identifier such as `name` is never reported missing.
 - `line-moved`: `path:line` binds a symbol when an identifier span directly follows or precedes it, for example `` `runtime.ts:277` (`assertFoo`) ``. When the line is outside every declaration of that symbol, the finding gives the symbol's current start lines in `currentLines`. A bare `path:line` can only be `line-out-of-range`.
 - A path in an explicit form that is not found at the root, such as `route-registry.ts:52`, resolves by path suffix, first inside the node's source footprint. When more than one file matches, the citation is `unchecked` with `path-ambiguous`.
-- Symbols are parsed from the current file contents through CodeGraph, so a stale index does not move a line. The command opens the CodeGraph index read-only and never opens it writable. SQLite can create the index WAL files for a read-only open. When no index exists, `codeGraph.reasonCode` is `index-missing`. When the read-only open fails, it is `index-open-failed`. In both cases path and line checks still run, `codeGraph.availability` is `unavailable`, and every symbol check is `unchecked` with `codegraph-unavailable`. A symbol in a file that CodeGraph cannot parse is `unchecked` with `language-unsupported`, and its line is still checked.
+- Symbols are parsed from the current file contents through the built-in `web-tree-sitter` code facts engine, so a stale store does not move a line. The command opens `code-facts.sqlite` read-only and never opens it writable or writes files into the worktree. On the current wire schema, when no store exists `codeGraph.reasonCode` is `index-missing`, and when the read-only open fails it is `index-open-failed`. In both cases path and line checks still run, `codeGraph.availability` is `unavailable`, and every symbol check is `unchecked` with `codegraph-unavailable`. A symbol in a file whose language is unsupported is `unchecked` with `language-unsupported`, and its line is still checked.
 
 Fix the stale text by hand in a pull request. The command does not rewrite documents.
 
 ### Missing code facts
 
-When `.archcontext/manifest.yaml` declares `codeFacts.required: true` and the repository has no CodeGraph index (`.codegraph/`), the projection is not rendered at all. `complete_task` (CLI `archctx complete`), the `docs` commands and `projection run`, `readback` and `recover` all fail with `AC_CODE_FACTS_UNAVAILABLE`: retryable, `error.reasonCode: "index-missing"`, `error.action: "codegraph-init"`. This is an environment state, not projection drift or a major change. Map `error.action` to a command, never the message:
+When `.archcontext/manifest.yaml` declares `codeFacts.required: true` and the repository has no built-in code facts store (`code-facts.sqlite`), the projection is not rendered at all. `complete_task` (CLI `archctx complete`), the `docs` commands and `projection run`, `readback` and `recover` all fail with `AC_CODE_FACTS_UNAVAILABLE` and `error.reasonCode: "index-missing"`. This is an environment state, not projection drift or a major change: run `archctx sync` or `archctx index seed` to populate the store, then retry the same call.
 
-| `error.action` | Do this |
-| --- | --- |
-| `codegraph-init` | Run `codegraph init` in the repository root, then retry the same call. |
-
-A repository that cannot build an index declares `codeFacts.required: false`; projections then render without code facts.
+A repository that cannot build code facts declares `codeFacts.required: false`; projections then render without code facts.
 
 Consumers detect the typed error through the `code-facts-unavailable-error-v1` capability. A build without it renders a projection with a missing index and reports a flow-proof major change for every capability instead.
 
@@ -97,7 +93,7 @@ for its issue details, doctor recommendation, and operator actions.
 
 ### Checking flow selectors before a projection
 
-Run `archctx flows check --json` before an apply when you add or change an entrypoint selector or a flow. It takes seconds; an apply can take more than a minute. It runs the same P2 flow proof as a projection and renders nothing. It runs in-process, starts no daemon, opens no local store and writes no runtime state. Like `projection run` in `check` mode, it runs `codegraph sync` first.
+Run `archctx flows check --json` before an apply when you add or change an entrypoint selector or a flow. It takes seconds; an apply can take more than a minute. It runs the same P2 flow proof as a projection and renders nothing. It runs in-process, starts no daemon, opens no local store and writes no runtime state. Like `projection run` in `check` mode, it syncs the built-in code facts store first (unless `--no-sync` is passed).
 
 The result (`archcontext.flow-selector-check/v1`, `schemas/runtime/flow-selector-check.schema.json`) lists every declared selector with a `status` and the flow steps that use it. Only `proven` binds a flow step.
 
@@ -106,9 +102,9 @@ The result (`archcontext.flow-selector-check/v1`, `schemas/runtime/flow-selector
 | `proven` | One exact `calls` edge from the source symbol to the sink symbol. | Nothing. |
 | `no-direct-call` | The source does not call the sink. For example, the call goes through an injected dependency. | Select the function that makes the call. |
 | `only-references` | The source passes the sink as a value; it does not call it. | Select the function that calls the value. |
-| `false-builtin-call` | The only call carries a runtime built-in name (for example `resolve` or `existsSync`), and the source file does not import the sink file. CodeGraph matched a Node built-in to a repository function. | Select a real call. |
+| `false-builtin-call` | The only call carries a runtime built-in name (for example `resolve` or `existsSync`), and the source file does not import the sink file. A runtime built-in matched a repository function name. | Select a real call. |
 | `ambiguous-symbol` | The source or the sink name has more than one declaration in its file. | Rename one declaration, or select another symbol. |
-| `evidence-missing` | No evidence. Usually the CodeGraph index is missing. | Run `codegraph init`. |
+| `evidence-missing` | No evidence. Usually the built-in code facts store is missing. | Run `archctx sync` or `archctx index seed`. |
 | `evidence-truncated` | The evidence is incomplete. | Report it; this producer does not truncate today. |
 
 `ok` is `false` when a capability that declares a flow has an unprovable P2 proof. `capabilities[]` shows the same P2 status and diagnostics that a projection records. A selector that no flow uses can be unproven and `ok` can still be `true`; `summary.usedUnproven` counts only the selectors that a flow uses. Consumers detect the command through the `flow-selector-check-v1` capability.
@@ -287,7 +283,7 @@ Get `expected` from archctx. Do not compute it yourself:
 archctx projection snapshot --json
 ```
 
-The result is `data.expected`, the exact object to send as `ProjectionRequestV1.expected`. It is computed by the same function that checks a request, so it cannot drift from what the daemon compares. The command is read-only and runs in-process: it starts no daemon, opens no local store, opens no task session, runs no CodeGraph sync and renders nothing. Outside a Git worktree it fails with `AC_REPO_NOT_FOUND` (`reasonCode: "git-worktree-required"`). Consumers detect it through the `projection-snapshot-v1` capability.
+The result is `data.expected`, the exact object to send as `ProjectionRequestV1.expected`. It is computed by the same function that checks a request, so it cannot drift from what the daemon compares. The command is read-only and runs in-process: it starts no daemon, opens no local store, opens no task session, runs no code facts sync and renders nothing. Outside a Git worktree it fails with `AC_REPO_NOT_FOUND` (`reasonCode: "git-worktree-required"`). Consumers detect it through the `projection-snapshot-v1` capability.
 
 Consumers must not re-implement any field, in particular `worktreeDigest`. Its file universe and exclusions are archctx internals and may change between versions. A consumer copy is a second authority that fails as soon as they differ. The `inputSnapshot` of a `projection run` result echoes the request's `expected`; it is not an independent observation.
 
@@ -301,7 +297,7 @@ Consumers must not re-implement any field, in particular `worktreeDigest`. Its f
 archctx projection freshness --json
 ```
 
-It runs the same projection build as `projection run` in `check` mode, and `complete` reads the same evaluation, so on one tree the three report the same `freshness` (ADR-0056 §1). A target is stale when the `outputDigest` it renders now differs from its committed row's, or when only one side has a row. The command writes no repository file, opens no local store and starts no daemon; like `check` it needs code facts when the manifest requires them and may sync CodeGraph. It renders under the committed manifest's `profile`. Outside a Git worktree it fails with `AC_REPO_NOT_FOUND` (`reasonCode: "git-worktree-required"`). It refuses the committed manifest as `check` does, with `AC_PRECONDITION_FAILED`: a superseded v1, v2 or v3 manifest with `projection-manifest-upgrade-required`, a v4 manifest that fails its contract with `projection-manifest-invalid`, and a declared footprint no `entity-summary` target documents with `projection-footprint-uncovered`. Consumers detect it through the `projection-freshness-v2` capability.
+It runs the same projection build as `projection run` in `check` mode, and `complete` reads the same evaluation, so on one tree the three report the same `freshness` (ADR-0056 §1). A target is stale when the `outputDigest` it renders now differs from its committed row's, or when only one side has a row. The command writes no repository file, opens no local store and starts no daemon; like `check` it needs code facts when the manifest requires them and may sync the built-in code facts store. It renders under the committed manifest's `profile`. Outside a Git worktree it fails with `AC_REPO_NOT_FOUND` (`reasonCode: "git-worktree-required"`). It refuses the committed manifest as `check` does, with `AC_PRECONDITION_FAILED`: a superseded v1, v2 or v3 manifest with `projection-manifest-upgrade-required`, a v4 manifest that fails its contract with `projection-manifest-invalid`, and a declared footprint no `entity-summary` target documents with `projection-footprint-uncovered`. Consumers detect it through the `projection-freshness-v2` capability.
 
 `data` carries `profile` (`null` without a readable manifest) and `freshness`, the `ProjectionFreshnessV2` shape `check` returns: `{ ok, reasonCodes, staleTargets }`. Each stale target is `{ targetId, path, committedOutputDigest, renderedOutputDigest }`, sorted by `targetId`, with `null` on the side that has no row. Reason codes:
 

@@ -33,7 +33,7 @@ symlinks, submodules, nested repositories and unsafe paths fail instead of produ
 No schema file in the target repository is opened; canonical schemas are bundled with the reader.
 
 Both selectors use local Git/filesystem reads. They do not create a daemon, task session, database,
-CodeGraph index, model change, generated document or runtime receipt. Output goes to local stdout;
+code facts store, model change, generated document or runtime receipt. Output goes to local stdout;
 avoid persisting private contract or document bodies into shared logs.
 
 ## Payload and missing values

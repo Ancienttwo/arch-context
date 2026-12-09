@@ -2,7 +2,7 @@
 
 `archctx debt --changed-path src/pay.ts --json` runs in process. Repeat `--changed-path` for
 more paths; omit it to inspect the repository. The reader does not start a daemon, render
-documents, sync CodeGraph or write model/runtime state. It requires Git and an adopted model.
+documents, sync code facts or write model/runtime state. It requires Git and an adopted model.
 Invalid paths and missing authority return typed error envelopes.
 
 The `archcontext.architecture-debt/v1` payload reports measured ownership, human citation and
@@ -23,7 +23,7 @@ obligations outside a source path's current owner.
 Always inspect `checks` and `coverage`. An empty `items` array with partial coverage does **not**
 prove the absence of dependency, flow or practice debt. The edit-time reader explicitly defers
 those checks to completion. Missing symbol evidence remains an anchors coverage
-gap. No parser or guessed dependency set replaces unavailable CodeGraph evidence.
+gap. No parser or guessed dependency set replaces unavailable code facts evidence.
 
 `items[].id` binds the problem's subject, independent of absolute worktree path, branch or time.
 `digest` binds the whole debt result, including coverage and measured counts. Consumers use
@@ -71,7 +71,7 @@ The repository scope, which `complete` uses, checks every rule and every anchor;
 the protection run. A changed-paths read checks the anchors on the changed paths and the symbol
 anchors with a callee on them, and no rule, because a rule depends only on the model and a
 changed model file already widens the read to the repository. It finds the callees in one batch
-from the read-only CodeGraph index. Without an index, every symbol anchor is `unchecked` and the
+from the read-only built-in code facts store. Without a store, every symbol anchor is `unchecked` and the
 check is `partial`. It parses no file and reads each anchored or callee file once. With ten
 machines that each anchor a symbol on one changed file, the check adds at most 250 ms to the
 edit-time read.
@@ -98,7 +98,7 @@ existing practice finding and its waiver/fail-open behavior.
 Every measured debt item that blocks completion contributes a repair action. Missing, stale,
 refused, truncated or concurrently changed evidence produces one deduplicated
 `architecture-debt-coverage` warning, with the coverage level and reason codes. In particular,
-a formerly passing repository with no CodeGraph index now returns `pass_with_warnings`, not
+a formerly passing repository with no code facts store now returns `pass_with_warnings`, not
 `pass`; gaps do not invent failed proofs or required repair actions. Existing required-code-facts
 preconditions still refuse where they did before. `practices:not-enabled` and `model-not-adopted`
 are deliberate states, so they remain in coverage without an extra warning. An unadopted model

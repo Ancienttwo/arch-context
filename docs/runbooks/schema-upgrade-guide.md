@@ -60,7 +60,7 @@ bun run typecheck
   `archcontext.relation/v1` documents remain valid.
 - Multi-repo references may use `repo.id::node.id`; unscoped single-repo IDs keep their original meaning.
 - New landscape state is additive: `archcontext.landscape/v1`, `archcontext.cross-repo-relation/v1`, and `archcontext.entitlement/v1`.
-- Local SQLite tables for landscape and cross-repo edges are derived state and can be rebuilt from Git-tracked model files plus CodeGraph indexes.
+- Local SQLite tables for landscape and cross-repo edges are derived state and can be rebuilt from Git-tracked model files plus the built-in code facts store.
 - Entitlement adds `billingInterval`; it does not add team billing, seat pools, or organization-owned subscription scope.
 
 Verification:
