@@ -600,7 +600,7 @@ const REVIEWED_SCRIPTS: Record<string, ReviewedScript> = {
 const CHECKOUT: ReviewedStep = { step: { uses: "actions/checkout@v6" } };
 const WINDOWS_TEMP: ReviewedStep = { step: { if: "runner.os == 'Windows'", shell: "pwsh", run: '"TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV\n"TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV' } };
 const MATRIX_NODE: ReviewedStep = { step: { uses: "actions/setup-node@v6", with: { "node-version": "${{ matrix.node-version }}" } } };
-const SETUP_BUN: ReviewedStep = { step: { uses: "oven-sh/setup-bun@v2", with: { "bun-version": "1.4.4" } } };
+const SETUP_BUN: ReviewedStep = { step: { uses: "oven-sh/setup-bun@v2", with: { "bun-version": "1.4.5" } } };
 const INSTALL: ReviewedStep = { step: { run: "bun install --frozen-lockfile" }, install: true };
 const IPC_READBACK: ReviewedStep = { step: { run: "node scripts/platform-ipc-permission-readback.mjs > platform-ipc-permission-readback.json" }, inputs: ["scripts/platform-ipc-permission-readback.mjs"] };
 const ipcUpload = (suffix: string): ReviewedStep => ({ step: { uses: "actions/upload-artifact@v6",

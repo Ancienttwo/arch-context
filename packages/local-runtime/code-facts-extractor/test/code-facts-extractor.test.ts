@@ -306,7 +306,7 @@ describe("ADR-0059 Slice S2 web-tree-sitter multi-language extractor", () => {
     const broken = (await extractFactsFromSource("src/syntax-err.ts", "export function broken( { return 1;"))!;
     expect(broken.parseErrors).toBeGreaterThan(0);
 
-    // Cross-runtime determinism: run under Node 22 and compare JSON output with Bun 1.4.4.
+    // Cross-runtime determinism: run under Node 22 and compare JSON output with Bun 1.4.5.
     const sampleTs = 'import { a } from "./a";\nexport function run(): number { return a(); }\n';
     const bunResult = await extractFactsFromSource("src/run.ts", sampleTs);
     // Bundle to a file next to the package (so the external WASM runtime resolves) instead of inlining
