@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PROJECTION_REQUEST_SCHEMA_VERSION, type ProjectionExpectedSnapshotV1, type ProjectionRequestV1 } from "@archcontext/contracts";
@@ -115,6 +115,28 @@ describe("Git-visible worktree digest (#323)", () => {
     expect(Object.keys(expected).sort()).toEqual(["headSha", "repositoryId", "workspaceId", "worktreeDigest"]);
     expect(expected.headSha).toMatch(/^[a-f0-9]{40}$/);
     expect(expected.worktreeDigest).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(() => assertProjectionInvocationSnapshot(root, { action: "run", request: checkRequest(expected) })).not.toThrow();
+  });
+
+  test("outside edits behind a redirected parent directory never move worktree digests or ChangeSet preconditions (#685)", () => {
+    const root = createIgnoringRepo();
+    const outside = mkdtempSync(join(tmpdir(), "archctx-git-visible-outside-"));
+    roots.push(outside);
+    write(root, "src/redirected/data.txt", "tracked-inside\n");
+    git(root, "add", "src/redirected/data.txt");
+    git(root, "commit", "--quiet", "-m", "track directory before redirection");
+
+    write(outside, "data.txt", "outside-v1\n");
+    rmSync(join(root, "src/redirected"), { recursive: true, force: true });
+    symlinkSync(outside, join(root, "src/redirected"), process.platform === "win32" ? "junction" : "dir");
+
+    const before = digests(root);
+    const expected = snapshot(root);
+    expect<string>(expected.worktreeDigest).toBe(before.projection);
+
+    write(outside, "data.txt", "outside-v2-mutated\n");
+    expect(digests(root)).toEqual(before);
+    expect(snapshot(root)).toEqual(expected);
     expect(() => assertProjectionInvocationSnapshot(root, { action: "run", request: checkRequest(expected) })).not.toThrow();
   });
 
