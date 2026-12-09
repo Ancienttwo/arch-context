@@ -56,15 +56,16 @@ renders; see "Downstream CI" for what that does and does not prove. Design: `doc
    ```
 
 4. If the repository requires code facts (`codeFacts.required: true`), the first run fails with
-   `AC_CODE_FACTS_UNAVAILABLE`, and the message names the owned worktree. Index it once:
+   `AC_CODE_FACTS_UNAVAILABLE`, and the message names the owned worktree. Seed the repository's
+   built-in code facts store once from that worktree:
 
    ```sh
-   codegraph init "$(archctx projection publish-status --json | jq -r .data.worktreePath)"
+   (cd "$(archctx projection publish-status --json | jq -r .data.worktreePath)" && archctx index seed)
    ```
 
-   The writer never runs `codegraph init` itself. The index is gitignored, so `git clean -ffd`
-   (no `-x`) keeps it across runs. `.codegraph/` must be gitignored in the repository; an
-   untracked index would be a non-owned change and fail the run.
+   The writer never seeds code facts itself. The built-in `code-facts.sqlite` store lives under
+   the OS user-data directory rather than inside the worktree, so `git clean -ffd` never disturbs
+   it and no worktree ignore rule is needed.
 
 5. Keep it running. With launchd (`KeepAlive`) or systemd (`Restart=always`), run the foreground
    loop; it writes one JSON envelope line per run and exits 0 on SIGINT or SIGTERM:

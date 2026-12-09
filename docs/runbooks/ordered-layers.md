@@ -32,13 +32,13 @@ Read the evaluated constraints without starting a daemon or writing runtime stat
 archctx constraints check --json
 ```
 
-This reads the current Git-visible model and the existing CodeGraph index through
-the same evaluator used by review. Invalid declarations fail with
-`constraint-model-invalid`; missing, stale or incomplete code facts remain
-`undetermined`. It never initializes or synchronizes the index. Exit code 0 means
-the query succeeded: consumers must inspect `data.status` (`pass`, `violated`,
-`undetermined` or `not-applicable`) for the constraint verdict. Unsupported rules
-are listed in `data.warnings`.
+This reads the current Git-visible model and the repository's existing built-in
+code facts store read-only through the same evaluator used by review. Invalid
+declarations fail with `constraint-model-invalid`; missing, stale or incomplete
+code facts remain `undetermined`. It never initializes or synchronizes the store.
+Exit code 0 means the query succeeded: consumers must inspect `data.status`
+(`pass`, `violated`, `undetermined` or `not-applicable`) for the constraint
+verdict. Unsupported rules are listed in `data.warnings`.
 
 With a `layer-direction` constraint, `data.layerEdges` counts resolved imports per
 `constraintId`, `fromLayer` and `toLayer`, including same-layer pairs; a row whose

@@ -11,8 +11,7 @@ The default `configured` mode retains each feature's existing opt-in, audit user
 consent, publishing confirmation and credential requirements. It grants none of
 those permissions. Any other policy value is rejected. Local RPC/Explorer traffic,
 cached documentation and explicitly supplied `ARCHCONTEXT_LATEST_VERSION` remain
-local operations. `DO_NOT_TRACK` defaults to `1`; an explicit different value is
-rejected before CodeGraph execution under `local-only` rather than silently changed.
+local operations. Built-in code facts extraction runs locally in process with zero network egress.
 Manual `docs --allow-network` and enabled audit configuration cannot override denial.
 Optional prepare documentation keeps its existing cache/advisory behavior without
 calling the provider when denied.

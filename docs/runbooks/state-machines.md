@@ -72,28 +72,28 @@ daemon and writes nothing. For each machine, sorted by id:
 | `anchor-missing-path` | The path is not a Git-visible file. |
 | `anchor-missing-symbol` | No declaration in the file matches the symbol. |
 | `anchor-ambiguous-symbol` | More than one declaration matches; use `Type.name`. |
-| `anchor-language-unsupported` | CodeGraph cannot parse the file; use a file anchor. |
-| `unchecked` | The symbol was not read: no CodeGraph index could be opened (`index-missing`, `index-open-failed`), or the index does not hold the current content of the anchor's file or of a callee's file (`index-stale`). |
+| `anchor-language-unsupported` | The built-in code facts extractor does not support the file's language; use a file anchor. |
+| `unchecked` | The symbol was not read: no code facts store could be opened (`index-missing`, `index-open-failed`), or the store does not hold the current content of the anchor's file or of a callee's file (`index-stale`). |
 
 A file anchor's digest covers the whole file. A symbol anchor's digest covers the lines of its one
 declaration and of each direct callee: a function, method, property, constant or variable in the
-repository that the CodeGraph index records as called or referenced by the declaration or by a
-declaration that the index records as contained in it, such as a local function or a named
+repository that the built-in code facts store records as called or referenced by the declaration or
+by a declaration that the store records as contained in it, such as a local function or a named
 closure. A sibling declared on the same line is not contained. An edit elsewhere in the
 file leaves it `confirmed`; an edit to a callee, in any file, makes it `anchor-changed`. Types,
 interfaces, classes, members of a type alias or an interface, code outside the repository and
-references that CodeGraph does not resolve are not covered. Both digests read CRLF as LF.
+references that the built-in extractor does not resolve are not covered. Both digests read CRLF as LF.
 
-The check reads symbols and callees only from the index and never syncs it. After an edit, a
+The check reads symbols and callees only from the store and never syncs it. After an edit, a
 symbol anchor on the edited file, or with a callee in it, is `unchecked` with `index-stale` until
-the index is synced; `complete` syncs it first, a checkpoint does not. A deleted callee file
+the store is synced; `complete` syncs it first, a checkpoint does not. A deleted callee file
 also gives `index-stale` until a sync. A checkpoint whose changed paths include a deleted or
-renamed path evaluates every symbol anchor, because a synced index no longer records which anchors
+renamed path evaluates every symbol anchor, because a synced store no longer records which anchors
 called into it.
 
-CodeGraph records a file over 1 MB by its size instead of its content, so a symbol anchor in such
-a file, or with a callee in one, stays `index-stale` and a sync does not fix it. Anchor the
-declaration in a smaller file, or do not anchor it.
+The built-in extractor records a file over 1 MiB by its size instead of its content, so a symbol
+anchor in such a file, or with a callee in one, stays `index-stale` and a sync does not fix it.
+Anchor the declaration in a smaller file, or do not anchor it.
 
 ## Record a known break
 
@@ -114,8 +114,9 @@ not `confirmed`; `archctx state-machines check --json` lists the anchor and its 
 3. Write the reported `digest` into the anchor's `confirmedDigest`, in the same ChangeSet.
 
 No command and no flag writes `confirmedDigest`; only a reviewed ChangeSet does. A symbol anchor
-needs a CodeGraph index that holds the current files: without one it stays `unchecked` and the
-debt check is `partial`. Sync the index (`codegraph sync`) before you read the digest.
+needs a built-in code facts store that holds the current files: without one it stays `unchecked`
+and the debt check is `partial`. Sync the store (`archctx sync` or `archctx index seed`) before
+you read the digest.
 
 Since 0.14.0 a symbol anchor's digest also covers its callees, so every symbol anchor confirmed
 before 0.14.0 reports `anchor-changed` once. Confirm it with the steps above; there is no

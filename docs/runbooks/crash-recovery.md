@@ -13,7 +13,7 @@ ArchContext local state is rebuildable. Git `.archcontext/` files remain the sou
 5. Run `archctx validate`.
 6. Run `archctx context --task "recovery smoke"`.
 
-Expected result: model digest is restored from Git files and CodeGraph adapter state is regenerated.
+Expected result: model digest is restored from Git files and built-in code facts state is regenerated.
 
 
 ## Committed projection metadata over budget
