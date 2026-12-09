@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0019.chatgpt-secure-mcp-tunnel
 title: ChatGPT via Secure MCP Tunnel
-status: accepted
 decidedAt: 2026-06-19
 appliesTo:
   - component.architecture-context.surfaces.mcp-local

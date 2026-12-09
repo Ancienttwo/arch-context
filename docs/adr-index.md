@@ -1,16 +1,18 @@
 # ArchContext ADR Index
 
-All MVP ADRs use the same frontmatter contract:
+All in-force ADRs under `docs/adr/` use the same `archcontext.adr/v1` frontmatter contract:
 
 ```yaml
 schemaVersion: archcontext.adr/v1
 id: adr.0001.short-slug
 title: Human title
-status: accepted
 decidedAt: 2026-06-19
-appliesTo: []
+appliesTo:
+  - module.architecture-context.core
 supersedes: []
 ```
+
+An ADR's presence on `HEAD` under `docs/adr/` marks it in force (no frontmatter `status` field or prose `Status:` line). Superseded ADRs are removed from `docs/adr/` and preserved in Git history; retired records are noted below.
 
 `appliesTo` lists architecture node ids from `.archcontext/model/nodes/`; `archctx validate` fails, and a ChangeSet rolls back, when any listed id resolves to no node.
 
@@ -27,7 +29,6 @@ The set below mirrors PRD §28 and is intentionally complete before package work
 | ADR | Title |
 |---|---|
 | ADR-0001 | Agentic Architecture Control Loop |
-| ADR-0002 | CodeGraph as Required Code Facts Engine |
 | ADR-0003 | Local-first Trust Boundary |
 | ADR-0004 | SQLite Local Store |
 | ADR-0005 | Single-writer Runtime Daemon |
@@ -40,19 +41,14 @@ The set below mirrors PRD §28 and is intentionally complete before package work
 | ADR-0012 | ChangeSet-only Architecture Writes |
 | ADR-0013 | Progressive Architecture |
 | ADR-0014 | Context Compiler with Budget |
-| ADR-0015 | GitHub App without Contents Permission |
-| ADR-0016 | Signed Local Attestation |
 | ADR-0017 | Cloudflare Control Plane |
 | ADR-0018 | Dual MCP Surface |
 | ADR-0019 | ChatGPT via Secure MCP Tunnel |
 | ADR-0020 | MCP Apps Standard-first UI |
 | ADR-0021 | First-party Skills as SOP Only |
-| ADR-0022 | No Slack in MVP |
 | ADR-0023 | User-level Private Entitlement |
-| ADR-0024 | Developer vs Organization Attestation |
 | ADR-0025 | Evidence Confidence and Proof Required |
 | ADR-0026 | Multi-repo Architecture Context |
-| ADR-0027 | Trusted Runner Attestation |
 | ADR-0028 | Per-seat Billing v1 |
 | ADR-0029 | Notification Providers |
 | ADR-0030 | Model Interop Adapters |
@@ -77,11 +73,16 @@ The set below mirrors PRD §28 and is intentionally complete before package work
 | ADR-0049 | Architecture Layers and the Runtime Topology View |
 | ADR-0050 | Architecture Ledger Authority Matrix |
 | ADR-0051 | Script Surface Policy |
-| ADR-0052 | Governance Composite Verification Receipt |
 | ADR-0053 | Retire the GitHub App Governance Bridge |
 | ADR-0054 | State Machine Model Kind and Statechart Projection |
 | ADR-0055 | Governance Receipt Spans the Run Attempts of One SHA |
 | ADR-0056 | Render-Equivalent Projection Freshness and the Complete Projection Manifest |
 | ADR-0057 | The Default Layout Drops the Architecture Changelog Target |
-| ADR-0058 | CodeGraph Code Facts Are Read Only Through the In-Process Read-Only Handle |
 | ADR-0059 | Built-In Content-Addressed Code Facts Engine with web-tree-sitter |
+
+## Retired ADRs (removed from `docs/adr/`, preserved in Git history)
+
+- ADR-0002, ADR-0058 — superseded by ADR-0059
+- ADR-0015, ADR-0016, ADR-0024, ADR-0027 — superseded by ADR-0053
+- ADR-0022 — superseded by ADR-0029
+- ADR-0052 — superseded by ADR-0055

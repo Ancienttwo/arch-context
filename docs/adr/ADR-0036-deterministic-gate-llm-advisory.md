@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0036.deterministic-gate-llm-advisory
 title: Deterministic Gate, LLM Advisory
-status: accepted
 decidedAt: 2026-06-20
 appliesTo:
   - component.architecture-context.core.review-engine

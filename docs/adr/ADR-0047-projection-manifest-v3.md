@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0047.projection-manifest-v3
 title: Projection Manifest v3 and Per-Target Identity
-status: accepted
 decidedAt: 2026-10-14
 appliesTo:
   - module.architecture-context.contracts

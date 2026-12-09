@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0057.default-layout-drops-architecture-changelog
 title: The Default Layout Drops the Architecture Changelog Target
-status: accepted
 decidedAt: 2026-11-11
 appliesTo:
   - module.architecture-context.contracts
@@ -13,7 +12,7 @@ supersedes: []
 
 # ADR-0057: The Default Layout Drops the Architecture Changelog Target
 
-> **Status**: Accepted on [#540](https://github.com/Ancienttwo/arch-context/issues/540) on 2026-11-11 by joint decision of the orchestrator and the advisor (https://github.com/Ancienttwo/arch-context/issues/540#issuecomment-6799946215), under the owner's release instruction recorded at https://github.com/Ancienttwo/arch-context/issues/541#issuecomment-6799854742.
+> **Origin**: [#540](https://github.com/Ancienttwo/arch-context/issues/540) (2026-11-11, joint decision of the orchestrator and advisor at https://github.com/Ancienttwo/arch-context/issues/540#issuecomment-6799946215 under the owner's release instruction at https://github.com/Ancienttwo/arch-context/issues/541#issuecomment-6799854742).
 > **Amends**: the [ADR-0056](ADR-0056-render-equivalent-freshness-history-target.md) non-goal "The `default` layout does not change". The `default` layout still gains neither the history target nor agent-context rows; it loses the `architecture-changelog` target.
 > **Implementation**: slice E of [#541](https://github.com/Ancienttwo/arch-context/issues/541), released in 0.14.0.
 

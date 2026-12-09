@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0045.authority-separated-data-engine
 title: Authority-Separated Data Engine
-status: accepted
 decidedAt: 2026-07-11
 appliesTo:
   - module.architecture-context.contracts

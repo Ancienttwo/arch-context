@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0040.hybrid-architecture-ledger
 title: Hybrid Architecture Ledger
-status: accepted
 decidedAt: 2026-06-25
 appliesTo:
   - module.architecture-context.contracts

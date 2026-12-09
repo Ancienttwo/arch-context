@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0014.context-compiler-with-budget
 title: Context Compiler with Budget
-status: accepted
 decidedAt: 2026-06-19
 appliesTo:
   - component.architecture-context.core.context-compiler

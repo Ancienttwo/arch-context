@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0039.external-documentation-advisory-untrusted
 title: External Documentation Is Advisory and Untrusted
-status: accepted
 decidedAt: 2026-06-24
 appliesTo:
   - module.architecture-context.contracts

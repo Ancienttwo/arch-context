@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0048.projection-writer-rolling-pr
 title: Projection Writer Mode and the Rolling Generated-Only Pull Request
-status: proposed
 decidedAt: 2026-10-20
 appliesTo:
   - module.architecture-context.contracts

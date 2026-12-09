@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0038.versioned-architecture-practice-assets
 title: Versioned Architecture Practice Assets
-status: accepted
 decidedAt: 2026-06-23
 appliesTo:
   - module.architecture-context.contracts

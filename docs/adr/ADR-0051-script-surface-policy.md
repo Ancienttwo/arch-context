@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0051.script-surface-policy
 title: Script Surface Policy
-status: accepted
 decidedAt: 2026-11-01
 appliesTo:
   - module.architecture-context.tooling
@@ -11,7 +10,6 @@ supersedes: []
 
 # Script Surface Policy
 
-> **Status**: Active
 > **Owner**: Governance Verify
 > **Verification**: `bun test scripts/governance-verify-workflow.test.ts`
 > **Amended**: [#468](https://github.com/Ancienttwo/arch-context/issues/468) retired the acceptance ledger surface. [#471](https://github.com/Ancienttwo/arch-context/issues/471) keeps reproducible evidence out of the repository and lets a completed readback script go once nothing runs it. [#476](https://github.com/Ancienttwo/arch-context/issues/476) retired the governance inspections that only re-checked committed records.

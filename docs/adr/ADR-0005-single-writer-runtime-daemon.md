@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0005.single-writer-runtime-daemon
 title: Single-writer Runtime Daemon
-status: accepted
 decidedAt: 2026-06-19
 appliesTo:
   - component.architecture-context.local-runtime.runtime-daemon

@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0013.progressive-architecture
 title: Progressive Architecture
-status: accepted
 decidedAt: 2026-06-19
 appliesTo:
   - component.architecture-context.core.architecture-domain

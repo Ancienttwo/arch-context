@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0034.one-package-local-product-distribution
 title: One-package Local Product Distribution
-status: accepted
 decidedAt: 2026-06-20
 appliesTo:
   - component.architecture-context.surfaces.cli

@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0043.agent-context-provider
 title: Agent Context Provider
-status: accepted
 decidedAt: 2026-07-05
 appliesTo:
   - module.architecture-context.contracts
@@ -43,8 +42,13 @@ per-capability agent-context file looks like.
    node set follows exactly one tie-break, in this order:
    - Apply every candidate node's `source.exclude` globs first; a node whose `exclude`
      matches P is disqualified for P regardless of its `include` globs.
-   - Among the remaining candidates, the node whose matching `include` glob has the
-     longest literal prefix (the most specific declaration) wins.
+   - When every remaining candidate lies on one `parent` chain, the deepest candidate owns
+     the path regardless of glob specificity. `refactor scan` uses the same rule through
+     the same function (`deepestOnOneParentChain` in
+     `packages/core/projection-engine/src/index.ts`).
+   - When candidates lie on different chains, any candidate that is an ancestor of another
+     candidate yields to it. Among the surviving candidates, the node whose matching
+     `include` glob has the longest literal prefix (the most specific declaration) wins.
    - If two or more surviving candidates tie at the same longest literal-prefix length,
      resolution is **rejected as ambiguous**. This is a deliberate outcome, not a
      fallback: it mirrors the default projection manifest's
@@ -61,7 +65,12 @@ per-capability agent-context file looks like.
    Stage 0 adapter, are expected to call this command rather than re-implementing glob
    tie-break semantics, so the two products cannot drift apart on what "ambiguous" means.
    `archctx resolve --path <p>` exits `0` on a single match, `1` when no node owns the
-   path, and `2` when resolution is ambiguous.
+   path, and `2` when resolution is ambiguous. `archctx resolve --paths-from <file>` and
+   `--paths-from -` (stdin) resolve many paths with one model load, returning one result
+   per path in input order (exiting `2` when any path is ambiguous, `0` otherwise, and `1`
+   on an error; an unowned path is a normal batch result). Each single or batch result
+   also carries `owningCapabilityId`: the nearest `kind: capability` node on the owner's
+   parent chain, or `null`.
 
 3. **Non-schema conventions live under `extensions`.** Per
    `docs/runbooks/schema-upgrade-guide.md`, new node fields must be optional or live
@@ -95,27 +104,9 @@ per-capability agent-context file looks like.
      marker, human-authored regions are preserved, ambiguous ownership is rejected —
      rather than introducing a second ownership model.
 
-# Amendment (2026-10-11)
+## Retired Options
 
-Issue #296 adds a parent-chain step to the tie-break in Decision 2. The exclude step and the
-ambiguity rule do not change.
-
-- Apply `source.exclude` first, as before.
-- When every remaining candidate lies on one `parent` chain, the deepest candidate owns the
-  path. Its glob specificity has no effect. `refactor scan` uses the same rule, through the same
-  function (`deepestOnOneParentChain` in `packages/core/projection-engine/src/index.ts`).
-- When the candidates lie on different chains, a candidate that is an ancestor of another
-  candidate yields to it. The longest literal prefix then wins among the rest. An
-  equal-length tie is still rejected as ambiguous.
-
-Before this change, a component glob with the same literal prefix as its parent capability
-made `archctx resolve` return ambiguous, while `refactor scan` gave the file to the component.
-
-`archctx resolve --paths-from <file>` and `--paths-from -` (stdin) resolve many paths with one
-model load. They return one result per path, in input order. They exit `2` when any path is
-ambiguous, `0` otherwise, and `1` on an error. A path that no node owns is a normal batch
-result. Each result, single or batch, also carries `owningCapabilityId`: the nearest
-`kind: capability` node on the owner's parent chain, or `null`.
+- Longest-literal-prefix-only tie-break without the `parent`-chain step (replaced in #296 on 2026-10-11): a component glob sharing its parent capability's literal prefix caused `archctx resolve` to return ambiguous while `refactor scan` assigned the file to the component.
 
 # Consequences
 

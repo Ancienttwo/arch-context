@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0042.local-github-issue-publishing
 title: Local Approve-and-Publish for Advisory GitHub Issue Drafts
-status: accepted
 decidedAt: 2026-07-05
 appliesTo:
   - component.architecture-context.core.architecture-ledger

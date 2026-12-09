@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0059.builtin-blob-code-facts-engine
 title: Built-In Content-Addressed Code Facts Engine with web-tree-sitter
-status: accepted
 decidedAt: 2026-12-05
 appliesTo:
   - module.architecture-context.local-runtime
@@ -18,13 +17,11 @@ supersedes:
 
 # ADR-0059: Built-In Content-Addressed Code Facts Engine with web-tree-sitter
 
-> **Status**: Accepted (2026-12-05).
-> **Amends immediately (Slice S0)**: [ADR-0058](ADR-0058-codegraph-reads-in-process-read-only.md) Decision 10 — adds creation-identity provenance records (`records/<name>@<identity>`) for published `base-<uuid>.db` snapshots and `.codegraph-seed-<pid>-<uuid>` staging folders so expired proven snapshots, superseded pointer records, and killed-seed staging folders are reaped automatically while unproven or modified paths stay untouched.
-> **Supersedes on Slice S5 completion**: [ADR-0002](ADR-0002-codegraph-required-code-facts-engine.md) and [ADR-0058](ADR-0058-codegraph-reads-in-process-read-only.md), retiring `@colbymchenry/codegraph` as an external dependency.
+> **Supersedes**: ADR-0002 and ADR-0058 (both removed from `docs/adr/`), retiring `@colbymchenry/codegraph` as an external dependency.
 
 ## 1. Context
 
-ArchContext originally adopted `@colbymchenry/codegraph` ([ADR-0002](ADR-0002-codegraph-required-code-facts-engine.md)) to avoid maintaining a general-purpose code intelligence index. Over production multi-agent operation (`repo-harness` seat worktrees, rolling projection writers, and batch PR impact checks), four structural mismatches between CodeGraph's storage model and ArchContext's workload have become acute:
+ArchContext originally adopted `@colbymchenry/codegraph` (ADR-0002) to avoid maintaining a general-purpose code intelligence index. Over production multi-agent operation (`repo-harness` seat worktrees, rolling projection writers, and batch PR impact checks), four structural mismatches between CodeGraph's storage model and ArchContext's workload have become acute:
 
 1. **Per-worktree full-index duplication and WAL amplification.** CodeGraph stores a monolithic SQLite database (`<worktree>/.codegraph/codegraph.db`) containing every AST node, edge, source summary, and FTS5 posting list per checkout, allowing `codegraph.db-wal` to grow to 256 MiB–2 GiB during indexing (~64 MiB at rest). Even with shared-base seeding (#608), running `codegraph sync` inside a linked worktree mutates B-tree and FTS pages in place, breaking APFS `FICLONE` block sharing and consuming a full physical database copy per active seat worktree on non-CoW filesystems (such as Linux `ext4`).
 2. **Snapshot and scratch-copy churn.** Refreshing the primary checkout writes a full `VACUUM INTO` `base-<uuid>.db` under `<git-common-dir>/archcontext/codegraph/<version>/` on every `HEAD` advance, and because `CodeGraph.openSync(root, { readOnly: true })` creates `-wal`/`-shm` sidecars and rewrites `.codegraph/.gitignore`, every read-only verification session (`openScratchReadOnlyCodeGraph`) clones `codegraph.db` into `$TMPDIR/archctx-verify-*` (#664 recorded 433 orphaned clones consuming 76 GiB on one host in three days before PID-based reaping).
@@ -239,7 +236,7 @@ While Slices S1–S5 are implemented, `packages/local-runtime/codegraph-adapter/
 2. **Slice S2 (`web-tree-sitter` Extractor & Stateless Reader)**: Vendor pinned `web-tree-sitter` + the 6 `.wasm` grammars; implement §4 extraction queries, `extractFromSource`, and `blob_facts` population with parity tests across TS/TSX/JS, Python, Go, and Rust fixtures.
 3. **Slice S3 (Overlay Manifest, Imports, Selectors & Ref-Impact)**: Implement `git_oid_map`, worktree/ref tree manifests, §3.2 module resolution (`import-population`), `selector-index`, and checkout-free `readRefImpactFacts` (#409).
 4. **Slice S4 (Structural Facts, Lexical Context & Default Switch)**: Implement `readRepositoryStructuralFacts`, `verifySymbolKillList`, FTS5 `findSymbols` / `buildTaskContext`, and `doctor` diagnostics; switch default `codeFacts.provider` to `"builtin"`.
-5. **Slice S5 (Retire `@colbymchenry/codegraph`)**: Remove `@colbymchenry/codegraph` from `package.json` and `bun.lock`, delete `packages/local-runtime/codegraph-adapter` CLI/base-seed/scratch shims and `"codegraph-telemetry"` egress channel, and mark [ADR-0002](ADR-0002-codegraph-required-code-facts-engine.md) and [ADR-0058](ADR-0058-codegraph-reads-in-process-read-only.md) `status: superseded`.
+5. **Slice S5 (Retire `@colbymchenry/codegraph`)**: Remove `@colbymchenry/codegraph` from `package.json` and `bun.lock`, delete `packages/local-runtime/codegraph-adapter` CLI/base-seed/scratch shims and `"codegraph-telemetry"` egress channel, and retire ADR-0002 and ADR-0058 from `docs/adr/`.
 
 ## 6. Consequences
 

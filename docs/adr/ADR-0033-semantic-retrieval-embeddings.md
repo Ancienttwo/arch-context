@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0033.semantic-retrieval-embeddings
 title: Semantic Retrieval and Embeddings
-status: accepted
 decidedAt: 2026-06-20
 appliesTo:
   - component.architecture-context.core.retrieval

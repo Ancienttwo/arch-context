@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0021.first-party-skills-sop-only
 title: First-party Skills as SOP Only
-status: accepted
 decidedAt: 2026-06-19
 appliesTo:
   - capability.architecture.context

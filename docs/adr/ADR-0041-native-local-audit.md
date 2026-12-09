@@ -2,7 +2,6 @@
 schemaVersion: archcontext.adr/v1
 id: adr.0041.native-local-audit
 title: Daemon-Driven Local Architecture Audit with Advisory GitHub Issue Drafts
-status: accepted
 decidedAt: 2026-07-05
 appliesTo:
   - module.architecture-context.contracts
