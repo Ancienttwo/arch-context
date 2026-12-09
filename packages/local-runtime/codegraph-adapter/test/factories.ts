@@ -1,7 +1,8 @@
 import { digestJson, type Json, type NormalizedCodeContext, type NormalizedSymbol, type SymbolQuery } from "@archcontext/contracts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type CodeGraphProvider, type CodeGraphReadTarget, REQUIRED_CODEGRAPH_VERSION } from "../src/index";
+import { ARCHCONTEXT_CODE_FACTS_VERSION } from "@archcontext/contracts";
+import { type CodeGraphProvider, type CodeGraphReadTarget } from "../src/index";
 
 /**
  * Projection fixtures that run without a CodeGraph index declare code facts optional; with the
@@ -16,7 +17,7 @@ export function declareOptionalCodeFacts(root: string): void {
 }
 
 export class MockCodeGraphProvider implements CodeGraphProvider {
-  version = REQUIRED_CODEGRAPH_VERSION;
+  version = ARCHCONTEXT_CODE_FACTS_VERSION;
   capabilities = ["index", "context"];
   indexedRoots: string[] = [];
   readRoots: string[] = [];

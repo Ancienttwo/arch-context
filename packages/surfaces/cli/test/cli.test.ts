@@ -16,7 +16,7 @@ import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-fact
 import { createStartedDaemon, type ArchctxDaemon, type RuntimeDaemonClient } from "@archcontext/local-runtime/runtime-daemon";
 import { SqliteLocalStore, runtimeStatePaths } from "@archcontext/local-runtime/local-store-sqlite";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
-import { ARCHCONTEXT_PRODUCT_VERSION, ARCHCTX_FEATURES, archctxCapabilities, digestJson, validateJsonSchema, projectionResultInvariantIssues, stableYaml, type AcceptedArchitectureChangeReferenceV1, type JsonEnvelope, type ProjectionRequestV1, type ProjectionResultV3 } from "@archcontext/contracts";
+import { ARCHCONTEXT_PRODUCT_VERSION, ARCHCTX_FEATURES, archctxCapabilities, digestJson, validateJsonSchema, projectionResultInvariantIssues, stableYaml, type AcceptedArchitectureChangeReferenceV1, type JsonEnvelope, type ProjectionRequestV1, type ProjectionResultV4 } from "@archcontext/contracts";
 import { CLI_COMMAND_FLAGS, resolveCommandExitCode, runCapabilitiesCommand, runCli } from "../src/main";
 import { createCliRuntime, type CliRuntimeHandle } from "../src/cli-types";
 
@@ -159,7 +159,7 @@ function projectionProtocolExpectedSnapshot(root: string): ProjectionRequestV1["
   };
 }
 
-test("CLI projection run consumes ProjectionRequestV1 and returns a receipt-valid ProjectionResultV3", async () => {
+test("CLI projection run consumes ProjectionRequestV1 and returns a receipt-valid ProjectionResultV4", async () => {
   const root = mkdtempSync(join(tmpdir(), "archctx-cli-projection-"));
   writeFileSync(join(root, "README.md"), "# projection fixture\n", "utf8");
   initializeArchContextModel(root, "Projection App");
@@ -193,8 +193,8 @@ test("CLI projection run consumes ProjectionRequestV1 and returns a receipt-vali
     writeFileSync(join(root, ".ai/harness/journal/post-edit/pending/change.json"), "{}\n", "utf8");
     const result = await cli("projection", ["run", "--request-json", JSON.stringify(request)]);
     expect(result.ok, JSON.stringify(result)).toBe(true);
-    const projection = result.data as unknown as ProjectionResultV3;
-    expect(projection.schemaVersion).toBe("archcontext.projection-result/v3");
+    const projection = result.data as unknown as ProjectionResultV4;
+    expect(projection.schemaVersion).toBe("archcontext.projection-result/v4");
     expect(projection.requestId).toBe(request.requestId);
     expect(projection.inputSnapshot).not.toBe(projection.outputSnapshot);
     expect(projectionResultInvariantIssues(projection)).toEqual([]);
@@ -273,7 +273,7 @@ test("CLI check, complete and projection freshness report the same stale targets
       expected: projectionProtocolExpectedSnapshot(root)
     } satisfies ProjectionRequestV1)]);
     expect(result.ok, JSON.stringify(result)).toBe(true);
-    const projection = result.data as unknown as ProjectionResultV3;
+    const projection = result.data as unknown as ProjectionResultV4;
     expect(projectionResultInvariantIssues(projection)).toEqual([]);
     expect(validateJsonSchema(JSON.parse(readFileSync(resolve(import.meta.dir, "../../../../schemas/runtime/projection-result.schema.json"), "utf8")), projection as any).issues).toEqual([]);
     return projection;
@@ -281,7 +281,7 @@ test("CLI check, complete and projection freshness report the same stale targets
   const freshnessCommand = async () => {
     const result = await runCli("projection", ["freshness", "--json"], root, { runtimeClient: noRuntime });
     expect(result.ok, JSON.stringify(result)).toBe(true);
-    return (result as JsonEnvelope).data as unknown as { profile: string | null; freshness: NonNullable<ProjectionResultV3["freshness"]> };
+    return (result as JsonEnvelope).data as unknown as { profile: string | null; freshness: NonNullable<ProjectionResultV4["freshness"]> };
   };
   const completeGate = async (task: string) => {
     const completed = await cli("complete", ["--task", task]);
@@ -361,7 +361,7 @@ test("CLI projection check under repo-harness/v1 is fresh after apply when a mem
       expected: projectionProtocolExpectedSnapshot(root)
     } satisfies ProjectionRequestV1)]);
     expect(result.ok, JSON.stringify(result)).toBe(true);
-    const projection = result.data as unknown as ProjectionResultV3;
+    const projection = result.data as unknown as ProjectionResultV4;
     expect(projectionResultInvariantIssues(projection)).toEqual([]);
     return projection.freshness;
   };
@@ -589,7 +589,7 @@ test("a 0.13.0 default tree with a renderer floor re-baselines: a placeholder-on
     // `minimumRendererVersion` floor that repo-harness's committed 0.13.0 manifest carries (#579).
     const index013 = region("projection_target.architecture.index", `${indexBody}\n- [Architecture changelog](changelog.md)\n`);
     const manifest013 = projected
-      .replace("projection-manifest/v4", "projection-manifest/v3")
+      .replace("projection-manifest/v5", "projection-manifest/v3")
       .replace(/(\n  "rendererVersion": "[^"]+",\n)/, '$1  "minimumRendererVersion": "archcontext.docs-renderer/v6",\n')
       .replace(/("projection_target\.architecture\.index":\n.*"outputDigest":")sha256:[a-f0-9]{64}/, `$1${/outputDigest="([^"]+)"/.exec(index013)![1]}`)
       .replace('    "projection_target.architecture.index":', `    "${changelogId}":\n      {"type":"architecture-changelog","scope":{"kind":"changelog"},"path":"docs/architecture/changelog.md","ownership":"mixed","format":"markdown","outputDigest":"sha256:1f723aeb74466aae7d607eeab8c438a830c36f49a48e6622f868a8151afabea6"},\n    "projection_target.architecture.index":`);
@@ -684,7 +684,7 @@ test("a 0.7.x tree re-baselines once its v5-marked whole-file outputs are remove
         expected: projectionProtocolExpectedSnapshot(root)
       } satisfies ProjectionRequestV1)]);
       expect(result.ok, JSON.stringify(result)).toBe(true);
-      const projection = result.data as unknown as ProjectionResultV3;
+      const projection = result.data as unknown as ProjectionResultV4;
       return { status: projection.status, freshness: projection.freshness, humanActions: projection.humanActions.map((action) => action.reasonCode) };
     };
     // What a check reports on a tree this release projected itself; the re-baselined tree must
@@ -724,7 +724,7 @@ test("a 0.7.x tree re-baselines once its v5-marked whole-file outputs are remove
       details: {
         manifestPath: "docs/architecture/.projection-manifest.json",
         foundSchemaVersion: "archcontext.architecture-docs-projection-manifest/v2",
-        supportedSchemaVersion: "archcontext.architecture-docs-projection-manifest/v4",
+        supportedSchemaVersion: "archcontext.architecture-docs-projection-manifest/v5",
         upgradeCommand: "archctx docs apply --approved --profile <default|repo-harness/v1>",
         migrationGuide: "docs/runbooks/architecture-documentation-projections.md"
       }
@@ -756,7 +756,7 @@ test("a 0.7.x tree re-baselines once its v5-marked whole-file outputs are remove
     expect(rebaselined.ok, JSON.stringify(rebaselined)).toBe(true);
     commit("re-baseline the projection");
     const rebaselinedManifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-    expect(rebaselinedManifest.schemaVersion).toBe("archcontext.architecture-docs-projection-manifest/v4");
+    expect(rebaselinedManifest.schemaVersion).toBe("archcontext.architecture-docs-projection-manifest/v5");
     // A downstream consumer can resolve every generated path from the migrated v4 `targets`.
     const targetPaths = Object.values(rebaselinedManifest.targets as Record<string, { path: string }>).map((row) => row.path);
     expect(targetPaths.length).toBeGreaterThan(0);
@@ -883,7 +883,7 @@ test("CLI projection check never starts a runtime, writes runtime state or needs
     }
     expect(inProcess.ok, JSON.stringify(inProcess)).toBe(true);
     expect(runtimeAccesses).toBe(0);
-    const inProcessResult = (inProcess as JsonEnvelope).data as unknown as ProjectionResultV3;
+    const inProcessResult = (inProcess as JsonEnvelope).data as unknown as ProjectionResultV4;
     expect(projectionResultInvariantIssues(inProcessResult)).toEqual([]);
     expect(inProcessResult.priorCommittedApplies).toBeUndefined();
     expect(inProcessResult.freshness).toEqual({ ok: true, reasonCodes: [], staleTargets: [] });
@@ -989,7 +989,7 @@ test("CLI projection freshness answers check's freshness without a runtime or re
     expect((result as JsonEnvelope).requestId).toBe("projection.freshness");
     return (result as JsonEnvelope).data as unknown as {
       profile: string | null;
-      freshness: NonNullable<ProjectionResultV3["freshness"]>;
+      freshness: NonNullable<ProjectionResultV4["freshness"]>;
     };
   };
   const checkFreshness = async (requestId: string) => {
@@ -1003,7 +1003,7 @@ test("CLI projection freshness answers check's freshness without a runtime or re
       expected: projectionProtocolExpectedSnapshot(root)
     } satisfies ProjectionRequestV1)], root, { runtimeClient: noRuntime });
     expect(result.ok, JSON.stringify(result)).toBe(true);
-    return ((result as JsonEnvelope).data as unknown as ProjectionResultV3).freshness!;
+    return ((result as JsonEnvelope).data as unknown as ProjectionResultV4).freshness!;
   };
   try {
     seedProjectionProtocolFixture(root);
@@ -1251,7 +1251,7 @@ test("CLI flows check reports each selector proof status from a real index witho
     expect(runtimeAccesses).toBe(0);
     const check = (inProcess as JsonEnvelope).data as any;
     expect(validateJsonSchema(JSON.parse(readFileSync(join(REPOSITORY_ROOT, "schemas/runtime/flow-selector-check.schema.json"), "utf8")), check).issues).toEqual([]);
-    expect(check.codeGraph).toEqual({ availability: "ready", version: "1.6.4" });
+    expect(check.codeFacts).toEqual({ availability: "ready", version: "builtin-v3" });
     expect(Object.fromEntries(check.selectors.map((selector: any) => [selector.sinkId.slice("sink.flows.".length), selector.status]))).toEqual({
       "render": "proven",
       // CodeGraph 1.6.2 omits the old false builtin edge; this selector remains unproven.
@@ -1302,8 +1302,8 @@ test("CLI flows check reports each selector proof status from a real index witho
     }));
     expect(flowsHelp.ok, JSON.stringify(flowsHelp)).toBe(true);
     expect(flowsHelp.data.command).toBe("archctx flows check [--no-sync] [--json]");
-    expect(flowsHelp.data.writes).toContain("runs codegraph sync and writes the .codegraph index");
-    expect(flowsHelp.data.writes).toContain("With --no-sync: no checkout or index writes");
+    expect(flowsHelp.data.writes).toContain("syncs the built-in code facts store (code-facts.sqlite under the runtime state directory)");
+    expect(flowsHelp.data.writes).toContain("With --no-sync: no checkout or store writes");
   } finally {
     rmSync(checkStateRoot, { recursive: true, force: true });
     removeTempRoot(root);
@@ -1605,18 +1605,19 @@ describe("archctx CLI", () => {
         cloudContentUpload: "deny",
         secureMcpTunnel: "disabled-by-default",
         thirdPartyTelemetry: "disabled",
-        codeGraph: {
+        codeFacts: {
           provider: "builtin",
-          telemetry: "disabled",
-          envVar: "NONE",
-          effectiveValue: "disabled"
+          telemetry: "disabled"
         }
       });
+      expect((doctor.data as any).egress).not.toHaveProperty("codeGraph");
       expect((doctor.data as any).hardening).not.toHaveProperty("privacyRouteDigest");
       const paths = await runTestCli("paths", [], root);
       expect(paths.ok).toBe(true);
       expect((paths.data as any).repositoryTruthDir).toBe(join(realpathSync.native(root), ".archcontext"));
-      expect((paths.data as any).codeGraphIndexDir).toBe(join(realpathSync.native(root), ".codegraph"));
+      expect((paths.data as any).codeFactsStorePath).toContain("code-facts.sqlite");
+      expect((paths.data as any).codeFactsStorePath.startsWith(root)).toBe(false);
+      expect((paths.data as any)).not.toHaveProperty("codeGraphIndexDir");
       expect((paths.data as any).runtimeRepositoryId).toBe(repositoryFingerprint(root));
       expect((paths.data as any).storageRepositoryId).toMatch(/^repo\.[0-9a-f]{16}$/);
       expect((paths.data as any).storageWorkspaceId).toMatch(/^ws\.[0-9a-f]{16}$/);
@@ -2920,21 +2921,21 @@ describe("archctx CLI", () => {
       expect(second.ok).toBe(true);
       expect((second.data as any).status).toBe("noop");
       expect((second.data as any).provenance).toMatchObject({
-        schemaVersion: "archcontext.architecture-docs-projection-provenance/v3",
+        schemaVersion: "archcontext.architecture-docs-projection-provenance/v4",
         rendererVersion: "archcontext.docs-renderer/v6",
         layoutVersion: "archcontext.docs-layout/v1",
         generatedFrom: {
-          codeGraphPackage: "@colbymchenry/codegraph",
-          codeGraphVersion: "1.6.4"
+          codeFactsProvider: "builtin",
+          codeFactsVersion: "builtin-v3"
         }
       });
       expect((second.data as any).provenance.projectionInputDigest).toMatch(/^sha256:[a-f0-9]{64}$/);
-      // HEAD, worktree and CodeGraph index identity are runtime facts; the committed provenance carries none (#277).
-      for (const field of ["baseHeadSha", "worktreeDigest", "codeGraphDigest", "indexedWorktreeDigest"]) {
+      // HEAD, worktree and code-facts store identity are runtime facts; the committed provenance carries none (#277).
+      for (const field of ["baseHeadSha", "worktreeDigest", "codeFactsDigest", "codeGraphDigest", "indexedWorktreeDigest"]) {
         expect((second.data as any).provenance).not.toHaveProperty(field);
       }
-      expect((second.data as any).provenance.generatedFrom).not.toHaveProperty("codeGraphStatus");
-      expect((second.data as any).runtimeSnapshot).toMatchObject({ codeGraphStatus: options.codeGraphReady ? "ready" : "unavailable" });
+      expect((second.data as any).provenance.generatedFrom).not.toHaveProperty("codeFactsStatus");
+      expect((second.data as any).runtimeSnapshot).toMatchObject({ codeFactsStatus: options.codeGraphReady ? "ready" : "unavailable" });
       const manifest = JSON.parse(readFileSync(join(root, "docs/architecture/.projection-manifest.json"), "utf8"));
       // The provenance is runtime-only (#327): the manifest commits its header fields and the model
       // anchor, and records no source tree digest (ADR-0056).
@@ -2968,8 +2969,8 @@ describe("archctx CLI", () => {
       };
       const unresolvedProtocol = await runTestCli("projection", ["run", "--request-json", JSON.stringify(protocolRequest)], root);
       expect(unresolvedProtocol.ok, JSON.stringify(unresolvedProtocol)).toBe(true);
-      expect((unresolvedProtocol.data as ProjectionResultV3).status).toBe("human-action-required");
-      expect((unresolvedProtocol.data as ProjectionResultV3).refreshSignals[0]?.mode).toBe("human-action-required");
+      expect((unresolvedProtocol.data as ProjectionResultV4).status).toBe("human-action-required");
+      expect((unresolvedProtocol.data as ProjectionResultV4).refreshSignals[0]?.mode).toBe("human-action-required");
 
       const acceptedChange = {
         changeSetId: "changeset.hook-adapters-major",
@@ -2983,8 +2984,8 @@ describe("archctx CLI", () => {
         acceptedChange
       })], root);
       expect(acceptedProtocol.ok).toBe(true);
-      expect((acceptedProtocol.data as ProjectionResultV3).status).toBe("planned");
-      expect((acceptedProtocol.data as ProjectionResultV3).refreshSignals[0]).toMatchObject({
+      expect((acceptedProtocol.data as ProjectionResultV4).status).toBe("planned");
+      expect((acceptedProtocol.data as ProjectionResultV4).refreshSignals[0]).toMatchObject({
         mode: "refresh-required",
         acceptedChange
       });
@@ -3230,8 +3231,8 @@ describe("archctx CLI", () => {
         expected
       } satisfies ProjectionRequestV1)], root);
       expect(unresolved.ok, JSON.stringify(unresolved)).toBe(true);
-      expect((unresolved.data as ProjectionResultV3).status).toBe("adoption-required");
-      const unresolvedSignal = (unresolved.data as ProjectionResultV3).refreshSignals.find((signal) => signal.mode === "human-action-required");
+      expect((unresolved.data as ProjectionResultV4).status).toBe("adoption-required");
+      const unresolvedSignal = (unresolved.data as ProjectionResultV4).refreshSignals.find((signal) => signal.mode === "human-action-required");
       expect(unresolvedSignal).toBeDefined();
       if (!unresolvedSignal) throw new Error("fixture did not produce an unresolved semantic change");
       const acceptedChange = {
@@ -3270,11 +3271,11 @@ describe("archctx CLI", () => {
       try {
         const adopted = await runCli("projection", ["run", "--request-json", JSON.stringify(request)], root, { runtimeClient: daemon });
         expect(adopted.ok, JSON.stringify(adopted)).toBe(true);
-        expect(adopted.data as ProjectionResultV3).toMatchObject({
+        expect(adopted.data as ProjectionResultV4).toMatchObject({
           status: "applied",
           refreshSignals: [{ mode: "refresh-required", acceptedChange }]
         });
-        expect(projectionResultInvariantIssues(adopted.data as ProjectionResultV3)).toEqual([]);
+        expect(projectionResultInvariantIssues(adopted.data as ProjectionResultV4)).toEqual([]);
         const adoptedBody = readFileSync(join(root, modulePath), "utf8");
         expect(adoptedBody).toStartWith("# runtime-harness/hook-adapters\n<!-- BEGIN ARCHCONTEXT:generated");
         expect(adoptedBody).toEndWith("## 3. P3 Decisions\nhuman decision  \n\n## 4. History\nhuman history\n");
@@ -3320,9 +3321,9 @@ describe("archctx CLI", () => {
       expect(applied.ok, JSON.stringify(applied)).toBe(true);
       expect(existsSync(generatedPath)).toBe(generatedState === "present");
       expect(architectureDocumentationProjectionWorktreeDigest(root, loadNativeModelFromArchContext(root), listGitVisibleFiles(root))).toBe(applyRequest.expected.worktreeDigest);
-      expect((applied.data as ProjectionResultV3)).toMatchObject({
+      expect((applied.data as ProjectionResultV4)).toMatchObject({
         status: "applied",
-        refreshSignals: [{ signalId: (currentPlan.data as ProjectionResultV3).refreshSignals[0]!.signalId, acceptedChange }]
+        refreshSignals: [{ signalId: (currentPlan.data as ProjectionResultV4).refreshSignals[0]!.signalId, acceptedChange }]
       });
     } finally {
       (process.stderr as { write: unknown }).write = originalWrite;
@@ -3363,7 +3364,7 @@ describe("archctx CLI", () => {
       const applied = await runCli("projection", ["run", "--request-json", JSON.stringify(request)], root, { runtimeClient: daemon });
       expect(injected).toBe(true);
       expect(applied.ok, JSON.stringify(applied)).toBe(true);
-      expect(applied.data as ProjectionResultV3).toMatchObject({
+      expect(applied.data as ProjectionResultV4).toMatchObject({
         status: "applied",
         refreshSignals: [{ signalId: (signalPlan.data as any).refreshSignals[0].signalId, acceptedChange }]
       });

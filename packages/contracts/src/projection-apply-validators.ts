@@ -4,11 +4,13 @@ import {
   ARCHITECTURE_PROOF_P2_STATUSES,
   ARCHITECTURE_SEMANTIC_FACETS,
   PROJECTION_APPLY_IDENTITY_SCHEMA_VERSION,
+  PROJECTION_APPLY_RECOVERY_BINDING_SCHEMA_VERSION,
   PROJECTION_FILE_PREVIEW_MAX_BYTES,
   PROJECTION_HUMAN_ACTION_REASON_CODES,
   PROJECTION_PARTIAL_RESULT_STATUSES,
   PROJECTION_PREVIEW_TOTAL_MAX_BYTES,
   PROJECTION_REQUEST_SCHEMA_VERSION,
+  PROJECTION_RESULT_SCHEMA_VERSION,
   PROJECTION_TARGETS,
   type ProjectionFilePreviewFormat,
   type Sha256Digest
@@ -23,7 +25,7 @@ import type {
   ProjectionFileResultV1,
   ProjectionRequestV1
 } from "./projection-types";
-import type { ProjectionApplyAbsenceV1, ProjectionApplyReceiptV1, ProjectionResultV3 } from "./projection-apply-types";
+import type { ProjectionApplyAbsenceV1, ProjectionApplyReceiptV1, ProjectionResultV4 } from "./projection-apply-types";
 import {
   projectionArchitectureDebtIssues,
   projectionCoverageIssues,
@@ -36,7 +38,7 @@ import {
 import { SHA256_DIGEST, sortedUniqueIssues, utf8ByteLength } from "./projection-validation-helpers";
 import { digestJson, isRepoRelativePosixPath, type Json } from "./schema";
 
-export function projectionResultInvariantIssues(input: ProjectionResultV3): string[] {
+export function projectionResultInvariantIssues(input: ProjectionResultV4): string[] {
   const issues = [
     ...sortedUniqueIssues("affectedNodeIds", input.affectedNodeIds),
     ...sortedUniqueIssues("files.path", input.files.map((file) => file.path)),
@@ -44,6 +46,7 @@ export function projectionResultInvariantIssues(input: ProjectionResultV3): stri
     ...input.humanActions.flatMap((action, index) => sortedUniqueIssues(`humanActions[${index}].affectedNodeIds`, action.affectedNodeIds)),
     ...input.refreshSignals.flatMap((signal, index) => architectureRefreshSignalInvariantIssues(signal, `refreshSignals[${index}]`))
   ];
+  if (input.schemaVersion !== PROJECTION_RESULT_SCHEMA_VERSION) issues.push("projection result schemaVersion is invalid");
   if (!/^[a-zA-Z0-9_.:-]+$/.test(input.requestId)) issues.push("requestId must use the stable identifier character set");
   if (input.inputSnapshot.repositoryId !== input.outputSnapshot.repositoryId) issues.push("outputSnapshot.repositoryId must match inputSnapshot.repositoryId");
   if (input.inputSnapshot.workspaceId !== input.outputSnapshot.workspaceId) issues.push("outputSnapshot.workspaceId must match inputSnapshot.workspaceId");
@@ -247,7 +250,7 @@ export function projectionApplyReadbackRequestInvariantIssues(request: Projectio
  */
 export function projectionApplyReadbackRequestFromReceipt(receipt: ProjectionApplyReceiptV1): ProjectionRequestV1 | undefined {
   const binding = receipt.recovery;
-  if (!binding) return undefined;
+  if (!binding || binding.schemaVersion !== PROJECTION_APPLY_RECOVERY_BINDING_SCHEMA_VERSION) return undefined;
   return {
     schemaVersion: PROJECTION_REQUEST_SCHEMA_VERSION,
     requestId: receipt.result.requestId,

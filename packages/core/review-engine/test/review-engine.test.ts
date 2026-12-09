@@ -443,7 +443,7 @@ describe("@archcontext/core/review-engine", () => {
         schemaVersion: "archcontext.projection-freshness/v3",
         ok: false,
         reasonCodes: ["projection-manifest-unreadable"],
-        detail: "docs/architecture/.projection-manifest.json is not a archcontext.architecture-docs-projection-manifest/v4 manifest",
+        detail: "docs/architecture/.projection-manifest.json is not a archcontext.architecture-docs-projection-manifest/v5 manifest",
         staleTargets: []
       }
     });

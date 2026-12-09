@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { REQUIRED_CODEGRAPH_VERSION } from "@archcontext/local-runtime/codegraph-adapter";
+import { ARCHCONTEXT_CODE_FACTS_VERSION } from "@archcontext/contracts";
 
 const CLI_ENTRY = resolve(import.meta.dir, "../src/main.ts");
 
@@ -42,13 +42,15 @@ describe("archctx doctor code facts", () => {
 
       const withoutIndex = doctorJson(root, stateDir).data;
       expect(withoutIndex.codeFacts).toMatchObject({
-        schemaVersion: "archcontext.repository-code-facts/v1",
+        schemaVersion: "archcontext.repository-code-facts/v2",
+        provider: "builtin",
         state: "index-missing",
         indexPresent: false,
-        requiredVersion: REQUIRED_CODEGRAPH_VERSION,
-        codeGraphVersion: REQUIRED_CODEGRAPH_VERSION,
+        codeFactsVersion: ARCHCONTEXT_CODE_FACTS_VERSION,
         issues: []
       });
+      expect(withoutIndex.codeFacts).not.toHaveProperty("requiredVersion");
+      expect(withoutIndex.codeFacts).not.toHaveProperty("codeGraphVersion");
       expect(withoutIndex.ok).toBe(expectedOk(withoutIndex));
 
       // An empty `.codegraph` directory holds no database, so code facts are index-missing (ADR-0058).

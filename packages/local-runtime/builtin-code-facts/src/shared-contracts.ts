@@ -1,12 +1,13 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  ARCHCONTEXT_CODE_FACTS_PROVIDER,
+  ARCHCONTEXT_CODE_FACTS_VERSION,
   CODE_FACTS_ISSUE_MESSAGES,
   FailureError,
   digestJson,
-  type ArchitectureDocumentationProjectionProvenanceV3,
+  type ArchitectureDocumentationProjectionProvenanceV4,
   type CodeFactsPort,
-  type CodeFactsProviderIdV1,
   type CodeFactsSnapshot,
   type EvidenceCoverageLevelV2,
   type Json,
@@ -32,17 +33,6 @@ import type {
 
 /** Default cap on the import-statement observations `builtinRepositoryImportPairs` keeps (#585). */
 export const CODEGRAPH_IMPORT_NODE_READ_LIMIT = 64_000;
-/**
- * Frozen compatibility tokens (#676). CodeGraph is retired (ADR-0059), but these values still appear
- * in contracts that outlive it: committed projection manifests and results record them as
- * `generatedFrom.codeGraphPackage`/`codeGraphVersion` (and digest them), flow-selector checks report
- * `codeGraph.version`, and the builtin store stamps `built_with_version` with the same token so
- * doctor's `requiredVersion`/`codeGraphVersion` fields stay stable. They are not a dependency
- * requirement; the product version manifest describes the engine (`runtime.codeFacts`). Changing them
- * rewrites every committed projection, so retire them only with a projection schema bump.
- */
-export const REQUIRED_CODEGRAPH_PACKAGE = "@colbymchenry/codegraph" as const;
-export const REQUIRED_CODEGRAPH_VERSION = "1.6.4" as const;
 
 export const RUNTIME_BUILTIN_CALL_NAMES: ReadonlySet<string> = new Set([
   "Boolean",
@@ -106,31 +96,29 @@ export interface RepositoryCodeFactsPendingChangesV1 {
   removed: number;
 }
 
-export type RepositoryCodeFactsV1 =
+export type RepositoryCodeFactsV2 =
   | {
-      schemaVersion: "archcontext.repository-code-facts/v1";
-      provider?: CodeFactsProviderIdV1;
+      schemaVersion: "archcontext.repository-code-facts/v2";
+      provider: typeof ARCHCONTEXT_CODE_FACTS_PROVIDER;
       state: "unavailable";
-      requiredVersion: typeof REQUIRED_CODEGRAPH_VERSION;
-      reasonCode: "codegraph-unavailable" | "index-open-failed";
+      codeFactsVersion: typeof ARCHCONTEXT_CODE_FACTS_VERSION;
+      reasonCode: "code-facts-unavailable" | "index-open-failed";
       message: string;
     }
   | {
-      schemaVersion: "archcontext.repository-code-facts/v1";
-      provider?: CodeFactsProviderIdV1;
+      schemaVersion: "archcontext.repository-code-facts/v2";
+      provider: typeof ARCHCONTEXT_CODE_FACTS_PROVIDER;
       state: "index-missing";
       indexPresent: false;
-      requiredVersion: typeof REQUIRED_CODEGRAPH_VERSION;
-      codeGraphVersion: string;
+      codeFactsVersion: typeof ARCHCONTEXT_CODE_FACTS_VERSION;
       issues: RepositoryCodeFactsIssueV1[];
     }
   | {
-      schemaVersion: "archcontext.repository-code-facts/v1";
-      provider?: CodeFactsProviderIdV1;
+      schemaVersion: "archcontext.repository-code-facts/v2";
+      provider: typeof ARCHCONTEXT_CODE_FACTS_PROVIDER;
       state: "ready" | "not-ready";
       indexPresent: true;
-      requiredVersion: typeof REQUIRED_CODEGRAPH_VERSION;
-      codeGraphVersion: string;
+      codeFactsVersion: typeof ARCHCONTEXT_CODE_FACTS_VERSION;
       indexBuiltWithVersion: string | null;
       extractionVersion: { builtWith: number | null; current: number | null };
       indexState: string | null;
@@ -277,24 +265,23 @@ export function memoizedSourceDeclarations(
   };
 }
 
-export interface CodeGraphProjectionHandshakeV1 {
-  schemaVersion: "archcontext.codegraph-projection-handshake/v1";
-  packageName: typeof REQUIRED_CODEGRAPH_PACKAGE;
-  requiredVersion: typeof REQUIRED_CODEGRAPH_VERSION;
-  actualVersion: string;
-  binaryDigest: string;
+export interface CodeFactsProjectionHandshakeV2 {
+  schemaVersion: "archcontext.code-facts-projection-handshake/v2";
+  provider: typeof ARCHCONTEXT_CODE_FACTS_PROVIDER;
+  version: typeof ARCHCONTEXT_CODE_FACTS_VERSION;
+  schemaDigest: string;
   availability: "ready" | "unavailable";
   reasonCode?: "index-missing";
   indexedWorktreeDigest: string | null;
-  graphDigest: string;
+  factsDigest: string;
 }
 
 export interface PreparedProjectionCodeFacts extends CapabilityCodeGraphProjectionInputs {
-  handshake: CodeGraphProjectionHandshakeV1;
+  handshake: CodeFactsProjectionHandshakeV2;
 }
 
 export interface PreparedArchitectureDocumentationProjectionSnapshot extends PreparedProjectionCodeFacts {
-  provenance: ArchitectureDocumentationProjectionProvenanceV3;
+  provenance: ArchitectureDocumentationProjectionProvenanceV4;
   runtimeSnapshot: ArchitectureDocumentationProjectionRuntimeSnapshot;
   sourceFiles: string[];
   footprints: CapabilitySourceFootprint[];
@@ -302,7 +289,7 @@ export interface PreparedArchitectureDocumentationProjectionSnapshot extends Pre
 
 export class ProjectionCodeFactsUnavailableError extends Error {
   readonly code = "AC_CODE_FACTS_UNAVAILABLE" as const;
-  constructor(readonly reasonCode: NonNullable<CodeGraphProjectionHandshakeV1["reasonCode"]>) {
+  constructor(readonly reasonCode: NonNullable<CodeFactsProjectionHandshakeV2["reasonCode"]>) {
     super(
       `code facts are required by .archcontext/manifest.yaml but unavailable (${reasonCode}); run \`archctx index seed\` or \`archctx sync\` and retry`
     );
@@ -332,7 +319,7 @@ export function codeFactsReadFailure({
   facts,
   retryable
 }: {
-  facts: RepositoryCodeFactsV1;
+  facts: RepositoryCodeFactsV2;
   retryable: boolean;
 }): FailureError {
   if (facts.state === "index-missing") return new FailureError("AC_CODE_FACTS_UNAVAILABLE", "index-missing");
@@ -475,7 +462,7 @@ export class CodeGraphAdapter implements CodeFactsPort {
       provider: "codegraph",
       version: this.provider.version,
       schemaDigest: digestJson({
-        package: REQUIRED_CODEGRAPH_PACKAGE,
+        provider: ARCHCONTEXT_CODE_FACTS_PROVIDER,
         version: this.provider.version,
         capabilities: this.provider.capabilities
       }),
@@ -530,8 +517,8 @@ export class CodeGraphAdapter implements CodeFactsPort {
   }
 
   private assertCompatible(): void {
-    if (this.provider.version !== REQUIRED_CODEGRAPH_VERSION) {
-      throw new Error(`CodeGraph ${REQUIRED_CODEGRAPH_VERSION} required, got ${this.provider.version}`);
+    if (this.provider.version !== ARCHCONTEXT_CODE_FACTS_VERSION) {
+      throw new Error(`Code facts ${ARCHCONTEXT_CODE_FACTS_VERSION} required, got ${this.provider.version}`);
     }
     for (const capability of ["index", "context"]) {
       if (!this.provider.capabilities.includes(capability)) {

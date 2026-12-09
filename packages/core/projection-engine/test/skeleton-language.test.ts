@@ -28,7 +28,7 @@ const provenance = architectureDocumentationProjectionProvenance({
   modelDigest: sourceDigest,
   rendererVersion: ARCHITECTURE_DOCS_RENDERER_VERSION,
   layoutVersion: ARCHITECTURE_DOCS_LAYOUT_VERSION,
-  generatedFrom: { codeGraphPackage: "@colbymchenry/codegraph", codeGraphVersion: "1.6.4" }
+  generatedFrom: { codeFactsProvider: "builtin", codeFactsVersion: "builtin-v3" }
 });
 const model: NativeModel = {
   nodes: [

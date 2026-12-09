@@ -12,7 +12,7 @@ import { MockCodeGraphProvider, declareOptionalCodeFacts } from "@archcontext/lo
 import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-factories";
 import { createStartedDaemon } from "@archcontext/local-runtime/runtime-daemon";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
-import { PROJECTION_FILE_PREVIEW_MAX_BYTES, architectureRefreshSignalInvariantIssues, digestJson, projectionResultInvariantIssues, stableYaml, validateJsonSchema, type ProjectionRequestV1, type ProjectionResultV3 } from "@archcontext/contracts";
+import { PROJECTION_FILE_PREVIEW_MAX_BYTES, architectureRefreshSignalInvariantIssues, digestJson, projectionResultInvariantIssues, stableYaml, validateJsonSchema, type ProjectionRequestV1, type ProjectionResultV4 } from "@archcontext/contracts";
 import { runCli } from "../src/main";
 import { preparedFixture } from "./prepared-fixture";
 
@@ -154,9 +154,9 @@ function manifestTargetPath(root: string, scopeId: string): string {
   return target.path;
 }
 
-function projectionResult(envelope: { ok: boolean; data?: unknown }): ProjectionResultV3 {
+function projectionResult(envelope: { ok: boolean; data?: unknown }): ProjectionResultV4 {
   expect(envelope.ok, JSON.stringify(envelope)).toBe(true);
-  const result = envelope.data as unknown as ProjectionResultV3;
+  const result = envelope.data as unknown as ProjectionResultV4;
   expect(projectionResultInvariantIssues(result)).toEqual([]);
   expect(validateJsonSchema(RESULT_SCHEMA, result as any).issues).toEqual([]);
   return result;

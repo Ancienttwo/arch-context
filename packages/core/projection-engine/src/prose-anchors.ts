@@ -2,11 +2,11 @@ import {
   DOCS_ANCHORS_REPORT_SCHEMA_VERSION,
   DOCS_ANCHOR_FINDING_KINDS,
   type DocsAnchorCitationV1,
-  type DocsAnchorCodeGraphUnavailableReasonCode,
+  type DocsAnchorCodeFactsUnavailableReasonCode,
   type DocsAnchorFindingV1,
   type DocsAnchorOriginV1,
   type DocsAnchorsNodeV1,
-  type DocsAnchorsReportV1,
+  type DocsAnchorsReportV2,
   type DocsAnchorUncheckedV1
 } from "@archcontext/contracts";
 import type { ArchitectureProjectionProfile } from "./layout";
@@ -74,9 +74,9 @@ export interface ProseAnchorSymbols {
   appearsInSource(name: string): boolean;
 }
 
-export type ProseAnchorCodeGraph =
+export type ProseAnchorCodeFacts =
   | { availability: "ready"; symbols: ProseAnchorSymbols }
-  | { availability: "unavailable"; reasonCode: DocsAnchorCodeGraphUnavailableReasonCode };
+  | { availability: "unavailable"; reasonCode: DocsAnchorCodeFactsUnavailableReasonCode };
 
 export interface ProseAnchorNodeInput {
   nodeId: string;
@@ -93,7 +93,7 @@ export interface ProseAnchorCheckInput {
   selectorIds: readonly string[];
   nodes: ProseAnchorNodeInput[];
   tree: ProseAnchorTree;
-  codeGraph: ProseAnchorCodeGraph;
+  codeFacts: ProseAnchorCodeFacts;
 }
 
 type ParsedCitation =
@@ -127,7 +127,7 @@ const FILE_EXTENSION = /\.[A-Za-z0-9]+$/;
 /** Text allowed between a `path:line` span and the identifier span it binds. */
 const BINDING_GAP = /^\s*[([,:–—-]?\s*$/;
 
-export function checkProseAnchors(input: ProseAnchorCheckInput): DocsAnchorsReportV1 {
+export function checkProseAnchors(input: ProseAnchorCheckInput): DocsAnchorsReportV2 {
   const nodes: DocsAnchorsNodeV1[] = [];
   const selectors: SelectorContext = {
     ids: new Set(input.selectorIds),
@@ -142,13 +142,13 @@ export function checkProseAnchors(input: ProseAnchorCheckInput): DocsAnchorsRepo
     if (result.citationCount > 0) nodes.push(result);
   }
   const findings = nodes.flatMap((node) => node.findings);
-  const byKind = Object.fromEntries(DOCS_ANCHOR_FINDING_KINDS.map((kind) => [kind, findings.filter((finding) => finding.kind === kind).length])) as DocsAnchorsReportV1["summary"]["byKind"];
+  const byKind = Object.fromEntries(DOCS_ANCHOR_FINDING_KINDS.map((kind) => [kind, findings.filter((finding) => finding.kind === kind).length])) as DocsAnchorsReportV2["summary"]["byKind"];
   return {
     schemaVersion: DOCS_ANCHORS_REPORT_SCHEMA_VERSION,
     profile: input.profile,
-    codeGraph: input.codeGraph.availability === "ready"
+    codeFacts: input.codeFacts.availability === "ready"
       ? { availability: "ready" }
-      : { availability: "unavailable", reasonCode: input.codeGraph.reasonCode },
+      : { availability: "unavailable", reasonCode: input.codeFacts.reasonCode },
     summary: {
       nodes: input.nodes.length,
       documents,
@@ -377,7 +377,7 @@ function checkNode(node: ProseAnchorNodeInput, input: ProseAnchorCheckInput, sel
       ? checkPathCitation(parsed, node, input)
       : parsed.form === "selector"
       ? checkSelectorCitation(parsed, selectors)
-      : checkSymbolCitation(parsed, input.codeGraph);
+      : checkSymbolCitation(parsed, input.codeFacts);
     if (!outcome.counted) continue;
     citationCount += 1;
     for (const finding of outcome.findings) findings.push({ ...finding, origin, citation: outcome.citation });
@@ -405,18 +405,18 @@ function checkSelectorCitation(parsed: Extract<ParsedCitation, { form: "selector
   return { counted: true, citation, findings: selectors.ids.has(parsed.id) ? [] : [{ kind: "unknown-selector" }], unchecked: [] };
 }
 
-function checkSymbolCitation(parsed: Extract<ParsedCitation, { form: "call" | "identifier" }>, codeGraph: ProseAnchorCodeGraph): CitationOutcome {
+function checkSymbolCitation(parsed: Extract<ParsedCitation, { form: "call" | "identifier" }>, codeFacts: ProseAnchorCodeFacts): CitationOutcome {
   const citation: DocsAnchorCitationV1 = { text: parsed.text, symbol: parsed.symbol };
-  if (codeGraph.availability !== "ready") {
+  if (codeFacts.availability !== "ready") {
     return parsed.form === "call"
-      ? { counted: true, citation, findings: [], unchecked: ["codegraph-unavailable"] }
+      ? { counted: true, citation, findings: [], unchecked: ["code-facts-unavailable"] }
       : { counted: false, citation, findings: [], unchecked: [] };
   }
   const { name, container } = splitSymbol(parsed.symbol);
-  const declared = matchingDeclarations(codeGraph.symbols.declarationsNamed(name), container).length > 0;
+  const declared = matchingDeclarations(codeFacts.symbols.declarationsNamed(name), container).length > 0;
   if (parsed.form === "identifier") return { counted: declared, citation, findings: [], unchecked: [] };
-  // The index can be stale after a rename or delete, so only the current source decides "missing".
-  const missing = !codeGraph.symbols.appearsInSource(name);
+  // The store can be stale after a rename or delete, so only the current source decides "missing".
+  const missing = !codeFacts.symbols.appearsInSource(name);
   return { counted: true, citation, findings: missing ? [{ kind: "missing-symbol" }] : [], unchecked: [] };
 }
 
@@ -445,10 +445,10 @@ function checkPathCitation(parsed: Extract<ParsedCitation, { form: "path" }>, no
     return (parsed.endLine ?? parsed.line) > lineCount ? [{ kind: "line-out-of-range", lineCount }] : [];
   };
   if (parsed.symbol === undefined) return { counted: true, citation, findings: lineFinding(), unchecked: [] };
-  if (input.codeGraph.availability !== "ready") {
-    return { counted: true, citation, findings: lineFinding(), unchecked: ["codegraph-unavailable"] };
+  if (input.codeFacts.availability !== "ready") {
+    return { counted: true, citation, findings: lineFinding(), unchecked: ["code-facts-unavailable"] };
   }
-  const symbols = input.codeGraph.symbols;
+  const symbols = input.codeFacts.symbols;
   if (!symbols.supportsPath(resolved.path)) {
     return { counted: true, citation, findings: lineFinding(), unchecked: ["language-unsupported"] };
   }

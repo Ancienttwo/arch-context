@@ -1,5 +1,5 @@
 import {
-  ARCHCONTEXT_PRODUCT_VERSION, ARCHITECTURE_DEBT_DELTA_SCHEMA_VERSION, FailureError, okEnvelope,
+  ARCHCONTEXT_CODE_FACTS_VERSION, ARCHCONTEXT_PRODUCT_VERSION, ARCHITECTURE_DEBT_DELTA_SCHEMA_VERSION, FailureError, okEnvelope,
   type ArchitectureDebtCheck, type ArchitectureDebtDeltaReportV1, type ArchitectureDebtKind,
   type ArchitectureDebtReportV1, type Json, type JsonEnvelope
 } from "@archcontext/contracts";
@@ -7,7 +7,6 @@ import {
   readArchitectureDebt, readCompleteTaskArchitectureDebt, selectedProducerFailureEnvelope, unadoptedDebt
 } from "@archcontext/local-runtime/architecture-debt";
 import {
-  REQUIRED_CODEGRAPH_VERSION,
   preloadCodeFactsGrammars,
   syncBuiltinTreeFacts
 } from "@archcontext/local-runtime/builtin-code-facts";
@@ -46,7 +45,7 @@ export async function runArchitectureDebtDeltaCommand(cwd: string, ref: string, 
       repositoryId: paths.storageRepositoryId,
       baseSha,
       archcontextTreeOid: archcontext?.objectId ?? null,
-      codeGraphVersion: REQUIRED_CODEGRAPH_VERSION,
+      codeFactsVersion: ARCHCONTEXT_CODE_FACTS_VERSION,
       engineVersion: ARCHITECTURE_DEBT_ENGINE_VERSION,
       measurementProfile
     };
@@ -72,10 +71,10 @@ function readDebtForDelta(root: string, profile: DebtMeasurementProfile): Archit
   return readArchitectureDebt(root);
 }
 
-const CODEGRAPH_MISSING_REASONS = new Set(["index-missing", "codegraph-unavailable", "pending-source-changes"]);
+const CODE_FACTS_MISSING_REASONS = new Set(["index-missing", "code-facts-unavailable", "pending-source-changes"]);
 
 function hasCodeFactsGap(report: ArchitectureDebtReportV1): boolean {
-  return report.checks.some(check => check.reasonCodes.some(reason => CODEGRAPH_MISSING_REASONS.has(reason)));
+  return report.checks.some(check => check.reasonCodes.some(reason => CODE_FACTS_MISSING_REASONS.has(reason)));
 }
 
 async function syncDetachedWorktreeFacts(worktree: string, signal?: AbortSignal): Promise<void> {

@@ -31,7 +31,7 @@ const provenance = architectureDocumentationProjectionProvenance({
   sourceTreeDigest: sourceDigest,
   modelDigest: sourceDigest,
   rendererVersion: ARCHITECTURE_DOCS_RENDERER_VERSION, layoutVersion: ARCHITECTURE_DOCS_LAYOUT_VERSION,
-  generatedFrom: { codeGraphPackage: "@colbymchenry/codegraph", codeGraphVersion: "1.6.4" }
+  generatedFrom: { codeFactsProvider: "builtin", codeFactsVersion: "builtin-v3" }
 });
 
 const model: NativeModel = {
@@ -359,17 +359,17 @@ describe("entity-summary capability documentation projection", () => {
     const first = render();
     const committed = JSON.parse(first.manifest.body);
     expect(Object.keys(committed)).toEqual(["schemaVersion", "rendererVersion", "profile", "layoutVersion", "generatedFrom", "semanticBaseline", "targets"]);
-    expect(committed.schemaVersion).toBe("archcontext.architecture-docs-projection-manifest/v4");
-    expect(committed.generatedFrom).toEqual({ codeGraphPackage: "@colbymchenry/codegraph", codeGraphVersion: "1.6.4" });
+    expect(committed.schemaVersion).toBe("archcontext.architecture-docs-projection-manifest/v5");
+    expect(committed.generatedFrom).toEqual({ codeFactsProvider: "builtin", codeFactsVersion: "builtin-v3" });
     expect(Object.keys(committed.semanticBaseline)).toEqual(["modelDigest", "capabilities"]);
-    for (const field of ["provenance", "sourceDigest", "projectionDigest", "receiptDigest", "targetCount", "fileCount", "projectionInputDigest", "sourceTreeDigest", "codeGraphDigest", "indexedWorktreeDigest", "sourceStamps", "scale", "sourceFootprintDigest"]) {
+    for (const field of ["provenance", "sourceDigest", "projectionDigest", "receiptDigest", "targetCount", "fileCount", "projectionInputDigest", "sourceTreeDigest", "codeFactsDigest", "codeGraphDigest", "indexedWorktreeDigest", "sourceStamps", "scale", "sourceFootprintDigest"]) {
       expect(first.manifest.body).not.toContain(`"${field}"`);
     }
 
-    // A v1, v2 or v3 manifest is read for its schemaVersion only and refused; `docs apply`
+    // A v1, v2, v3 or v4 manifest is read for its schemaVersion only and refused; `docs apply`
     // re-baselines it once, as if no manifest existed, and the rewritten manifest is a fixed point.
     const docs = first.files.map(({ path, body }) => ({ path, body }));
-    for (const schemaVersion of ["archcontext.architecture-docs-projection-manifest/v1", "archcontext.architecture-docs-projection-manifest/v2", "archcontext.architecture-docs-projection-manifest/v3"]) {
+    for (const schemaVersion of ["archcontext.architecture-docs-projection-manifest/v1", "archcontext.architecture-docs-projection-manifest/v2", "archcontext.architecture-docs-projection-manifest/v3", "archcontext.architecture-docs-projection-manifest/v4"]) {
       const superseded = { path: first.manifest.path, body: `${JSON.stringify({ schemaVersion, semanticBaseline: { anything: true } }, null, 2)}\n` };
       expect(() => render({ existingFiles: [...docs, superseded] })).toThrow(`projection-manifest-upgrade-required: docs/architecture/.projection-manifest.json is ${schemaVersion}`);
       const rebaselined = render({ existingFiles: [...docs, superseded], rebaselineSupersededManifest: true });

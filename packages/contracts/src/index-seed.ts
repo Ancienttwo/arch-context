@@ -10,7 +10,7 @@ import {
 } from "./schema-kit";
 
 /**
- * Multi-worktree CodeGraph shared-base seeding contract (#641), decoupled from `archctx sync`
+ * Multi-worktree built-in code facts store seeding contract (#641), decoupled from `archctx sync`
  * (architecture documentation projection).
  */
 export const INDEX_SEED_SCHEMA_VERSION = "archcontext.index-seed/v1" as const;
@@ -35,7 +35,7 @@ export const IndexSeedResultBodySchema = StrictObject({
 export const IndexSeedResultSchema = SchemaDocument({
   $id: "https://archcontext.dev/schemas/runtime/index-seed.schema.json",
   title: "IndexSeedResultV1",
-  description: "Result of `archctx index seed` (#641): refreshes or hardlink-seeds private `.codegraph` storage separately from documentation projection.",
+  description: "Result of `archctx index seed` (#641): refreshes or seeds the repository-scoped built-in code-facts store (`code-facts.sqlite`) separately from documentation projection.",
   schema: IndexSeedResultBodySchema
 });
 

@@ -1,7 +1,7 @@
 import {
   digestJson,
   type ArchitectureFlowEvidenceSelectorV1,
-  type ArchitectureFlowSelectorCheckV1,
+  type ArchitectureFlowSelectorCheckV2,
   type ArchitectureFlowSelectorProofStatus,
   type ArchitectureFlowStepV1,
   type ArchitectureFlowV1,
@@ -399,7 +399,7 @@ export function checkSemanticFlowSelectors(input: {
   relations: SemanticArchitectureRelation[];
   flows: ArchitectureFlowV1[];
   evidence: ArchitectureSelectorEvidenceV1[];
-}): Pick<ArchitectureFlowSelectorCheckV1, "ok" | "summary" | "selectors" | "capabilities"> {
+}): Pick<ArchitectureFlowSelectorCheckV2, "ok" | "summary" | "selectors" | "capabilities"> {
   const stepsByKey = new Map<string, Array<{ flowId: string; stepId: string }>>();
   for (const flow of [...input.flows].sort((left, right) => left.id.localeCompare(right.id))) {
     if (flow.applicability !== "required") continue;

@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { docsAnchorsReportIssues, validateJsonSchema, type DocsAnchorsReportV1, type Json } from "@archcontext/contracts";
+import { docsAnchorsReportIssues, validateJsonSchema, type DocsAnchorsReportV2, type Json } from "@archcontext/contracts";
 import {
   checkProseAnchors,
   modelSelectorIds,
   humanOwnedMarkdownLines,
-  type ProseAnchorCodeGraph,
+  type ProseAnchorCodeFacts,
   type ProseAnchorDeclaration,
   type ProseAnchorNodeInput,
   type ProseAnchorTree
@@ -32,7 +32,7 @@ function fakeTree(files: Record<string, number>, ignored: string[] = []): ProseA
  * `appearsInSource` is true for every declared name and for `usedNames`. `staleNames` are
  * declarations that only a stale index still holds: they are not in the current source.
  */
-function fakeCodeGraph(declarations: Record<string, Record<string, ProseAnchorDeclaration[]>>, usedNames: string[] = [], staleNames: string[] = []): ProseAnchorCodeGraph {
+function fakeCodeGraph(declarations: Record<string, Record<string, ProseAnchorDeclaration[]>>, usedNames: string[] = [], staleNames: string[] = []): ProseAnchorCodeFacts {
   const declaredNames = new Set(Object.values(declarations).flatMap((byName) => Object.keys(byName)));
   return {
     availability: "ready",
@@ -60,8 +60,8 @@ const CODEGRAPH = fakeCodeGraph({
   }
 }, ["fetch"]);
 
-function run(nodes: ProseAnchorNodeInput[], codeGraph: ProseAnchorCodeGraph = CODEGRAPH, tree: ProseAnchorTree = TREE, selectorIds: readonly string[] = nodes.map((node) => node.nodeId)): DocsAnchorsReportV1 {
-  const report = checkProseAnchors({ profile: "default", selectorIds, nodes, tree, codeGraph });
+function run(nodes: ProseAnchorNodeInput[], codeFacts: ProseAnchorCodeFacts = CODEGRAPH, tree: ProseAnchorTree = TREE, selectorIds: readonly string[] = nodes.map((node) => node.nodeId)): DocsAnchorsReportV2 {
+  const report = checkProseAnchors({ profile: "default", selectorIds, nodes, tree, codeFacts });
   expect(docsAnchorsReportIssues(report)).toEqual([]);
   expect(validateJsonSchema(SCHEMA, report as unknown as Json).issues).toEqual([]);
   return report;
@@ -71,7 +71,7 @@ function documentNode(body: string): ProseAnchorNodeInput {
   return { nodeId: "capability.billing", document: { path: "docs/architecture/modules/billing.md", body } };
 }
 
-function findingSummary(report: DocsAnchorsReportV1) {
+function findingSummary(report: DocsAnchorsReportV2) {
   return report.nodes.flatMap((node) => node.findings.map((finding) => ({
     kind: finding.kind,
     text: finding.citation.text,
@@ -185,16 +185,16 @@ describe("prose anchors (#298)", () => {
       "Bound `src/billing/charge.ts:12` (`retryCharge`); explicit `src/billing/charge.ts#refundCard`; call `removedRefund()`.",
       "Plain `chargeCard` is not counted without CodeGraph."
     ].join("\n"))], { availability: "unavailable", reasonCode: "index-missing" });
-    expect(report.codeGraph).toEqual({ availability: "unavailable", reasonCode: "index-missing" });
+    expect(report.codeFacts).toEqual({ availability: "unavailable", reasonCode: "index-missing" });
     expect(findingSummary(report)).toEqual([
       { kind: "missing-path", text: "src/billing/legacy.ts", line: 1 },
       { kind: "line-out-of-range", text: "src/billing/charge.ts:40", line: 1, lineCount: 7 },
       { kind: "line-out-of-range", text: "src/billing/charge.ts:12", line: 2, lineCount: 7 }
     ]);
     expect(report.nodes[0]!.unchecked.map((entry) => [entry.reasonCode, entry.citation.text])).toEqual([
-      ["codegraph-unavailable", "src/billing/charge.ts:12"],
-      ["codegraph-unavailable", "src/billing/charge.ts#refundCard"],
-      ["codegraph-unavailable", "removedRefund()"]
+      ["code-facts-unavailable", "src/billing/charge.ts:12"],
+      ["code-facts-unavailable", "src/billing/charge.ts#refundCard"],
+      ["code-facts-unavailable", "removedRefund()"]
     ]);
     expect(report.summary.citations).toBe(5);
   });

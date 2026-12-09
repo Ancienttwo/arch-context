@@ -32,14 +32,14 @@ describe("single-source TypeBox schema registry", () => {
     expect(
       validateJsonSchema(
         CONTRACT_SCHEMA_REGISTRY["schemas/runtime/doctor-code-facts.schema.json"] as any,
-        { state: "ready", codeGraphVersion: "1.6.4", issues: [] } as Json,
+        { state: "ready", codeFactsVersion: "builtin-v3", issues: [] } as Json,
         { resolveSchema }
       ).issues
     ).toEqual([]);
     expect(
       validateJsonSchema(
         CONTRACT_SCHEMA_REGISTRY["schemas/runtime/doctor-code-facts.schema.json"] as any,
-        { state: "bogus", codeGraphVersion: "1.6.4", issues: [] } as Json,
+        { state: "bogus", codeFactsVersion: "builtin-v3", issues: [] } as Json,
         { resolveSchema }
       ).valid
     ).toBe(false);

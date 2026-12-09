@@ -86,8 +86,8 @@ Invalid diagnostics are refused through the existing failure-metadata boundary.
 No command retries or rebuilds an incompatible store automatically. `doctor` sets
 `reindexRecommended: true` for version, extraction-version, or index-state issues. Pending source
 changes alone remain visible as freshness issues and do not block a pre-sync compatibility check.
-(On the 0.19.x wire schema, `doctor.codeFacts` still carries the compatibility fields
-`codeGraphVersion` and `requiredVersion` alongside `provider: "builtin"`.)
+`doctor.codeFacts` (`archcontext.repository-code-facts/v2`) reports `provider: "builtin"` and
+`codeFactsVersion: "builtin-v3"`.
 
 `AC_CODE_FACTS_UNAVAILABLE` covers a missing or unreadable store when code facts are required:
 
@@ -98,8 +98,7 @@ changes alone remain visible as freshness issues and do not block a pre-sync com
 - `code-facts-read-not-ready`: the store does not attest to the current source population; action
   is `sync-code-facts` (`retryable: false`).
 - `code-facts-unavailable`: the code facts provider could not be loaded (`doctor` reports
-  `reasonCode: "codegraph-unavailable"` on the current wire schema); action is
-  `inspect-diagnostics` (`retryable: false`).
+  `reasonCode: "code-facts-unavailable"`); action is `inspect-diagnostics` (`retryable: false`).
 
 Raw internal errors are not copied into the public response. `AC_UNCLASSIFIED_FAILURE` keeps its
 code, reason, action, and details shape, naming `archctx doctor --json` as the inspection command.

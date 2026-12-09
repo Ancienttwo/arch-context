@@ -11,7 +11,7 @@
     "remote": { "type": "string", "minLength": 1 },
     "base": { "type": "string", "minLength": 1 },
     "branch": { "oneOf": [{ "type": "string", "pattern": "^archctx/.+" }, { "type": "null" }], "description": "The rolling branch of the last locked run, or null before the first." },
-    "worktreePath": { "type": "string", "minLength": 1, "description": "The writer-owned worktree; run `codegraph init <worktreePath>` once when code facts are required." },
+    "worktreePath": { "type": "string", "minLength": 1, "description": "The writer-owned worktree; run `archctx index seed` inside it when code facts are required." },
     "running": {
       "oneOf": [
         {

@@ -29,7 +29,7 @@ function provenanceFor(modelDigest: string) {
     sourceTreeDigest: sourceDigest,
     modelDigest,
     rendererVersion: ARCHITECTURE_DOCS_RENDERER_VERSION, layoutVersion: ARCHITECTURE_DOCS_LAYOUT_VERSION,
-    generatedFrom: { codeGraphPackage: "@colbymchenry/codegraph", codeGraphVersion: "1.6.4" }
+    generatedFrom: { codeFactsProvider: "builtin", codeFactsVersion: "builtin-v3" }
   });
 }
 
@@ -276,19 +276,23 @@ describe("render-equivalent projection freshness (ADR-0056 §1)", () => {
   });
 
   test("a superseded manifest is read for its schemaVersion only and refused (#327, ADR-0056 §11)", () => {
-    for (const version of ["v1", "v2", "v3"]) {
+    for (const version of ["v1", "v2", "v3", "v4"]) {
       const schemaVersion = `archcontext.architecture-docs-projection-manifest/${version}`;
       expect(() => readCommittedArchitectureDocsProjectionManifest(`${JSON.stringify({ schemaVersion, targets: {} }, null, 2)}\n`))
         .toThrow(`projection-manifest-upgrade-required: docs/architecture/.projection-manifest.json is ${schemaVersion}`);
     }
   });
 
-  test("a committed v3 manifest is refused, and the docs apply re-baseline writes v4 as a first projection would (ADR-0056 §11)", () => {
+  test("a committed v4 manifest is refused, and the docs apply re-baseline writes v5 as a first projection would (#679)", () => {
     withRepository(memberFiles, (root) => {
       const current = render(root);
-      const v3Manifest = { ...JSON.parse(current.manifest.body), schemaVersion: "archcontext.architecture-docs-projection-manifest/v3" };
+      const v4Manifest = {
+        ...JSON.parse(current.manifest.body),
+        schemaVersion: "archcontext.architecture-docs-projection-manifest/v4",
+        generatedFrom: { codeGraphPackage: "@colbymchenry/codegraph", codeGraphVersion: "1.6.4" }
+      };
       const documents = current.files.map(({ path, body }) => ({ path, body }));
-      const existingFiles = [...documents, { path: current.manifest.path, body: `${JSON.stringify(v3Manifest, null, 2)}\n` }];
+      const existingFiles = [...documents, { path: current.manifest.path, body: `${JSON.stringify(v4Manifest, null, 2)}\n` }];
       expect(() => render(root, { existingFiles })).toThrow("projection-manifest-upgrade-required");
       const upgraded = renderArchitectureDocumentationProjection({
         model: memberModel,
@@ -302,7 +306,7 @@ describe("render-equivalent projection freshness (ADR-0056 §1)", () => {
         architectureHistory: fixtureArchitectureHistory,
         rebaselineSupersededManifest: true
       });
-      expect(JSON.parse(upgraded.manifest.body).schemaVersion).toBe("archcontext.architecture-docs-projection-manifest/v4");
+      expect(JSON.parse(upgraded.manifest.body).schemaVersion).toBe("archcontext.architecture-docs-projection-manifest/v5");
       expect(upgraded.manifest.body).toBe(current.manifest.body);
       expect(upgraded.drift.diffs.map((diff) => diff.path)).toEqual([current.manifest.path]);
     });

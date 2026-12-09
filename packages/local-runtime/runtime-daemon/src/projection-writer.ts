@@ -35,7 +35,7 @@ import {
   type ProjectionPublishStatusV1,
   type ProjectionPublisherKind,
   type ProjectionRequestV1,
-  type ProjectionResultV3
+  type ProjectionResultV4
 } from "@archcontext/contracts";
 import { publicOperationErrorEnvelope } from "./public-operation-failure";
 import { runProjectionCheckInvocation } from "./projection-check";
@@ -360,7 +360,7 @@ async function runLockedProjectionPublish(input: LockedRunInput): Promise<Locked
         }
         throw failure;
       }
-      const result = applied.data as unknown as ProjectionResultV3;
+      const result = applied.data as unknown as ProjectionResultV4;
       const projectionStatus = result.status;
       if (projectionStatus === "human-action-required" || projectionStatus === "adoption-required") {
         return finish("human-action-required", { projectionStatus, humanActions: publishHumanActions(result) });
@@ -472,7 +472,7 @@ function projectionPublishEnvelope(run: ProjectionPublishRunV1): JsonEnvelope {
   };
 }
 
-function publishHumanActions(result: ProjectionResultV3): ProjectionPublishHumanActionV1[] {
+function publishHumanActions(result: ProjectionResultV4): ProjectionPublishHumanActionV1[] {
   return result.humanActions.map((action) => ({ reasonCode: action.reasonCode, ...(action.path ? { path: action.path } : {}) }));
 }
 
@@ -679,7 +679,7 @@ export function runProjectionVerifyPrCommand(options: {
     };
     const checked = (options.check ?? runProjectionCheckInvocation)(request, root);
     if (!checked.ok) return { ...checked, requestId };
-    const result = checked.data as unknown as ProjectionResultV3;
+    const result = checked.data as unknown as ProjectionResultV4;
     // `check` renders every manifest row, agent-context contract regions included (ADR-0056 §9).
     const differingPaths = [...new Set(result.files.filter((file) => file.action !== "unchanged").map((file) => file.path))].sort();
     const renderEquivalent = result.status === "noop";

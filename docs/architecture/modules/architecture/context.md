@@ -1,6 +1,6 @@
 # architecture/context 架構文檔
 
-<!-- BEGIN ARCHCONTEXT:generated target="projection_target.entity.capability-architecture-context" rendererVersion="archcontext.docs-renderer/v6" outputDigest="sha256:5eafe6d7180df4a6df8371594c077e66e0eab7acfe2d5fb868c160f4144b899b" -->
+<!-- BEGIN ARCHCONTEXT:generated target="projection_target.entity.capability-architecture-context" rendererVersion="archcontext.docs-renderer/v6" outputDigest="sha256:dcc04376cb57579b6b17420528fd7b4482630d06ae0a0fd8c6cfb3d3d257bcba" -->
 > **狀態**:`active`
 > **Capability ID**:`capability.architecture.context`(kind `capability`)
 > **Matched Prefixes**:`packages/**/src/**`
@@ -122,7 +122,7 @@ flowchart LR
 
 ### 1.3 規模信號
 
-- 規模量級:`100–200` 個文件 / `50k–100k` 行
+- 規模量級:`200–500` 個文件 / `50k–100k` 行
 - 匹配前綴:`packages/**/src/**`
 - 排除前綴:`packages/**/test/**`
 - 推導:掃描 `source.include` 減 `source.exclude`,跳過 `.git/` 與 `node_modules/`,再按 1–2–5 階梯分桶。精確計數不入本文檔:量級足以回答「這個能力有多大」,而逐行計數會讓覆蓋範圍內任何一次源碼改動都改寫本文檔。

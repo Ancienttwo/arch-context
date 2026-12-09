@@ -1,12 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://archcontext.dev/schemas/runtime/projection-result.schema.json",
-  "title": "ProjectionResultV3",
+  "title": "ProjectionResultV4",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "requestId", "status", "inputSnapshot", "outputSnapshot", "affectedNodeIds", "files", "humanActions", "refreshSignals", "receiptDigest"],
   "properties": {
-    "schemaVersion": { "const": "archcontext.projection-result/v3" },
+    "schemaVersion": { "const": "archcontext.projection-result/v4" },
     "requestId": { "type": "string", "pattern": "^[a-zA-Z0-9_.:-]+$", "minLength": 1 },
     "status": { "enum": ["adoption-required", "applied", "applied-partial", "applied-reconcile-required", "blocked", "human-action-required", "noop", "permanent-failure", "planned", "planned-partial", "retryable-failure"] },
     "inputSnapshot": { "$ref": "#/$defs/snapshot" },
@@ -78,7 +78,7 @@
     "snapshot": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["repositoryId", "workspaceId", "headSha", "baseHeadSha", "worktreeDigest", "sourceTreeDigest", "modelDigest", "codeGraphDigest", "indexedWorktreeDigest", "projectionInputDigest", "rendererVersion", "layoutVersion", "generatedFrom"],
+      "required": ["repositoryId", "workspaceId", "headSha", "baseHeadSha", "worktreeDigest", "sourceTreeDigest", "modelDigest", "codeFactsDigest", "indexedWorktreeDigest", "projectionInputDigest", "rendererVersion", "layoutVersion", "generatedFrom"],
       "properties": {
         "repositoryId": { "type": "string", "minLength": 1 },
         "workspaceId": { "type": "string", "minLength": 1 },
@@ -87,7 +87,7 @@
         "worktreeDigest": { "$ref": "#/$defs/digest" },
         "sourceTreeDigest": { "$ref": "#/$defs/digest" },
         "modelDigest": { "$ref": "#/$defs/digest" },
-        "codeGraphDigest": { "$ref": "#/$defs/digest" },
+        "codeFactsDigest": { "$ref": "#/$defs/digest" },
         "indexedWorktreeDigest": { "$ref": "#/$defs/nullableDigest" },
         "projectionInputDigest": { "$ref": "#/$defs/digest" },
         "rendererVersion": { "const": "archcontext.docs-renderer/v6" },
@@ -95,11 +95,11 @@
         "generatedFrom": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["codeGraphPackage", "codeGraphVersion", "codeGraphStatus"],
+          "required": ["codeFactsProvider", "codeFactsVersion", "codeFactsStatus"],
           "properties": {
-            "codeGraphPackage": { "const": "@colbymchenry/codegraph" },
-            "codeGraphVersion": { "const": "1.6.4" },
-            "codeGraphStatus": { "enum": ["ready", "unavailable"] }
+            "codeFactsProvider": { "const": "builtin" },
+            "codeFactsVersion": { "const": "builtin-v3" },
+            "codeFactsStatus": { "enum": ["ready", "unavailable"] }
           }
         }
       }

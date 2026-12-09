@@ -4,9 +4,9 @@ import {
   type ArchitectureDebtCheckV1,
   type ArchitectureDebtItemV1,
   type ArchitectureDebtReportV1,
-  type ArchitectureFlowSelectorCheckV1,
+  type ArchitectureFlowSelectorCheckV2,
   type CapabilityDependenciesV1,
-  type DocsAnchorsReportV1,
+  type DocsAnchorsReportV2,
   type Json,
   type PracticeEnforcementEvaluationV1,
   type ProjectionArchitectureDebtCoverageReasonCode,
@@ -32,9 +32,9 @@ export interface ArchitectureDebtEvidence {
   scope: ArchitectureDebtReportV1["scope"];
   /** Parent-chain ownership measurement; non-source and explicitly excluded paths are omitted. */
   ownership?: { path: string; nodeIds: string[]; capabilityIds: string[]; status: "unowned" | "ambiguous" }[];
-  anchors?: DocsAnchorsReportV1;
+  anchors?: DocsAnchorsReportV2;
   dependencies?: ProjectionArchitectureDebtV1;
-  flows?: ArchitectureFlowSelectorCheckV1;
+  flows?: ArchitectureFlowSelectorCheckV2;
   /**
    * The machines in scope with their anchors. The reader scopes it: a changed-paths read carries
    * only the anchors on changed paths and no rule check (empty `rules` and `breaks`).
@@ -111,7 +111,7 @@ export function evaluateArchitectureDebt(input: ArchitectureDebtEvidence): Archi
         toCapabilityId: dependency.toCapabilityId, importEdgeCount: dependency.importEdgeCount } });
   }
 
-  const flowsReady = input.flows?.codeGraph.availability === "ready";
+  const flowsReady = input.flows?.codeFacts.availability === "ready";
   check("flows", flowsReady, input.flows && !flowsReady ? ["code-facts-unavailable"] : []);
   if (flowsReady) {
     for (const capability of input.flows!.capabilities) {

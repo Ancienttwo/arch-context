@@ -7,7 +7,7 @@ import {
   IndexSeedResultSchema,
   stableYaml,
   validateJsonSchema,
-  type DocsAnchorsReportV1,
+  type DocsAnchorsReportV2,
   type Json,
   type JsonEnvelope,
   type RefactorScanV2,
@@ -306,7 +306,7 @@ describe("ADR-0059 Slice S4 built-in default cutover & producer wiring", () => {
       const beforeDoctor = (await runCli("doctor", ["--json"], root)) as JsonEnvelope;
       expect(beforeDoctor.ok).toBe(true);
       expect((beforeDoctor.data as any).codeFacts).toMatchObject({
-        schemaVersion: "archcontext.repository-code-facts/v1",
+        schemaVersion: "archcontext.repository-code-facts/v2",
         provider: "builtin",
         state: "index-missing",
         indexPresent: false,
@@ -419,8 +419,8 @@ describe("ADR-0059 Slice S4 built-in default cutover & producer wiring", () => {
       // 2. `archctx docs anchors`: symbol verification without worktree writes
       const anchorsRes = (await runCli("docs", ["anchors", "--json"], root)) as JsonEnvelope;
       expect(anchorsRes.ok, JSON.stringify(anchorsRes)).toBe(true);
-      const anchorsReport = anchorsRes.data as unknown as DocsAnchorsReportV1;
-      expect(anchorsReport.codeGraph).toEqual({ availability: "ready" });
+      const anchorsReport = anchorsRes.data as unknown as DocsAnchorsReportV2;
+      expect(anchorsReport.codeFacts).toEqual({ availability: "ready" });
       const billingFindings = anchorsReport.nodes.find((n) => n.nodeId === "capability.billing")!.findings;
       expect(billingFindings.map((f) => [f.kind, f.citation.text])).toEqual([
         ["missing-symbol", "missingGhostSymbol()"],
@@ -431,7 +431,7 @@ describe("ADR-0059 Slice S4 built-in default cutover & producer wiring", () => {
       const flowsRes = (await runCli("flows", ["check", "--json"], root)) as JsonEnvelope;
       expect(flowsRes.ok, JSON.stringify(flowsRes)).toBe(true);
       const flowsData = flowsRes.data as any;
-      expect(flowsData.codeGraph.availability).toBe("ready");
+      expect(flowsData.codeFacts.availability).toBe("ready");
       const billingFlow = flowsData.capabilities.find((c: any) => c.capabilityId === "capability.billing");
       expect(flowsData.ok).toBe(true);
       expect(billingFlow.p2Status).toBe("proven");

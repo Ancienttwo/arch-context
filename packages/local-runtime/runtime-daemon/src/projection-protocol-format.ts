@@ -14,8 +14,8 @@ import {
   type ProjectionCoverageV1,
   type ProjectionFreshnessV2,
   type ProjectionRequestV1,
-  type ProjectionResultV3,
-  type ProjectionSnapshotV1,
+  type ProjectionResultV4,
+  type ProjectionSnapshotV2,
   type ProjectionTargetChangeV2,
   type Sha256Digest
 } from "@archcontext/contracts";
@@ -35,7 +35,7 @@ import {
 } from "./projection-docs-helpers";
 import { publicFailureEnvelope } from "./public-operation-failure";
 
-export function projectionPlannedStatus(projection: BuiltArchitectureDocsProjection): ProjectionResultV3["status"] {
+export function projectionPlannedStatus(projection: BuiltArchitectureDocsProjection): ProjectionResultV4["status"] {
   if (projection.plan.isolation) return "planned-partial";
   return projection.plan.drift.ok ? "noop" : "planned";
 }
@@ -53,7 +53,7 @@ export function rebaselineUnvouchedWholeFileOutputs(projection: BuiltArchitectur
 export function projectionProtocolHumanStatus(
   request: ProjectionRequestV1,
   projection: BuiltArchitectureDocsProjection
-): ProjectionResultV3["status"] | null {
+): ProjectionResultV4["status"] | null {
   const humanSignal = projection.plan.refreshSignals.some((signal) => signal.mode === "human-action-required");
   const adoption = projection.plan.rejected.some((diff) => diff.reasonCode === "projection-adoption-required");
   const otherRejection = projection.plan.rejected.some((diff) => diff.reasonCode !== "projection-adoption-required");
@@ -70,7 +70,7 @@ export function projectionProtocolHumanStatus(
 export function projectionProtocolEnvelope(
   request: ProjectionRequestV1,
   input: BuiltArchitectureDocsProjection,
-  status: ProjectionResultV3["status"],
+  status: ProjectionResultV4["status"],
   output: BuiltArchitectureDocsProjection,
   freshness?: ProjectionFreshnessV2,
   declinedUnprovableNodeIds?: string[]
@@ -81,16 +81,16 @@ export function projectionProtocolEnvelope(
 export function projectionProtocolResult(
   request: ProjectionRequestV1,
   input: BuiltArchitectureDocsProjection,
-  status: ProjectionResultV3["status"],
+  status: ProjectionResultV4["status"],
   output: BuiltArchitectureDocsProjection = input,
   _unusedApplyReceipt?: undefined,
   overrides?: {
-    files: ProjectionResultV3["files"];
+    files: ProjectionResultV4["files"];
     refreshSignals: ArchitectureRefreshSignalV2[];
   },
   freshness?: ProjectionFreshnessV2,
   declinedUnprovableNodeIds?: string[]
-): ProjectionResultV3 {
+): ProjectionResultV4 {
   const inputSnapshot = projectionProtocolSnapshot(request, input);
   const outputSnapshot = projectionProtocolSnapshot(request, output);
   const reviewOrphanPaths = status === "adoption-required" || status === "human-action-required"
@@ -100,7 +100,7 @@ export function projectionProtocolResult(
   const files = request.mode === "plan" ? withProjectionPlanPreviews(input, plannedFiles) : plannedFiles;
   const affectedNodeIds = projectionProtocolAffectedNodes(input);
   const requestPayloadDigest = digestJson(request as unknown as Json) as Sha256Digest;
-  const humanActions: ProjectionResultV3["humanActions"] = [];
+  const humanActions: ProjectionResultV4["humanActions"] = [];
   if (status === "adoption-required") {
     humanActions.push({ reasonCode: "adoption-required", affectedNodeIds, requestPayloadDigest });
   } else if (status === "human-action-required") {
@@ -122,12 +122,12 @@ export function projectionProtocolResult(
   const architectureDebt = request.mode === "check" || request.mode === "plan"
     ? projectionArchitectureDebt(input.loaded.model, {
       ...input.importEvidence,
-      codeGraphStatus: input.runtimeSnapshot.codeGraphStatus,
+      codeFactsStatus: input.runtimeSnapshot.codeFactsStatus,
       worktreeDigest: input.runtimeSnapshot.worktreeDigest
     })
     : undefined;
   const changes = request.mode === "check" || request.mode === "plan" ? projectionTargetChanges(input, plannedFiles) : undefined;
-  const withoutReceipt: Omit<ProjectionResultV3, "receiptDigest"> = {
+  const withoutReceipt: Omit<ProjectionResultV4, "receiptDigest"> = {
     schemaVersion: PROJECTION_RESULT_SCHEMA_VERSION,
     requestId: request.requestId,
     status,
@@ -144,7 +144,7 @@ export function projectionProtocolResult(
     ...(status === "planned-partial" || status === "applied-partial" ? { coverage: projectionCoverage(input) } : {})
   };
   const receiptDigest = projectionResultReceiptDigest(withoutReceipt);
-  const result: ProjectionResultV3 = {
+  const result: ProjectionResultV4 = {
     ...withoutReceipt,
     refreshSignals: refreshSignals.map((signal) => ({ ...signal, projectionReceiptDigest: receiptDigest })),
     receiptDigest
@@ -156,7 +156,7 @@ export function projectionProtocolResult(
 
 function projectionTargetChanges(
   projection: BuiltArchitectureDocsProjection,
-  files: ProjectionResultV3["files"]
+  files: ProjectionResultV4["files"]
 ): ProjectionTargetChangeV2[] {
   return classifyProjectionTargetChanges({
     committed: projection.plan.committedManifest,
@@ -183,7 +183,7 @@ function projectionCoverage(projection: BuiltArchitectureDocsProjection): Projec
   };
 }
 
-export function projectionProtocolResultEnvelope(result: ProjectionResultV3): JsonEnvelope {
+export function projectionProtocolResultEnvelope(result: ProjectionResultV4): JsonEnvelope {
   const issues = projectionResultInvariantIssues(result);
   return issues.length === 0
     ? okEnvelope("projection.run", result as unknown as Json)
@@ -193,14 +193,14 @@ export function projectionProtocolResultEnvelope(result: ProjectionResultV3): Js
 function projectionProtocolSnapshot(
   request: ProjectionRequestV1,
   projection: BuiltArchitectureDocsProjection
-): ProjectionSnapshotV1 {
+): ProjectionSnapshotV2 {
   const provenance = projection.plan.provenance;
   return {
     ...request.expected,
     baseHeadSha: projection.runtimeSnapshot.headSha,
     sourceTreeDigest: provenance.sourceTreeDigest as Sha256Digest,
     modelDigest: provenance.modelDigest as Sha256Digest,
-    codeGraphDigest: projection.runtimeSnapshot.codeGraphDigest as Sha256Digest,
+    codeFactsDigest: projection.runtimeSnapshot.codeFactsDigest as Sha256Digest,
     indexedWorktreeDigest: projection.runtimeSnapshot.indexedWorktreeDigest as Sha256Digest | null,
     projectionInputDigest: provenance.projectionInputDigest as Sha256Digest,
     rendererVersion: provenance.rendererVersion,
@@ -209,9 +209,9 @@ function projectionProtocolSnapshot(
   };
 }
 
-function projectionProtocolFiles(projection: BuiltArchitectureDocsProjection): ProjectionResultV3["files"] {
+function projectionProtocolFiles(projection: BuiltArchitectureDocsProjection): ProjectionResultV4["files"] {
   if (projection.plan.drift.ok) return [];
-  const rejected = projection.plan.rejected.flatMap<ProjectionResultV3["files"][number]>((diff) => {
+  const rejected = projection.plan.rejected.flatMap<ProjectionResultV4["files"][number]>((diff) => {
     const expected = projectionDigestOrNull(diff.expectedDigest);
     const actual = projectionDigestOrNull(diff.actualDigest);
     return expected && actual && expected !== actual
@@ -228,9 +228,9 @@ export function projectionWriteFileResults(
   renderInput: readonly ProjectionOwnedFile[],
   files: readonly { path: string; body: string }[],
   orphanDeletes: ReturnType<typeof projectionOrphanDeleteOperations>
-): ProjectionResultV3["files"] {
+): ProjectionResultV4["files"] {
   const readByPath = new Map(renderInput.map((file) => [file.path, file.onDisk]));
-  const writes = projectionFilesBoundToRenderInput(renderInput, files).flatMap<ProjectionResultV3["files"][number]>((write) => {
+  const writes = projectionFilesBoundToRenderInput(renderInput, files).flatMap<ProjectionResultV4["files"][number]>((write) => {
     const onDisk = readByPath.get(write.path);
     if (onDisk === write.body) return [];
     const outputDigest = digestJson({ path: write.path, body: write.body } as unknown as Json) as Sha256Digest;
@@ -244,12 +244,12 @@ export function projectionWriteFileResults(
 
 function withProjectionPlanPreviews(
   projection: BuiltArchitectureDocsProjection,
-  files: ProjectionResultV3["files"]
-): ProjectionResultV3["files"] {
+  files: ProjectionResultV4["files"]
+): ProjectionResultV4["files"] {
   const rendered = new Map(projection.files.map((file) => [file.path, file.body]));
   const current = new Map(projection.loaded.existingFiles.map((file) => [file.path, file.body]));
   const rejected = new Set(projection.plan.rejected.map((diff) => diff.path));
-  const previewable = files.filter((file): file is ProjectionResultV3["files"][number] & { action: "create" | "delete" | "update" } =>
+  const previewable = files.filter((file): file is ProjectionResultV4["files"][number] & { action: "create" | "delete" | "update" } =>
     file.action !== "unchanged" && !rejected.has(file.path));
   const previews = architectureProjectionFilePreviews(previewable.map((file) => ({
     path: file.path,

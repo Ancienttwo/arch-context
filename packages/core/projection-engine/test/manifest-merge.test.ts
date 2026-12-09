@@ -32,7 +32,7 @@ const provenance = (model = modelDigest) => architectureDocumentationProjectionP
   modelDigest: model,
   rendererVersion: ARCHITECTURE_DOCS_RENDERER_VERSION,
   layoutVersion: ARCHITECTURE_DOCS_LAYOUT_VERSION,
-  generatedFrom: { codeGraphPackage: "@colbymchenry/codegraph", codeGraphVersion: "1.6.4" }
+  generatedFrom: { codeFactsProvider: "builtin", codeFactsVersion: "builtin-v3" }
 });
 
 function capability(domain: string, name: string): NativeNode {
@@ -126,7 +126,7 @@ test("compatible manifest floors survive rendering without changing no-floor out
 test("future manifests are refused instead of being treated as absent", () => {
   const baseline = render({});
   const manifest = JSON.parse(baseline.manifest.body);
-  manifest.schemaVersion = "archcontext.architecture-docs-projection-manifest/v5";
+  manifest.schemaVersion = "archcontext.architecture-docs-projection-manifest/v6";
   for (const rebaselineSupersededManifest of [false, true]) expect(() => render({ rebaselineSupersededManifest, existingFiles: existing(baseline).map(file => file.path === baseline.manifest.path ? { ...file, body: JSON.stringify(manifest) } : file) })).toThrow("Projection manifest incompatible.");
 });
 

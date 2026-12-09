@@ -6,7 +6,7 @@ import {
   type AcceptedArchitectureChangeReferenceV1,
   type ArchitectureHistory,
   type ArchitectureDigestSetV2,
-  type ArchitectureDocumentationProjectionProvenanceV3,
+  type ArchitectureDocumentationProjectionProvenanceV4,
   type Json,
   type StateMachineV1
 } from "@archcontext/contracts";
@@ -148,7 +148,7 @@ export function renderArchitectureDocumentationProjection(input: {
   stateMachines?: readonly StateMachineV1[];
   profile?: ArchitectureProjectionProfile;
   sourceDigest: string;
-  provenance: ArchitectureDocumentationProjectionProvenanceV3;
+  provenance: ArchitectureDocumentationProjectionProvenanceV4;
   sourceScaleSignals: CapabilitySourceScaleSignal[];
   importGraphs: CapabilityImportGraph[];
   selectorEvidence: ArchitectureSelectorEvidenceV1[];

@@ -9,12 +9,12 @@ import {
 } from "./projection-constants";
 import type { ArchitectureDigestSetV2, ProjectionRequestV1 } from "./projection-types";
 import type {
-  ProjectionApplyReadbackResultV2,
+  ProjectionApplyReadbackResultV3,
   ProjectionApplyReceiptV1,
-  ProjectionApplyRecoveryBindingV2,
+  ProjectionApplyRecoveryBindingV3,
   ProjectionApplyRecoveryIntentV1,
-  ProjectionApplyRecoveryProofV2,
-  ProjectionApplyRecoveryResultV2
+  ProjectionApplyRecoveryProofV3,
+  ProjectionApplyRecoveryResultV3
 } from "./projection-apply-types";
 import {
   architectureRefreshSignalInvariantIssues,
@@ -42,7 +42,7 @@ export function projectionApplyReceiptInvariantIssues(input: ProjectionApplyRece
   if (input.result.status !== "applied") issues.push("projection apply receipt result status must be applied");
   // A partial projection is never accepted, so no receipt ever records one.
   if (input.result.coverage !== undefined) issues.push("projection apply receipt result must cover every target");
-  if (digestJson(input.result.applyReceipt as unknown as Json) !== digestJson(input.identity as unknown as Json)) {
+  if (!input.result.applyReceipt || digestJson(input.result.applyReceipt as unknown as Json) !== digestJson(input.identity as unknown as Json)) {
     issues.push("projection apply receipt result must carry the same apply identity");
   }
   if (input.recovery) issues.push(...projectionApplyRecoveryBindingInvariantIssues(input.recovery, input));
@@ -50,7 +50,7 @@ export function projectionApplyReceiptInvariantIssues(input: ProjectionApplyRece
 }
 
 export function projectionApplyRecoveryBindingInvariantIssues(
-  binding: ProjectionApplyRecoveryBindingV2,
+  binding: ProjectionApplyRecoveryBindingV3,
   receipt?: ProjectionApplyReceiptV1
 ): string[] {
   const issues = [
@@ -75,7 +75,7 @@ export function projectionApplyRecoveryBindingInvariantIssues(
     if (binding.rendererVersion !== receipt.result.outputSnapshot.rendererVersion
       || binding.layoutVersion !== receipt.result.outputSnapshot.layoutVersion
       || digestJson(binding.generatedFrom as unknown as Json) !== digestJson(receipt.result.outputSnapshot.generatedFrom as unknown as Json)) {
-      issues.push("recovery renderer, layout, and CodeGraph provenance must match the committed output snapshot");
+      issues.push("recovery renderer, layout, and code-facts provenance must match the committed output snapshot");
     }
     const expectedDigests = projectionApplyReceiptResultingDigests(receipt);
     if (!expectedDigests || digestJson(binding.expectedResultingDigests as unknown as Json) !== digestJson(expectedDigests as unknown as Json)) {
@@ -85,12 +85,12 @@ export function projectionApplyRecoveryBindingInvariantIssues(
   return issues;
 }
 
-export function projectionApplyReadbackResultDigest(input: Omit<ProjectionApplyReadbackResultV2, "readbackDigest">): Sha256Digest {
+export function projectionApplyReadbackResultDigest(input: Omit<ProjectionApplyReadbackResultV3, "readbackDigest">): Sha256Digest {
   return digestJson(input as unknown as Json) as Sha256Digest;
 }
 
 export function projectionApplyReadbackResultInvariantIssues(
-  input: ProjectionApplyReadbackResultV2,
+  input: ProjectionApplyReadbackResultV3,
   request?: ProjectionRequestV1
 ): string[] {
   const issues = projectionApplyReceiptInvariantIssues(input.receipt);
@@ -108,11 +108,11 @@ export function projectionApplyReadbackResultInvariantIssues(
   for (const field of ["repositoryId", "workspaceId", "headSha", "worktreeDigest"] as const) {
     if (input.current.snapshot[field] !== binding.originalExpectedSnapshot[field]) issues.push(`readback current ${field} differs from approval`);
   }
-  if (input.current.snapshot.generatedFrom.codeGraphStatus !== "ready"
+  if (input.current.snapshot.generatedFrom?.codeFactsStatus !== "ready"
     || input.current.snapshot.rendererVersion !== binding.rendererVersion
     || input.current.snapshot.layoutVersion !== binding.layoutVersion
     || input.current.snapshot.projectionInputDigest !== receipt.result.outputSnapshot.projectionInputDigest
-    || input.current.snapshot.codeGraphDigest !== receipt.result.outputSnapshot.codeGraphDigest
+    || input.current.snapshot.codeFactsDigest !== receipt.result.outputSnapshot.codeFactsDigest
     || digestJson(input.current.snapshot.generatedFrom as unknown as Json) !== digestJson(binding.generatedFrom as unknown as Json)
     || digestJson(input.current.resultingDigests as unknown as Json) !== digestJson(binding.expectedResultingDigests as unknown as Json)
     || input.current.ownedOutputDigest !== binding.ownedOutputDigest) {
@@ -143,18 +143,18 @@ export function projectionApplyRecoveryIntentInvariantIssues(input: ProjectionAp
   return issues;
 }
 
-export function projectionApplyRecoveryProofDigest(input: Omit<ProjectionApplyRecoveryProofV2, "proofDigest" | "deliveryStatus">): Sha256Digest {
+export function projectionApplyRecoveryProofDigest(input: Omit<ProjectionApplyRecoveryProofV3, "proofDigest" | "deliveryStatus">): Sha256Digest {
   return digestJson(input as unknown as Json) as Sha256Digest;
 }
 
-export function projectionApplyRecoveryProofInvariantIssues(input: ProjectionApplyRecoveryProofV2): string[] {
+export function projectionApplyRecoveryProofInvariantIssues(input: ProjectionApplyRecoveryProofV3): string[] {
   const issues = [
     ...sortedUniqueIssues("acceptedChange.reasonCodes", input.acceptedChange.reasonCodes),
     ...sortedUniqueIssues("acceptedChange.affectedNodeIds", input.acceptedChange.affectedNodeIds)
   ];
   if (input.schemaVersion !== PROJECTION_APPLY_RECOVERY_PROOF_SCHEMA_VERSION) issues.push("recovery proof schemaVersion is invalid");
   if (!/^[a-zA-Z0-9_.:-]+$/.test(input.requestId)) issues.push("recovery proof requestId must use the stable identifier character set");
-  if (input.current.snapshot.generatedFrom.codeGraphStatus !== "ready") issues.push("recovery proof requires a ready current CodeGraph snapshot");
+  if (input.current.snapshot.generatedFrom?.codeFactsStatus !== "ready") issues.push("recovery proof requires a ready current code-facts snapshot");
   const { proofDigest: _proofDigest, deliveryStatus: _deliveryStatus, ...payload } = input;
   if (projectionApplyRecoveryProofDigest(payload) !== input.proofDigest) {
     issues.push("recovery proofDigest must bind the semantic proof payload");
@@ -162,7 +162,7 @@ export function projectionApplyRecoveryProofInvariantIssues(input: ProjectionApp
   return issues;
 }
 
-export function projectionApplyRecoveryResultInvariantIssues(input: ProjectionApplyRecoveryResultV2): string[] {
+export function projectionApplyRecoveryResultInvariantIssues(input: ProjectionApplyRecoveryResultV3): string[] {
   const issues = [
     ...projectionApplyRecoveryProofInvariantIssues(input.proof),
     ...input.refreshSignals.flatMap((signal, index) => architectureRefreshSignalInvariantIssues(signal, `refreshSignals[${index}]`)),
@@ -191,7 +191,7 @@ export function projectionApplyRecoveryResultInvariantIssues(input: ProjectionAp
 
 /** The durable store uses this before delivery; it can validate immutable bindings but not re-render the current projection. */
 export function projectionApplyRecoveryProofReceiptInvariantIssues(
-  proof: ProjectionApplyRecoveryProofV2,
+  proof: ProjectionApplyRecoveryProofV3,
   receipt: ProjectionApplyReceiptV1
 ): string[] {
   const issues = [

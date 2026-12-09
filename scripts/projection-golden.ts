@@ -69,7 +69,7 @@ import {
 } from "@archcontext/core/projection-engine";
 import { loadStateMachinesFromArchContext } from "@archcontext/core/state-machine-engine";
 import { readArchitectureHistory } from "@archcontext/local-runtime/model-store-yaml";
-import { REQUIRED_CODEGRAPH_PACKAGE, REQUIRED_CODEGRAPH_VERSION } from "@archcontext/local-runtime/builtin-code-facts";
+import { ARCHCONTEXT_CODE_FACTS_PROVIDER, ARCHCONTEXT_CODE_FACTS_VERSION } from "@archcontext/contracts";
 import {
   codeUnitCompare,
   createUsage,
@@ -206,8 +206,8 @@ function runCapture(inputRef: string, outPath: string): void {
       rendererVersion: ARCHITECTURE_DOCS_RENDERER_VERSION,
       layoutVersion: ARCHITECTURE_DOCS_LAYOUT_VERSION,
       generatedFrom: {
-        codeGraphPackage: REQUIRED_CODEGRAPH_PACKAGE,
-        codeGraphVersion: REQUIRED_CODEGRAPH_VERSION
+        codeFactsProvider: ARCHCONTEXT_CODE_FACTS_PROVIDER,
+        codeFactsVersion: ARCHCONTEXT_CODE_FACTS_VERSION
       }
     });
 
@@ -412,7 +412,7 @@ function runCapture(inputRef: string, outPath: string): void {
           selectorIds,
           nodes: proseNodes,
           tree,
-          codeGraph: { availability: "ready", symbols }
+          codeFacts: { availability: "ready", symbols }
         })
       );
       record("proseAnchors.unavailable", () =>
@@ -421,7 +421,7 @@ function runCapture(inputRef: string, outPath: string): void {
           selectorIds,
           nodes: proseNodes,
           tree,
-          codeGraph: { availability: "unavailable", reasonCode: "index-missing" }
+          codeFacts: { availability: "unavailable", reasonCode: "index-missing" }
         })
       );
 

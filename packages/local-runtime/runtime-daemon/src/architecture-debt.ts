@@ -19,7 +19,7 @@ export { selectedProducerFailure, selectedProducerFailureEnvelope } from "./prod
 import { readArchitectureDebtCodeFacts } from "./architecture-debt-code-facts";
 import { runDocsAnchorsCommand } from "./docs-anchors";
 import { stateMachineAnchors } from "./state-machine-anchors";
-import type { DocsAnchorsReportV1 } from "@archcontext/contracts";
+import type { DocsAnchorsReportV2 } from "@archcontext/contracts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
@@ -116,7 +116,7 @@ function readArchitectureDebtEvidence(root: string, input: ArchitectureDebtReadI
   return { model, evidence: {
     scope: { kind: repository ? "repository" : "changed-paths", changedPaths, capabilityIds },
     // SAFETY: The successful docs producer validated its report before wrapping it.
-    ownership, anchors: anchors.data as unknown as DocsAnchorsReportV1, stateMachines: stateMachineEvidence(root, model, visible, repository ? undefined : changedPaths, inputs),
+    ownership, anchors: anchors.data as unknown as DocsAnchorsReportV2, stateMachines: stateMachineEvidence(root, model, visible, repository ? undefined : changedPaths, inputs),
     scopedNodeIds, capabilityByNodeId
   } };
 }

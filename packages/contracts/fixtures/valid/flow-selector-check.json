@@ -1,7 +1,7 @@
 {
-  "schemaVersion": "archcontext.flow-selector-check/v1",
+  "schemaVersion": "archcontext.flow-selector-check/v2",
   "ok": false,
-  "codeGraph": { "availability": "ready", "version": "1.6.4" },
+  "codeFacts": { "availability": "ready", "version": "builtin-v3" },
   "summary": { "selectors": 2, "proven": 1, "unproven": 1, "usedUnproven": 1 },
   "selectors": [
     {

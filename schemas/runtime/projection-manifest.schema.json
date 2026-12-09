@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://archcontext.dev/schemas/runtime/projection-manifest.schema.json",
-  "title": "ArchitectureDocsProjectionManifestV4",
-  "description": "The committed docs/architecture/.projection-manifest.json the architecture documentation projection writes (#264, #327, ADR-0056). Version v4 records no digest of raw source: a target row holds only what the render produced, and its outputDigest is the target's freshness identity, so a source edit that changes no output, no proof evidence and no header line leaves the file byte-identical. Header lines change only on a protocol upgrade, semanticBaseline.modelDigest is the one Git-visible anchor, and every other value belongs to one capability or one target row, so changes to different capabilities rewrite disjoint lines. A v1, v2 or v3 manifest is not valid against this schema and is refused with projection-manifest-upgrade-required. Sorted/unique orders and the byte layout are enforced by architectureDocsProjectionManifestIssues and serializeArchitectureDocsProjectionManifest.",
+  "title": "ArchitectureDocsProjectionManifestV5",
+  "description": "The committed docs/architecture/.projection-manifest.json the architecture documentation projection writes (#264, #327, #679, ADR-0056, ADR-0059). Version v5 retires CodeGraph-named provenance tokens in generatedFrom (codeFactsProvider and codeFactsVersion replace codeGraphPackage and codeGraphVersion) and records no digest of raw source: a target row holds only what the render produced, and its outputDigest is the target's freshness identity, so a source edit that changes no output, no proof evidence and no header line leaves the file byte-identical. Header lines change only on a protocol upgrade, semanticBaseline.modelDigest is the one Git-visible anchor, and every other value belongs to one capability or one target row, so changes to different capabilities rewrite disjoint lines. A v1, v2, v3 or v4 manifest is not valid against this schema and is refused with projection-manifest-upgrade-required. Sorted/unique orders and the byte layout are enforced by architectureDocsProjectionManifestIssues and serializeArchitectureDocsProjectionManifest.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -16,7 +16,7 @@
   ],
   "properties": {
     "schemaVersion": {
-      "const": "archcontext.architecture-docs-projection-manifest/v4"
+      "const": "archcontext.architecture-docs-projection-manifest/v5"
     },
     "rendererVersion": {
       "type": "string",
@@ -35,16 +35,16 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "codeGraphPackage",
-        "codeGraphVersion"
+        "codeFactsProvider",
+        "codeFactsVersion"
       ],
-      "description": "Reproducible CodeGraph identity only: package name and version. The binary digest, index status and evidence digests are machine-specific runtime facts and never enter the committed manifest (#266, #277).",
+      "description": "Reproducible code-facts identity only: provider and engine version. The binary digest, index status and evidence digests are machine-specific runtime facts and never enter the committed manifest (#266, #277, #679).",
       "properties": {
-        "codeGraphPackage": {
+        "codeFactsProvider": {
           "type": "string",
           "minLength": 1
         },
-        "codeGraphVersion": {
+        "codeFactsVersion": {
           "type": "string",
           "minLength": 1
         }

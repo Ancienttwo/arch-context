@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { type RmDirOptions, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync as nodeRmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { docsAnchorsReportIssues, stableYaml, validateJsonSchema, type DocsAnchorsReportV1, type Json, type JsonEnvelope } from "@archcontext/contracts";
+import { docsAnchorsReportIssues, stableYaml, validateJsonSchema, type DocsAnchorsReportV2, type Json, type JsonEnvelope } from "@archcontext/contracts";
 import { resolveArchitectureDocumentationLayout, loadNativeModelFromArchContext } from "@archcontext/core/projection-engine";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
 import { runtimeStatePaths } from "@archcontext/local-runtime/local-store-sqlite";
@@ -100,7 +100,7 @@ const noRuntime = new Proxy({}, {
 }) as unknown as RuntimeDaemonClient;
 
 /** Runs `docs anchors` in-process with an isolated state root, and checks that it wrote nothing. */
-async function runAnchors(root: string, args: string[] = ["--json"]): Promise<DocsAnchorsReportV1> {
+async function runAnchors(root: string, args: string[] = ["--json"]): Promise<DocsAnchorsReportV2> {
   const stateRoot = join(dirname(root), `.archctx-state-${basename(root)}`);
   const stateExistedBefore = existsSync(stateRoot);
   const previousStateDir = process.env.ARCHCONTEXT_STATE_DIR;
@@ -121,7 +121,7 @@ async function runAnchors(root: string, args: string[] = ["--json"]): Promise<Do
   expect(existsSync(paths.localStorePath)).toBe(false);
   expect(existsSync(paths.daemonConnectionPath)).toBe(false);
   expect(git(root, "status", "--porcelain")).toBe(statusBefore);
-  const report = (result as JsonEnvelope).data as unknown as DocsAnchorsReportV1;
+  const report = (result as JsonEnvelope).data as unknown as DocsAnchorsReportV2;
   expect(docsAnchorsReportIssues(report)).toEqual([]);
   expect(validateJsonSchema(SCHEMA, report as unknown as Json).issues).toEqual([]);
   return report;
@@ -134,7 +134,7 @@ async function runAnchors(root: string, args: string[] = ["--json"]): Promise<Do
  */
 
 
-function findings(report: DocsAnchorsReportV1) {
+function findings(report: DocsAnchorsReportV2) {
   return report.nodes.flatMap((node) => node.findings.map((finding) => [
     node.nodeId,
     finding.kind,
@@ -151,7 +151,7 @@ test("docs anchors reports stale citations with CodeGraph, and ignores generated
     indexCodeGraphFixture(root, { ...process.env, ARCHCONTEXT_STATE_DIR: stateRoot });
     const report = await runAnchors(root);
     expect(report.profile).toBe("default");
-    expect(report.codeGraph).toEqual({ availability: "ready" });
+    expect(report.codeFacts).toEqual({ availability: "ready" });
     expect(findings(report)).toEqual([
       [NODE_ID, "missing-path", "src/billing/gone.ts", "node-summary", null],
       [NODE_ID, "missing-symbol", "removedRefund()", "node-responsibility", null],
@@ -177,7 +177,7 @@ test("docs anchors without a CodeGraph index still checks paths and lines and re
   try {
     expect(existsSync(join(root, ".codegraph"))).toBe(false);
     const report = await runAnchors(root, []);
-    expect(report.codeGraph).toEqual({ availability: "unavailable", reasonCode: "index-missing" });
+    expect(report.codeFacts).toEqual({ availability: "unavailable", reasonCode: "index-missing" });
     expect(findings(report)).toEqual([
       [NODE_ID, "missing-path", "src/billing/gone.ts", "node-summary", null],
       [NODE_ID, "missing-path", "src/billing/legacy.ts", 3, null],
@@ -185,13 +185,13 @@ test("docs anchors without a CodeGraph index still checks paths and lines and re
       [NODE_ID, "line-out-of-range", "src/billing/charge.ts:12", 6, 7]
     ]);
     expect(report.nodes[0]!.unchecked.map((entry) => [entry.reasonCode, entry.citation.text])).toEqual([
-      ["codegraph-unavailable", "src/billing/charge.ts#chargeCard"],
-      ["codegraph-unavailable", "retryCharge()"],
-      ["codegraph-unavailable", "removedRefund()"],
-      ["codegraph-unavailable", "src/billing/charge.ts#chargeCard"],
-      ["codegraph-unavailable", "charge.ts:6"],
-      ["codegraph-unavailable", "src/billing/charge.ts#refundCard"],
-      ["codegraph-unavailable", "src/billing/charge.ts:12"]
+      ["code-facts-unavailable", "src/billing/charge.ts#chargeCard"],
+      ["code-facts-unavailable", "retryCharge()"],
+      ["code-facts-unavailable", "removedRefund()"],
+      ["code-facts-unavailable", "src/billing/charge.ts#chargeCard"],
+      ["code-facts-unavailable", "charge.ts:6"],
+      ["code-facts-unavailable", "src/billing/charge.ts#refundCard"],
+      ["code-facts-unavailable", "src/billing/charge.ts:12"]
     ]);
 
     // A real process with no runtime client injected answers the same and starts no daemon.
@@ -253,7 +253,7 @@ test("docs anchors validates its flags without reading the repository", async ()
   try {
     const help = await runCli("docs", ["anchors", "--help"], root, { runtimeClient: noRuntime }) as JsonEnvelope;
     expect(help.ok).toBe(true);
-    expect((help.data as { capability?: string }).capability).toBe("docs-anchors-v1");
+    expect((help.data as { capability?: string }).capability).toBe("docs-anchors-v2");
     const unknown = await runCli("docs", ["anchors", "--fix"], root, { runtimeClient: noRuntime }) as JsonEnvelope;
     expect(unknown.ok).toBe(false);
     expect(unknown.error?.code).toBe("AC_SCHEMA_INVALID");

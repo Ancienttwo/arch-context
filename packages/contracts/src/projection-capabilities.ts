@@ -64,15 +64,15 @@ const FlowSelectorSitesDefSchema = Type.Array(
 
 export const ArchitectureFlowSelectorCheckSchema = SchemaDocument({
   $id: "https://archcontext.dev/schemas/runtime/flow-selector-check.schema.json",
-  title: "ArchitectureFlowSelectorCheckV1",
+  title: "ArchitectureFlowSelectorCheckV2",
   description:
-    "The data of `archctx flows check`: the P2 flow proof of every capability that declares a flow, and the proof status of every declared entrypoint-to-sink selector, computed without rendering. Consumers detect it through the flow-selector-check-v1 capability.",
+    "The data of `archctx flows check`: the P2 flow proof of every capability that declares a flow, and the proof status of every declared entrypoint-to-sink selector, computed without rendering. Consumers detect it through the flow-selector-check-v2 capability.",
   schema: StrictObject({
     schemaVersion: Const(ARCHITECTURE_FLOW_SELECTOR_CHECK_SCHEMA_VERSION),
     ok: Type.Boolean({
       description: "True when no capability that declares a flow has an unprovable P2 proof."
     }),
-    codeGraph: StrictObject({
+    codeFacts: StrictObject({
       availability: RawEnum(["ready", "unavailable"] as const),
       version: NonEmptyStringSchema
     }),

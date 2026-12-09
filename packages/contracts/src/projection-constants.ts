@@ -1,12 +1,12 @@
 export const PROJECTION_REQUEST_SCHEMA_VERSION = "archcontext.projection-request/v1" as const;
-export const PROJECTION_RESULT_SCHEMA_VERSION = "archcontext.projection-result/v3" as const;
+export const PROJECTION_RESULT_SCHEMA_VERSION = "archcontext.projection-result/v4" as const;
 export const PROJECTION_APPLY_IDENTITY_SCHEMA_VERSION = "archcontext.projection-apply-identity/v1" as const;
 export const PROJECTION_APPLY_RECEIPT_SCHEMA_VERSION = "archcontext.projection-apply-receipt/v1" as const;
-export const PROJECTION_APPLY_RECOVERY_BINDING_SCHEMA_VERSION = "archcontext.projection-apply-recovery-binding/v2" as const;
+export const PROJECTION_APPLY_RECOVERY_BINDING_SCHEMA_VERSION = "archcontext.projection-apply-recovery-binding/v3" as const;
 export const PROJECTION_APPLY_RECOVERY_INTENT_SCHEMA_VERSION = "archcontext.projection-apply-recovery-intent/v1" as const;
-export const PROJECTION_APPLY_RECOVERY_PROOF_SCHEMA_VERSION = "archcontext.projection-apply-recovery-proof/v2" as const;
-export const PROJECTION_APPLY_RECOVERY_RESULT_SCHEMA_VERSION = "archcontext.projection-apply-recovery-result/v2" as const;
-export const PROJECTION_APPLY_READBACK_RESULT_SCHEMA_VERSION = "archcontext.projection-apply-readback-result/v2" as const;
+export const PROJECTION_APPLY_RECOVERY_PROOF_SCHEMA_VERSION = "archcontext.projection-apply-recovery-proof/v3" as const;
+export const PROJECTION_APPLY_RECOVERY_RESULT_SCHEMA_VERSION = "archcontext.projection-apply-recovery-result/v3" as const;
+export const PROJECTION_APPLY_READBACK_RESULT_SCHEMA_VERSION = "archcontext.projection-apply-readback-result/v3" as const;
 export const ARCHITECTURE_REFRESH_SIGNAL_SCHEMA_VERSION = "archcontext.architecture-refresh-signal/v2" as const;
 export const ARCHCTX_CAPABILITIES_SCHEMA_VERSION = "archcontext.capabilities/v1" as const;
 export const ARCHITECTURE_DOCS_RENDERER_VERSION = "archcontext.docs-renderer/v6" as const;
@@ -87,8 +87,8 @@ export const ARCHCTX_FEATURES = [
   "cli-check-v1",
   "code-facts-unavailable-error-v1",
   "deps-calls-matrix-v1",
-  "docs-anchors-v1",
-  "flow-selector-check-v1",
+  "docs-anchors-v2",
+  "flow-selector-check-v2",
   "host-ownership-isolation-v1",
   "index-seed-v1",
   "module-statistics-v1",
@@ -101,7 +101,7 @@ export const ARCHCTX_FEATURES = [
   "projection-change-classification-v2",
   "projection-check-freshness-v2",
   "projection-freshness-v2",
-  "projection-manifest-contract-v4",
+  "projection-manifest-contract-v5",
   "projection-observed-major-change-acceptance-v1",
   "projection-orphan-review-v1",
   "projection-preview-v1",
@@ -142,7 +142,7 @@ export const ARCHITECTURE_SEMANTIC_FACETS = [
 export const ARCHITECTURE_PROOF_P1_STATUSES = ["proven", "unprovable"] as const;
 export const ARCHITECTURE_PROOF_P2_STATUSES = ["not-applicable", "proven", "unprovable"] as const;
 
-export const ARCHITECTURE_FLOW_SELECTOR_CHECK_SCHEMA_VERSION = "archcontext.flow-selector-check/v1" as const;
+export const ARCHITECTURE_FLOW_SELECTOR_CHECK_SCHEMA_VERSION = "archcontext.flow-selector-check/v2" as const;
 
 /**
  * The proof status of one declared entrypoint→sink selector, as the P2 flow proof reads its
@@ -150,7 +150,7 @@ export const ARCHITECTURE_FLOW_SELECTOR_CHECK_SCHEMA_VERSION = "archcontext.flow
  * to the sink. `only-references`: no proving call, but the source references the sink by value.
  * `false-builtin-call`: the only calls carry a runtime built-in name and the source file does not
  * import the sink file. `ambiguous-symbol`: the source or the sink matches more than one indexed
- * symbol. `evidence-missing`: no evidence was measured (for example, no CodeGraph index).
+ * symbol. `evidence-missing`: no evidence was measured (for example, no code facts store).
  * `evidence-truncated`: the evidence producer could not enumerate every edge.
  */
 export const ARCHITECTURE_FLOW_SELECTOR_PROOF_STATUSES = [
@@ -196,10 +196,10 @@ export interface ArchitectureFlowSelectorCheckCapabilityV1 {
  * `archctx flows check`: the P2 flow proof without rendering. Read-only. `ok` is true when no
  * capability that declares a flow has an unprovable P2 proof.
  */
-export interface ArchitectureFlowSelectorCheckV1 {
+export interface ArchitectureFlowSelectorCheckV2 {
   schemaVersion: typeof ARCHITECTURE_FLOW_SELECTOR_CHECK_SCHEMA_VERSION;
   ok: boolean;
-  codeGraph: { availability: "ready" | "unavailable"; version: string };
+  codeFacts: { availability: "ready" | "unavailable"; version: string };
   summary: { selectors: number; proven: number; unproven: number; usedUnproven: number };
   selectors: ArchitectureFlowSelectorCheckEntryV1[];
   capabilities: ArchitectureFlowSelectorCheckCapabilityV1[];

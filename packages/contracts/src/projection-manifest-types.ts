@@ -15,23 +15,24 @@ import { digestJson, type Json } from "./schema";
  * projection engine writes it and reads its semantic baseline and per-target rows back; this module
  * is the only definition of its shape, of its byte layout and of every value derived from it.
  *
- * `schemaVersion` is `v4` (ADR-0056). The file records no digest of raw source: a target row holds
- * only what the render produced, so a source edit that changes no output, no proof evidence and no
- * header line leaves the file byte-identical. Header lines change only on a protocol upgrade, the
- * one Git-visible anchor is `semanticBaseline.modelDigest`, and every other line belongs to one
- * capability or one target. Two pull requests that touch different capabilities therefore rewrite
- * disjoint lines. The global digests a run still needs (flow proof, projection) are computed from
- * the rows when the manifest is read (`architectureDocsProjectionManifestDigests`).
+ * `schemaVersion` is `v5` (ADR-0056, ADR-0059). The file records no digest of raw source: a target
+ * row holds only what the render produced, so a source edit that changes no output, no proof
+ * evidence and no header line leaves the file byte-identical. Header lines change only on a
+ * protocol upgrade, the one Git-visible anchor is `semanticBaseline.modelDigest`, and every other
+ * line belongs to one capability or one target. Two pull requests that touch different capabilities
+ * therefore rewrite disjoint lines. The global digests a run still needs (flow proof, projection)
+ * are computed from the rows when the manifest is read (`architectureDocsProjectionManifestDigests`).
  *
- * A `v1`, `v2` or `v3` manifest is read only for its `schemaVersion` and refused with
+ * A `v1`, `v2`, `v3` or `v4` manifest is read only for its `schemaVersion` and refused with
  * `projection-manifest-upgrade-required`; nothing else in it is read.
  */
-export const ARCHITECTURE_DOCS_PROJECTION_MANIFEST_SCHEMA_VERSION = "archcontext.architecture-docs-projection-manifest/v4" as const;
+export const ARCHITECTURE_DOCS_PROJECTION_MANIFEST_SCHEMA_VERSION = "archcontext.architecture-docs-projection-manifest/v5" as const;
 /** Manifest versions earlier releases wrote. Only their `schemaVersion` is read, to refuse them. */
 export const SUPERSEDED_ARCHITECTURE_DOCS_PROJECTION_MANIFEST_SCHEMA_VERSIONS = [
   "archcontext.architecture-docs-projection-manifest/v1",
   "archcontext.architecture-docs-projection-manifest/v2",
-  "archcontext.architecture-docs-projection-manifest/v3"
+  "archcontext.architecture-docs-projection-manifest/v3",
+  "archcontext.architecture-docs-projection-manifest/v4"
 ] as const;
 /**
  * The one-time re-baseline an operator runs after the migration preconditions in the runbook are
@@ -47,7 +48,7 @@ export const PROJECTION_MANIFEST_UPGRADE_REQUIRED = "projection-manifest-upgrade
 export const PROJECTION_MANIFEST_INVALID = "projection-manifest-invalid" as const;
 /** The reason code of a declared source footprint that no entity-summary or topology target documents. */
 export const PROJECTION_FOOTPRINT_UNCOVERED = "projection-footprint-uncovered" as const;
-export const ARCHITECTURE_DOCS_PROJECTION_PROVENANCE_SCHEMA_VERSION = "archcontext.architecture-docs-projection-provenance/v3" as const;
+export const ARCHITECTURE_DOCS_PROJECTION_PROVENANCE_SCHEMA_VERSION = "archcontext.architecture-docs-projection-provenance/v4" as const;
 export const ARCHITECTURE_DOCS_LAYOUT_VERSION_V1 = "archcontext.docs-layout/v1" as const;
 export const ARCHITECTURE_SEMANTIC_STATE_SCHEMA_VERSION = "archcontext.architecture-semantic-state/v1" as const;
 export const ARCHITECTURE_DOCS_PROJECTION_PROFILES = ["default", "repo-harness/v1"] as const;
@@ -85,24 +86,24 @@ export interface ArchitectureProjectionProofEvidenceV2 {
 /**
  * Projection provenance of one run. Runtime only: receipts, recovery bindings and envelopes carry
  * it, the committed manifest does not (#327). It records machine-independent values only: content
- * digests of the model and the declared sources, plus renderer, layout and CodeGraph versions.
- * HEAD, the full-worktree digest, the CodeGraph evidence digest, the indexed-worktree digest and
- * the CodeGraph status are runtime snapshot facts (#277).
+ * digests of the model and the declared sources, plus renderer, layout and code-facts versions.
+ * HEAD, the full-worktree digest, the code-facts evidence digest, the indexed-worktree digest and
+ * the code-facts status are runtime snapshot facts (#277).
  */
-export interface ArchitectureDocumentationProjectionProvenanceV3 {
+export interface ArchitectureDocumentationProjectionProvenanceV4 {
   schemaVersion: typeof ARCHITECTURE_DOCS_PROJECTION_PROVENANCE_SCHEMA_VERSION;
   sourceTreeDigest: string;
   modelDigest: string;
   projectionInputDigest: string;
   rendererVersion: typeof ARCHITECTURE_DOCS_RENDERER_VERSION;
   layoutVersion: typeof ARCHITECTURE_DOCS_LAYOUT_VERSION_V1;
-  /** Reproducible CodeGraph identity only: package name and version (#266, #277). */
-  generatedFrom: ArchitectureDocsProjectionGeneratedFromV1;
+  /** Reproducible code-facts identity only: provider and engine version (#266, #277, #679). */
+  generatedFrom: ArchitectureDocsProjectionGeneratedFromV2;
 }
 
-export type ArchitectureDocsProjectionGeneratedFromV1 = {
-  codeGraphPackage: string;
-  codeGraphVersion: string;
+export type ArchitectureDocsProjectionGeneratedFromV2 = {
+  codeFactsProvider: string;
+  codeFactsVersion: string;
 };
 
 /**
@@ -110,7 +111,7 @@ export type ArchitectureDocsProjectionGeneratedFromV1 = {
  * version are not repeated in the row: the key and the manifest header carry them. A row records
  * no source state; its `outputDigest` is the target's freshness identity (ADR-0056 §1).
  */
-export interface ArchitectureDocsProjectionManifestTargetV4 {
+export interface ArchitectureDocsProjectionManifestTargetV5 {
   type: ProjectionTargetType;
   scope: { kind: ProjectionTargetScopeKind; id?: string; entityKind?: string };
   path: string;
@@ -121,12 +122,12 @@ export interface ArchitectureDocsProjectionManifestTargetV4 {
 }
 
 /** One capability of the committed semantic baseline. */
-export interface ArchitectureDocsProjectionManifestCapabilityV4 extends ArchitectureCapabilitySemanticStateV1 {
+export interface ArchitectureDocsProjectionManifestCapabilityV5 extends ArchitectureCapabilitySemanticStateV1 {
   /** Digest of the proof-relevant selector evidence for the selectors this capability's flows cite. */
   selectorEvidenceDigest: string;
 }
 
-export interface ArchitectureDocsProjectionManifestV4 {
+export interface ArchitectureDocsProjectionManifestV5 {
   schemaVersion: typeof ARCHITECTURE_DOCS_PROJECTION_MANIFEST_SCHEMA_VERSION;
   /**
    * The renderer that wrote this manifest. Any renderer is readable: a renderer bump re-renders
@@ -138,14 +139,14 @@ export interface ArchitectureDocsProjectionManifestV4 {
   minimumProtocolVersion?: string;
   profile: ArchitectureDocsProjectionProfile;
   layoutVersion: typeof ARCHITECTURE_DOCS_LAYOUT_VERSION_V1;
-  generatedFrom: ArchitectureDocsProjectionGeneratedFromV1;
+  generatedFrom: ArchitectureDocsProjectionGeneratedFromV2;
   semanticBaseline: {
     /** The one Git-visible anchor: the digest of the model this baseline was compiled from. */
     modelDigest: string;
     /** Sorted and unique by capabilityId. */
-    capabilities: ArchitectureDocsProjectionManifestCapabilityV4[];
+    capabilities: ArchitectureDocsProjectionManifestCapabilityV5[];
   };
-  targets: Record<string, ArchitectureDocsProjectionManifestTargetV4>;
+  targets: Record<string, ArchitectureDocsProjectionManifestTargetV5>;
 }
 
 /** The whole-model targets that render the runtime topology (ADR-0049); they document its nodes' footprints. */
@@ -165,7 +166,7 @@ export function isSupersededArchitectureDocsProjectionManifestSchemaVersion(sche
  * unchanged line separates the lines of any two owners. Git merges two branches that touch
  * different owners without a conflict, because a merge conflicts on adjacent changed lines too.
  */
-export function serializeArchitectureDocsProjectionManifest(manifest: ArchitectureDocsProjectionManifestV4): string {
+export function serializeArchitectureDocsProjectionManifest(manifest: ArchitectureDocsProjectionManifestV5): string {
   const capabilities = [...manifest.semanticBaseline.capabilities]
     .sort((left, right) => compareStrings(left.capabilityId, right.capabilityId))
     .map(canonicalCapability);
@@ -189,7 +190,7 @@ export function serializeArchitectureDocsProjectionManifest(manifest: Architectu
     ...(manifest.minimumProtocolVersion === undefined ? [] : [`  "minimumProtocolVersion": ${JSON.stringify(manifest.minimumProtocolVersion)},`]),
     `  "profile": ${JSON.stringify(manifest.profile)},`,
     `  "layoutVersion": ${JSON.stringify(manifest.layoutVersion)},`,
-    `  "generatedFrom": ${JSON.stringify({ codeGraphPackage: manifest.generatedFrom.codeGraphPackage, codeGraphVersion: manifest.generatedFrom.codeGraphVersion })},`,
+    `  "generatedFrom": ${JSON.stringify({ codeFactsProvider: manifest.generatedFrom.codeFactsProvider, codeFactsVersion: manifest.generatedFrom.codeFactsVersion })},`,
     "  \"semanticBaseline\": {",
     `    "modelDigest": ${JSON.stringify(manifest.semanticBaseline.modelDigest)},`,
     `    "capabilities": ${capabilityBlock}`,
@@ -201,7 +202,7 @@ export function serializeArchitectureDocsProjectionManifest(manifest: Architectu
 }
 
 /** The runtime semantic state the baseline records: capability entries without their evidence, plus the two aggregates. */
-export function architectureDocsProjectionManifestSemanticState(manifest: ArchitectureDocsProjectionManifestV4): ArchitectureSemanticStateV1 {
+export function architectureDocsProjectionManifestSemanticState(manifest: ArchitectureDocsProjectionManifestV5): ArchitectureSemanticStateV1 {
   return architectureSemanticStateFromCapabilities(manifest.semanticBaseline.capabilities.map(({ selectorEvidenceDigest: _selectorEvidenceDigest, ...capability }) => capability));
 }
 
@@ -220,7 +221,7 @@ export function architectureSemanticStateFromCapabilities(capabilities: readonly
 }
 
 /** The proof evidence the baseline was compiled from, as `ArchitectureProjectionProofEvidenceV2`. */
-export function architectureDocsProjectionManifestProofEvidence(manifest: ArchitectureDocsProjectionManifestV4): ArchitectureProjectionProofEvidenceV2 {
+export function architectureDocsProjectionManifestProofEvidence(manifest: ArchitectureDocsProjectionManifestV5): ArchitectureProjectionProofEvidenceV2 {
   return {
     rendererVersion: manifest.rendererVersion,
     selectorEvidenceDigests: Object.fromEntries(manifest.semanticBaseline.capabilities.map((capability) => [capability.capabilityId, capability.selectorEvidenceDigest]))
@@ -229,7 +230,7 @@ export function architectureDocsProjectionManifestProofEvidence(manifest: Archit
 
 /**
  * The declared source tree digest of runtime provenance: the digest of every node's footprint
- * digest, by node id. It binds the CodeGraph index and the expected snapshot to the measured tree
+ * digest, by node id. It binds the code-facts store and the expected snapshot to the measured tree
  * and is never committed (ADR-0056 §4).
  */
 export function architectureSourceTreeDigest(footprintDigests: Readonly<Record<string, string>>): Sha256Digest {
@@ -254,7 +255,7 @@ export function architectureProjectionOutputsDigest(input: {
 }
 
 /** The global digests of a committed manifest, computed from its rows at read time. */
-export function architectureDocsProjectionManifestDigests(manifest: ArchitectureDocsProjectionManifestV4): ArchitectureDigestSetV2 {
+export function architectureDocsProjectionManifestDigests(manifest: ArchitectureDocsProjectionManifestV5): ArchitectureDigestSetV2 {
   return {
     modelDigest: manifest.semanticBaseline.modelDigest as Sha256Digest,
     flowProofDigest: architectureDocsProjectionManifestSemanticState(manifest).flowProofFingerprint as Sha256Digest,
@@ -266,7 +267,7 @@ export function architectureDocsProjectionManifestDigests(manifest: Architecture
   };
 }
 
-function canonicalCapability(capability: ArchitectureDocsProjectionManifestCapabilityV4): ArchitectureDocsProjectionManifestCapabilityV4 {
+function canonicalCapability(capability: ArchitectureDocsProjectionManifestCapabilityV5): ArchitectureDocsProjectionManifestCapabilityV5 {
   return {
     capabilityId: capability.capabilityId,
     memberNodeIds: [...capability.memberNodeIds],
@@ -278,7 +279,7 @@ function canonicalCapability(capability: ArchitectureDocsProjectionManifestCapab
   };
 }
 
-function canonicalTargetRow(row: ArchitectureDocsProjectionManifestTargetV4): ArchitectureDocsProjectionManifestTargetV4 {
+function canonicalTargetRow(row: ArchitectureDocsProjectionManifestTargetV5): ArchitectureDocsProjectionManifestTargetV5 {
   return {
     type: row.type,
     scope: {

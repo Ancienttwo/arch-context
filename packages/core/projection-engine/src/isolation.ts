@@ -6,10 +6,10 @@ import {
   serializeArchitectureDocsProjectionManifest,
   digestJson,
   type AcceptedArchitectureChangeReferenceV1,
-  type ArchitectureDocsProjectionManifestCapabilityV4,
-  type ArchitectureDocsProjectionManifestTargetV4,
-  type ArchitectureDocsProjectionManifestV4,
-  type ArchitectureDocumentationProjectionProvenanceV3,
+  type ArchitectureDocsProjectionManifestCapabilityV5,
+  type ArchitectureDocsProjectionManifestTargetV5,
+  type ArchitectureDocsProjectionManifestV5,
+  type ArchitectureDocumentationProjectionProvenanceV4,
   type ArchitectureDigestSetV2,
   type Json,
   type ProjectionCoverageReasonCode,
@@ -43,7 +43,7 @@ export function filesWithUniquePaths(files: ArchitectureDocumentationProjectionF
 export function architectureProjectionPlanReceiptDigest(input: {
   rendererVersion: string;
   profile: ArchitectureProjectionProfile;
-  provenance: ArchitectureDocumentationProjectionProvenanceV3;
+  provenance: ArchitectureDocumentationProjectionProvenanceV4;
   architectureDigests: ArchitectureDigestSetV2;
   majorChange: ArchitectureMajorChangeClassificationV1;
 }): string {
@@ -81,8 +81,8 @@ export function architectureProjectionPlanReceiptDigest(input: {
 export function isolateBlockedCapabilityTargets(input: {
   plan: ArchitectureDocumentationProjectionPlan;
   rendered: ArchitectureDocumentationProjectionFile[];
-  manifestValue: ArchitectureDocsProjectionManifestV4;
-  previousManifest: ArchitectureDocsProjectionManifestV4 | undefined;
+  manifestValue: ArchitectureDocsProjectionManifestV5;
+  previousManifest: ArchitectureDocsProjectionManifestV5 | undefined;
   existingFiles: ArchitectureDocumentationExistingFile[];
   acceptedChange: AcceptedArchitectureChangeReferenceV1 | undefined;
   footprintOwners: ReadonlyMap<string, string>;
@@ -93,8 +93,8 @@ export function isolateBlockedCapabilityTargets(input: {
   if (previousManifest.rendererVersion !== manifestValue.rendererVersion
     || previousManifest.profile !== manifestValue.profile
     || previousManifest.layoutVersion !== manifestValue.layoutVersion
-    || previousManifest.generatedFrom.codeGraphPackage !== manifestValue.generatedFrom.codeGraphPackage
-    || previousManifest.generatedFrom.codeGraphVersion !== manifestValue.generatedFrom.codeGraphVersion) return undefined;
+    || previousManifest.generatedFrom.codeFactsProvider !== manifestValue.generatedFrom.codeFactsProvider
+    || previousManifest.generatedFrom.codeFactsVersion !== manifestValue.generatedFrom.codeFactsVersion) return undefined;
 
   const baseById = new Map(previousManifest.semanticBaseline.capabilities.map((capability) => [capability.capabilityId, capability]));
   const currentById = new Map(plan.semanticState.capabilities.map((capability) => [capability.capabilityId, capability]));
@@ -153,11 +153,11 @@ export function isolateBlockedCapabilityTargets(input: {
   if (blockedCapabilityIds.some((capabilityId) => !blockingCapabilityIds.has(capabilityId))) return undefined;
 
   const blockedCapabilities = new Set(blockedCapabilityIds);
-  const isolatedManifestValue: ArchitectureDocsProjectionManifestV4 = {
+  const isolatedManifestValue: ArchitectureDocsProjectionManifestV5 = {
     ...manifestValue,
     semanticBaseline: {
       modelDigest: manifestValue.semanticBaseline.modelDigest,
-      capabilities: manifestValue.semanticBaseline.capabilities.map((capability): ArchitectureDocsProjectionManifestCapabilityV4 =>
+      capabilities: manifestValue.semanticBaseline.capabilities.map((capability): ArchitectureDocsProjectionManifestCapabilityV5 =>
         blockedCapabilities.has(capability.capabilityId) ? baseById.get(capability.capabilityId)! : capability)
     },
     targets: Object.fromEntries(Object.entries(manifestValue.targets).map(([targetId, row]) =>
@@ -228,7 +228,7 @@ export function isolateBlockedCapabilityTargets(input: {
  */
 export function carriedArchitectureHistoryFile(
   draft: ProjectionTargetDraft,
-  row: ArchitectureDocsProjectionManifestTargetV4,
+  row: ArchitectureDocsProjectionManifestTargetV5,
   body: string,
   rendererVersion: typeof ARCHITECTURE_DOCS_RENDERER_VERSION,
   sourceDigest: string
@@ -243,7 +243,7 @@ export function carriedArchitectureHistoryFile(
 }
 
 /** The committed row was written for this target: same path, type, ownership, format and scope. */
-function committedRowDescribesTarget(row: ArchitectureDocsProjectionManifestTargetV4, target: ProjectionTargetV1): boolean {
+function committedRowDescribesTarget(row: ArchitectureDocsProjectionManifestTargetV5, target: ProjectionTargetV1): boolean {
   return row.path === target.path
     && row.type === target.type
     && row.ownership === target.ownership

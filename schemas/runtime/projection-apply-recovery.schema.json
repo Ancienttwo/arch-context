@@ -6,7 +6,7 @@
   "additionalProperties": false,
   "required": ["schemaVersion"],
   "properties": {
-    "schemaVersion": { "enum": ["archcontext.projection-apply-recovery-intent/v1", "archcontext.projection-apply-recovery-proof/v2", "archcontext.projection-apply-recovery-result/v2"] },
+    "schemaVersion": { "enum": ["archcontext.projection-apply-recovery-intent/v1", "archcontext.projection-apply-recovery-proof/v3", "archcontext.projection-apply-recovery-result/v3"] },
     "requestId": {},
     "profile": {},
     "acceptedChange": {},
@@ -25,11 +25,11 @@
       "then": { "$ref": "#/$defs/intent" }
     },
     {
-      "if": { "properties": { "schemaVersion": { "const": "archcontext.projection-apply-recovery-proof/v2" } }, "required": ["schemaVersion"] },
+      "if": { "properties": { "schemaVersion": { "const": "archcontext.projection-apply-recovery-proof/v3" } }, "required": ["schemaVersion"] },
       "then": { "$ref": "#/$defs/proof" }
     },
     {
-      "if": { "properties": { "schemaVersion": { "const": "archcontext.projection-apply-recovery-result/v2" } }, "required": ["schemaVersion"] },
+      "if": { "properties": { "schemaVersion": { "const": "archcontext.projection-apply-recovery-result/v3" } }, "required": ["schemaVersion"] },
       "then": { "$ref": "#/$defs/result" }
     }
   ],
@@ -38,17 +38,17 @@
     "generatedFrom": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["codeGraphPackage", "codeGraphVersion", "codeGraphStatus"],
+      "required": ["codeFactsProvider", "codeFactsVersion", "codeFactsStatus"],
       "properties": {
-        "codeGraphPackage": { "const": "@colbymchenry/codegraph" },
-        "codeGraphVersion": { "const": "1.6.4" },
-        "codeGraphStatus": { "enum": ["ready", "unavailable"] }
+        "codeFactsProvider": { "const": "builtin" },
+        "codeFactsVersion": { "const": "builtin-v3" },
+        "codeFactsStatus": { "enum": ["ready", "unavailable"] }
       }
     },
     "readyGeneratedFrom": {
       "allOf": [
         { "$ref": "#/$defs/generatedFrom" },
-        { "properties": { "codeGraphStatus": { "const": "ready" } }, "required": ["codeGraphStatus"] }
+        { "properties": { "codeFactsStatus": { "const": "ready" } }, "required": ["codeFactsStatus"] }
       ]
     },
     "digestSet": {
@@ -119,7 +119,7 @@
     "snapshot": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["repositoryId", "workspaceId", "headSha", "baseHeadSha", "worktreeDigest", "sourceTreeDigest", "modelDigest", "codeGraphDigest", "indexedWorktreeDigest", "projectionInputDigest", "rendererVersion", "layoutVersion", "generatedFrom"],
+      "required": ["repositoryId", "workspaceId", "headSha", "baseHeadSha", "worktreeDigest", "sourceTreeDigest", "modelDigest", "codeFactsDigest", "indexedWorktreeDigest", "projectionInputDigest", "rendererVersion", "layoutVersion", "generatedFrom"],
       "properties": {
         "repositoryId": { "type": "string", "minLength": 1 },
         "workspaceId": { "type": "string", "minLength": 1 },
@@ -128,7 +128,7 @@
         "worktreeDigest": { "$ref": "#/$defs/digest" },
         "sourceTreeDigest": { "$ref": "#/$defs/digest" },
         "modelDigest": { "$ref": "#/$defs/digest" },
-        "codeGraphDigest": { "$ref": "#/$defs/digest" },
+        "codeFactsDigest": { "$ref": "#/$defs/digest" },
         "indexedWorktreeDigest": { "type": ["string", "null"], "pattern": "^sha256:[a-f0-9]{64}$" },
         "projectionInputDigest": { "$ref": "#/$defs/digest" },
         "rendererVersion": { "const": "archcontext.docs-renderer/v6" },
@@ -151,7 +151,7 @@
       "additionalProperties": false,
       "required": ["schemaVersion", "requestId", "requestDigest", "proofDigest", "deliveryStatus", "receipt", "acceptedChange", "expectedResultingDigests", "current"],
       "properties": {
-        "schemaVersion": { "const": "archcontext.projection-apply-recovery-proof/v2" },
+        "schemaVersion": { "const": "archcontext.projection-apply-recovery-proof/v3" },
         "requestId": { "type": "string", "pattern": "^[a-zA-Z0-9_.:-]+$", "minLength": 1 },
         "requestDigest": { "$ref": "#/$defs/digest" },
         "proofDigest": { "$ref": "#/$defs/digest" },
@@ -199,7 +199,7 @@
       "additionalProperties": false,
       "required": ["schemaVersion", "proof", "refreshSignals"],
       "properties": {
-        "schemaVersion": { "const": "archcontext.projection-apply-recovery-result/v2" },
+        "schemaVersion": { "const": "archcontext.projection-apply-recovery-result/v3" },
         "proof": { "$ref": "#/$defs/proof" },
         "refreshSignals": { "type": "array", "items": { "$ref": "#/$defs/refreshSignal" } }
       }

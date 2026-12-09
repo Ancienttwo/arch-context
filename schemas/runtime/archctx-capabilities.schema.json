@@ -45,7 +45,7 @@
           "const": "archcontext.projection-request/v1"
         },
         "projectionResult": {
-          "const": "archcontext.projection-result/v3"
+          "const": "archcontext.projection-result/v4"
         },
         "architectureRefreshSignal": {
           "const": "archcontext.architecture-refresh-signal/v2"
@@ -87,8 +87,8 @@
           "cli-check-v1",
           "code-facts-unavailable-error-v1",
           "deps-calls-matrix-v1",
-          "docs-anchors-v1",
-          "flow-selector-check-v1",
+          "docs-anchors-v2",
+          "flow-selector-check-v2",
           "host-ownership-isolation-v1",
           "index-seed-v1",
           "module-statistics-v1",
@@ -101,7 +101,7 @@
           "projection-change-classification-v2",
           "projection-check-freshness-v2",
           "projection-freshness-v2",
-          "projection-manifest-contract-v4",
+          "projection-manifest-contract-v5",
           "projection-observed-major-change-acceptance-v1",
           "projection-orphan-review-v1",
           "projection-preview-v1",
@@ -130,15 +130,14 @@
       "type": "object",
       "required": [
         "state",
-        "codeGraphVersion",
+        "codeFactsVersion",
         "issues"
       ],
       "properties": {
         "provider": {
           "type": "string",
           "enum": [
-            "builtin",
-            "codegraph"
+            "builtin"
           ]
         },
         "state": {
@@ -150,7 +149,7 @@
             "unavailable"
           ]
         },
-        "codeGraphVersion": {
+        "codeFactsVersion": {
           "minLength": 1,
           "type": "string"
         },

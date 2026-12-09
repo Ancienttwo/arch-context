@@ -73,13 +73,13 @@ test("the same commit projected from two checkout paths, with and without a Code
     const c = project(unindexed);
 
     // The runtime snapshots really differ between the machines...
-    expect(a.runtimeSnapshot.codeGraphStatus).toBe("ready");
-    expect(b.runtimeSnapshot.codeGraphStatus).toBe("ready");
-    expect(c.runtimeSnapshot.codeGraphStatus).toBe("unavailable");
+    expect(a.runtimeSnapshot.codeFactsStatus).toBe("ready");
+    expect(b.runtimeSnapshot.codeFactsStatus).toBe("ready");
+    expect(c.runtimeSnapshot.codeFactsStatus).toBe("unavailable");
     // Content-addressed built-in digests are deterministic across checkout paths while differing from unindexed checkouts.
     expect(a.runtimeSnapshot.indexedWorktreeDigest).toBe(b.runtimeSnapshot.indexedWorktreeDigest);
     expect(c.runtimeSnapshot.indexedWorktreeDigest).toBeNull();
-    expect(a.runtimeSnapshot.codeGraphDigest).not.toBe(c.runtimeSnapshot.codeGraphDigest);
+    expect(a.runtimeSnapshot.codeFactsDigest).not.toBe(c.runtimeSnapshot.codeFactsDigest);
 
     // ...but every committed output, manifest included, is byte-equal.
     const committed = (projection: ReturnType<typeof project>) =>
@@ -89,7 +89,7 @@ test("the same commit projected from two checkout paths, with and without a Code
     expect(committed(a)).toEqual(committed(c));
     expect(committed(b)).toEqual(committed(c));
     const manifest = JSON.parse(a.manifest.body);
-    expect(manifest.schemaVersion).toBe("archcontext.architecture-docs-projection-manifest/v4");
+    expect(manifest.schemaVersion).toBe("archcontext.architecture-docs-projection-manifest/v5");
     expect(manifest).not.toHaveProperty("provenance");
     expect((Object.values(manifest.targets) as { scope: { id?: string }; outputDigest: string }[])
       .find((target) => target.scope.id === "capability.app")!.outputDigest).toMatch(/^sha256:[a-f0-9]{64}$/);

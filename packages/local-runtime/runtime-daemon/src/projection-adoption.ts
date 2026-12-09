@@ -262,7 +262,7 @@ export async function applyProjectionProtocolFixedPoint(
       resultingDigests: fixedPoint.plan.architectureDigests
     }))
     : fixedPoint.plan.refreshSignals;
-  if (acceptedChange && fixedPoint.runtimeSnapshot.codeGraphStatus !== "ready") {
+  if (acceptedChange && fixedPoint.runtimeSnapshot.codeFactsStatus !== "ready") {
     return projectionFailureEnvelope("projection.run", new ProjectionCodeFactsUnavailableError(fixedPoint.inputs.codeGraphInputs.handshake.reasonCode ?? "index-missing"));
   }
   const appliedResult = projectionProtocolResult(request, input, fixedPoint.plan.isolation ? "applied-partial" : "applied", fixedPoint, undefined, {

@@ -8,10 +8,10 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { computeWorktreeDigest, repositoryFingerprint } from "@archcontext/core/architecture-domain";
 import { emptyArchitectureLedgerEvidenceState, planYamlToArchitectureLedgerImport, projectArchitectureLedgerStateToYamlFiles, type ArchitectureLedgerGraphState } from "@archcontext/core/architecture-ledger";
-import { ARCHITECTURE_DOCS_RENDERER_VERSION, digestJson, stableYaml, type ProjectionRequestV1, type ProjectionResultV3, type StateMachineV1, type CodeFactsPort, type Json, type ModelStorePort, type NormalizedCodeContext } from "@archcontext/contracts";
+import { ARCHCONTEXT_CODE_FACTS_VERSION, ARCHITECTURE_DOCS_RENDERER_VERSION, digestJson, stableYaml, type ProjectionRequestV1, type ProjectionResultV4, type StateMachineV1, type CodeFactsPort, type Json, type ModelStorePort, type NormalizedCodeContext } from "@archcontext/contracts";
 import { gitSpy } from "../../codegraph-adapter/test/git-spy";
 import { syncCodeGraphFixture } from "../../codegraph-adapter/test/real-index";
-import { BuiltinCodeFactsAdapter, assertNoCodeGraphInternalPathAccess, CodeGraphAdapter, REQUIRED_CODEGRAPH_VERSION, loadCapabilityCodeGraphProjectionInputs, prepareArchitectureDocumentationProjectionSnapshot } from "@archcontext/local-runtime/codegraph-adapter";
+import { BuiltinCodeFactsAdapter, assertNoCodeGraphInternalPathAccess, CodeGraphAdapter, loadCapabilityCodeGraphProjectionInputs, prepareArchitectureDocumentationProjectionSnapshot } from "@archcontext/local-runtime/codegraph-adapter";
 import { listGitVisibleFiles } from "@archcontext/local-runtime/git-adapter";
 import { MockCodeGraphProvider, declareOptionalCodeFacts } from "@archcontext/local-runtime/test/codegraph-factories";
 import { SQLITE_PRAGMAS, SqliteLocalStore, localStoreWriterOwnershipPath } from "@archcontext/local-runtime/local-store-sqlite";
@@ -1907,7 +1907,7 @@ describe("local runtime foundation", () => {
     const adapter = new CodeGraphAdapter(provider);
     await expect(adapter.ensureReady({ root: "/tmp/repo", repositoryId: "repo.test", headSha: "abc" })).resolves.toMatchObject({
       provider: "codegraph",
-      version: REQUIRED_CODEGRAPH_VERSION
+      version: ARCHCONTEXT_CODE_FACTS_VERSION
     });
 
     (provider as { version: string }).version = "0.0.0";
@@ -2008,7 +2008,7 @@ test("SM-S15 projection plan, apply and completion drift render the same statech
     };
     const applied = await runProjectionProtocolCommand({ action: "run", request }, root, daemon);
     expect(applied.ok, JSON.stringify(applied)).toBe(true);
-    const result = applied.data as unknown as ProjectionResultV3;
+    const result = applied.data as unknown as ProjectionResultV4;
     expect(result.status, JSON.stringify(applied)).toBe("applied");
     expect(readText(join(root, capability.path))).toBe(capability.body);
 

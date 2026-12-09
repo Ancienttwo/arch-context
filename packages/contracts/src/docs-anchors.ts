@@ -15,20 +15,20 @@ import {
 /**
  * `archctx docs anchors` (#298): a read-only signal for stale citations in human-owned text. It
  * reads the human-owned regions of module documents and node prose (`summary`,
- * `responsibilities`), and resolves each citation against the Git-visible tree and CodeGraph. It is
- * a signal, not a gate: findings never change `ok`, freshness or the projection result.
+ * `responsibilities`), and resolves each citation against the Git-visible tree and built-in code
+ * facts. It is a signal, not a gate: findings never change `ok`, freshness or the projection result.
  */
-export const DOCS_ANCHORS_REPORT_SCHEMA_VERSION = "archcontext.docs-anchors/v1" as const;
+export const DOCS_ANCHORS_REPORT_SCHEMA_VERSION = "archcontext.docs-anchors/v2" as const;
 
 export const DOCS_ANCHOR_FINDING_KINDS = ["line-moved", "line-out-of-range", "missing-path", "missing-symbol", "unknown-selector"] as const;
 export type DocsAnchorFindingKind = (typeof DOCS_ANCHOR_FINDING_KINDS)[number];
 
 /** Why a citation was found but one of its checks could not run. */
-export const DOCS_ANCHOR_UNCHECKED_REASON_CODES = ["codegraph-unavailable", "language-unsupported", "path-ambiguous"] as const;
+export const DOCS_ANCHOR_UNCHECKED_REASON_CODES = ["code-facts-unavailable", "language-unsupported", "path-ambiguous"] as const;
 export type DocsAnchorUncheckedReasonCode = (typeof DOCS_ANCHOR_UNCHECKED_REASON_CODES)[number];
 
-export const DOCS_ANCHOR_CODEGRAPH_UNAVAILABLE_REASON_CODES = ["index-missing", "index-open-failed"] as const;
-export type DocsAnchorCodeGraphUnavailableReasonCode = (typeof DOCS_ANCHOR_CODEGRAPH_UNAVAILABLE_REASON_CODES)[number];
+export const DOCS_ANCHOR_CODE_FACTS_UNAVAILABLE_REASON_CODES = ["index-missing", "index-open-failed"] as const;
+export type DocsAnchorCodeFactsUnavailableReasonCode = (typeof DOCS_ANCHOR_CODE_FACTS_UNAVAILABLE_REASON_CODES)[number];
 
 const DocsAnchorOriginBodySchema = OneOf([
   StrictObject({
@@ -74,11 +74,11 @@ const DocsAnchorUncheckedBodySchema = StrictObject({
 });
 export type DocsAnchorUncheckedV1 = Static<typeof DocsAnchorUncheckedBodySchema>;
 
-export const DocsAnchorsCodeGraphSchema = OneOf([
+export const DocsAnchorsCodeFactsSchema = OneOf([
   StrictObject({ availability: Const("ready") }),
   StrictObject({
     availability: Const("unavailable"),
-    reasonCode: RawEnum(DOCS_ANCHOR_CODEGRAPH_UNAVAILABLE_REASON_CODES)
+    reasonCode: RawEnum(DOCS_ANCHOR_CODE_FACTS_UNAVAILABLE_REASON_CODES)
   })
 ]);
 
@@ -94,7 +94,7 @@ export const DocsAnchorsNodeSchema = StrictObject({
 export const DocsAnchorsReportBodySchema = StrictObject({
   schemaVersion: Const(DOCS_ANCHORS_REPORT_SCHEMA_VERSION),
   profile: RawEnum(["default", "repo-harness/v1"] as const),
-  codeGraph: DocsAnchorsCodeGraphSchema,
+  codeFacts: DocsAnchorsCodeFactsSchema,
   summary: StrictObject({
     /** Model nodes whose prose and module document were read. */
     nodes: Ref<number>("#/$defs/count"),
@@ -117,7 +117,7 @@ export const DocsAnchorsReportBodySchema = StrictObject({
 
 export const DocsAnchorsReportSchema = SchemaDocument({
   $id: "https://archcontext.dev/schemas/runtime/docs-anchors.schema.json",
-  title: "DocsAnchorsReportV1",
+  title: "DocsAnchorsReportV2",
   description: "Read-only result of `archctx docs anchors`: stale citations in human-owned module document regions and node prose. A signal, not a gate.",
   schema: DocsAnchorsReportBodySchema,
   $defs: {
@@ -133,10 +133,10 @@ export const DocsAnchorsReportSchema = SchemaDocument({
 
 /** Where the citation is written: a human-owned document line, or a field of the node. */
 export type DocsAnchorsNodeV1 = Static<typeof DocsAnchorsNodeSchema>;
-export type DocsAnchorsCodeGraphV1 = Static<typeof DocsAnchorsCodeGraphSchema>;
-export type DocsAnchorsReportV1 = Static<typeof DocsAnchorsReportSchema>;
+export type DocsAnchorsCodeFactsV2 = Static<typeof DocsAnchorsCodeFactsSchema>;
+export type DocsAnchorsReportV2 = Static<typeof DocsAnchorsReportSchema>;
 
-export function docsAnchorsReportIssues(report: DocsAnchorsReportV1): string[] {
+export function docsAnchorsReportIssues(report: DocsAnchorsReportV2): string[] {
   const issues: string[] = [];
   const ids = report.nodes.map((node) => node.nodeId);
   const sorted = [...new Set(ids)].sort();
@@ -155,8 +155,8 @@ export function docsAnchorsReportIssues(report: DocsAnchorsReportV1): string[] {
       issues.push(...docsAnchorFindingIssues(finding, `nodes[${index}].findings[${findingIndex}]`));
     }
   }
-  if (report.codeGraph.availability === "ready" && unchecked.some((entry) => entry.reasonCode === "codegraph-unavailable")) {
-    issues.push("codegraph-unavailable is reported only when codeGraph.availability is unavailable");
+  if (report.codeFacts.availability === "ready" && unchecked.some((entry) => entry.reasonCode === "code-facts-unavailable")) {
+    issues.push("code-facts-unavailable is reported only when codeFacts.availability is unavailable");
   }
   return issues;
 }
