@@ -22,7 +22,8 @@ import {
   CONTRACTS_PUBLIC_PACKAGE_NAME,
   cleanupPublicContractsReleaseStage,
   preparePublicContractsReleaseStage,
-  publicContractsReleaseManifestIssues
+  publicContractsReleaseManifestIssues,
+  readSingleNpmPackEntry
 } from "./contracts-release-stage.mjs";
 
 const DEFAULT_OUTPUT = "docs/verification/fg6-npm-release-dry-run.json";
@@ -194,12 +195,8 @@ export function buildNpmReleaseDryRunReadback(input: {
   contracts?: ReturnType<typeof buildPublicContractsReleaseDryRunReadback>;
   generatedAt: string;
 }) {
-  const packEntries = Array.isArray(input.pack) ? input.pack.map(readRecord) : [readRecord(input.pack)];
-  const packEntry = packEntries[0] ?? {};
-  const dryRunEntries = Array.isArray(input.publishDryRun)
-    ? input.publishDryRun.map(readRecord)
-    : [readRecord(input.publishDryRun)];
-  const publish = dryRunEntries[0] ?? {};
+  const packEntry = firstNpmPackEntry(input.pack);
+  const publish = firstNpmPackEntry(input.publishDryRun);
   const publishFiles = readArray(publish.files).map(readRecord);
   const packageFiles = publishFiles.map((file) => String(file.path ?? ""));
   const runtimePackageNames = releaseRuntimePackageNames(input.packageJson);
@@ -571,8 +568,7 @@ function readFlag(args: string[], flag: string) {
 }
 
 function firstNpmPackEntry(value: unknown): Record<string, unknown> {
-  const entries = Array.isArray(value) ? value.map(readRecord) : [readRecord(value)];
-  return entries[0] ?? {};
+  return readRecord(readSingleNpmPackEntry(value));
 }
 
 function missingPublicContractsReleaseDryRunReadback() {

@@ -78,3 +78,23 @@ export function publicContractsReleaseManifestIssues(sourceManifest, packageJson
   }
   return issues;
 }
+
+function isPlainRecord(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Extracts the single pack report entry from `npm pack --json`:
+ * npm <=11 emits `[entry]`, while npm 12+ emits `{ "<packageName>": entry }`.
+ */
+export function readSingleNpmPackEntry(value) {
+  if (Array.isArray(value)) {
+    return value.length === 1 && isPlainRecord(value[0]) ? value[0] : {};
+  }
+  if (!isPlainRecord(value)) return {};
+  if (typeof value.name === "string" || typeof value.filename === "string" || Array.isArray(value.files)) {
+    return value;
+  }
+  const entries = Object.values(value);
+  return entries.length === 1 && isPlainRecord(entries[0]) ? entries[0] : {};
+}

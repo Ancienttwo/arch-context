@@ -337,6 +337,58 @@ describe("fg6 npm release dry-run", () => {
     );
     rmSync(stageDir, { recursive: true, force: true });
   });
+
+  test("accepts npm 12 keyed-map pack --json output alongside npm <=11 arrays", () => {
+    const contracts = buildPublicContractsReleaseDryRunReadback({
+      sourceManifest: {
+        name: "@archcontext/contracts",
+        version: "0.20.0",
+        private: true,
+        type: "module",
+        license: "Apache-2.0",
+        files: ["src", "fixtures"],
+        exports: { ".": "./src/index.ts" }
+      },
+      packageJson: {
+        name: "archctx-contracts",
+        version: "0.20.0",
+        private: false,
+        type: "module",
+        license: "Apache-2.0",
+        files: ["src", "fixtures", "schemas"],
+        publishConfig: { access: "public" },
+        exports: { ".": "./src/index.ts", "./schemas/*": "./schemas/*" }
+      },
+      pack: {
+        "archctx-contracts": {
+          name: "archctx-contracts",
+          version: "0.20.0",
+          filename: "archctx-contracts-0.20.0.tgz"
+        }
+      },
+      publishDryRun: {
+        "archctx-contracts": {
+          id: "archctx-contracts@0.20.0",
+          name: "archctx-contracts",
+          version: "0.20.0",
+          filename: "archctx-contracts-0.20.0.tgz",
+          integrity: "sha512-contracts-npm12",
+          shasum: "contracts-npm12",
+          size: 100,
+          unpackedSize: 200,
+          entryCount: 4,
+          files: [
+            { path: "src/projection.ts" },
+            { path: "fixtures/valid/projection-apply-recovery.json" },
+            { path: "schemas/runtime/projection-apply-recovery.schema.json" },
+            { path: "package.json" }
+          ]
+        }
+      }
+    });
+    expect(contracts.ok).toBe(true);
+    expect(contracts.artifact.tarball).toBe("archctx-contracts-0.20.0.tgz");
+  });
 });
 
 function createReleaseStageFixture() {
