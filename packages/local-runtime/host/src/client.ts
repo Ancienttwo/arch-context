@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,7 +28,6 @@ import type {
   RuntimeSyncOptions
 } from "../runtime-daemon/src/runtime-types";
 import {
-  ARCHCONTEXT_LOCAL_STORE_PATH_ENV,
   ARCHCONTEXT_STATE_DIR_ENV,
   daemonControlPaths,
   defaultArchContextStateRoot,
@@ -37,6 +36,7 @@ import {
 import {
   cleanupStaleConnectionAndSocket,
   ensurePrivateDaemonDir,
+  isConnectionRecordLive,
   isProcessAlive,
   readDaemonConnectionFile,
   readDaemonLockRecord,
@@ -49,6 +49,7 @@ import {
   ARCHCONTEXT_DAEMON_IDLE_TIMEOUT_ENV,
   ARCHCONTEXT_DAEMON_MAX_OPEN_REPOS_ENV,
   HOST_PRODUCTION_COMPOSITION_REPORT,
+  hostPolicyEnvDigest,
   serializeRpcMessage,
   type DaemonConnectionMetadata,
   type HostCompositionReport,
@@ -91,6 +92,16 @@ function deserializeErrorPayload(payload: HostRpcErrorPayload): Error {
   return error;
 }
 
+/**
+ * The request never reached dispatch: the socket was closed before the write, or the host refused
+ * it while draining. Only this error lets a client send the same request again.
+ */
+class RequestNotDispatchedError extends Error {}
+
+function runtimeNotRunning(): FailureError {
+  return new FailureError("AC_PRECONDITION_FAILED", "runtime-not-running");
+}
+
 export interface ConnectHostClientOptions {
   stateRoot?: string;
   env?: Record<string, string | undefined>;
@@ -109,15 +120,24 @@ function sleepMs(ms: number): Promise<void> {
   return new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
 }
 
+interface HostDaemonTarget {
+  scope: HostRequestScope;
+  localStorePath: string;
+}
+
+function resolveHostDaemonTarget(cwd: string, env: Record<string, string | undefined>): HostDaemonTarget {
+  const paths = runtimeStatePaths(cwd, env);
+  return {
+    scope: { repositoryAnchor: paths.repositoryAnchor, workspaceRoot: paths.workspaceAnchor },
+    localStorePath: resolve(paths.localStorePath)
+  };
+}
+
 export function resolveHostRequestScope(
   cwd: string,
   env: Record<string, string | undefined> = process.env
 ): HostRequestScope {
-  const paths = runtimeStatePaths(cwd, env);
-  return {
-    repositoryAnchor: paths.repositoryAnchor,
-    workspaceRoot: paths.workspaceAnchor
-  };
+  return resolveHostDaemonTarget(cwd, env).scope;
 }
 
 function resolveDaemonSpawnCommand(): { command: string; args: string[]; extraEnv: Record<string, string> } {
@@ -188,12 +208,10 @@ class SocketRpcConnection {
       if (waiter.timer) clearTimeout(waiter.timer);
       if (resp.ok) {
         waiter.resolve(resp.result);
+      } else if (resp.notDispatched === true) {
+        waiter.reject(new RequestNotDispatchedError("archctxd refused the request before dispatch"));
       } else {
-        waiter.reject(
-          resp.error
-            ? deserializeErrorPayload(resp.error)
-            : new FailureError("AC_RUNTIME_UNAVAILABLE", "runtime-not-running")
-        );
+        waiter.reject(resp.error ? deserializeErrorPayload(resp.error) : runtimeNotRunning());
       }
     }
   }
@@ -210,7 +228,7 @@ class SocketRpcConnection {
 
   call(req: Omit<HostRpcRequest, "id" | "token">, timeoutMs: number): Promise<unknown> {
     if (!this.isOpen()) {
-      return Promise.reject(new Error("Host daemon socket is closed"));
+      return Promise.reject(new RequestNotDispatchedError("Host daemon socket is closed"));
     }
     const id = randomUUID();
     const payload: HostRpcRequest = {
@@ -234,7 +252,7 @@ class SocketRpcConnection {
       } catch (err) {
         this.pending.delete(id);
         clearTimeout(timer);
-        rejectPromise(err instanceof Error ? err : new Error(String(err)));
+        rejectPromise(new RequestNotDispatchedError(err instanceof Error ? err.message : String(err)));
       }
     });
   }
@@ -298,10 +316,23 @@ function daemonVersionOrder(daemonVersion: string | undefined): number {
   return compareProductVersions(daemonVersion, ARCHCONTEXT_PRODUCT_VERSION);
 }
 
+/**
+ * POSIX: connect only to a socket that this user owns. Another local user can create a name in a
+ * shared directory, so a socket owned by anyone else fails closed instead of receiving the token.
+ */
+function assertOwnSocket(socketPath: string): void {
+  if (process.platform === "win32") return;
+  const stat = lstatSync(socketPath);
+  if (!stat.isSocket() || stat.uid !== process.getuid!()) {
+    throw new Error(`archctxd socket ${socketPath} is not a socket owned by this user`);
+  }
+}
+
 async function openAndPingSocket(
   metadata: DaemonConnectionMetadata,
   timeoutMs: number
 ): Promise<{ conn: SocketRpcConnection; ping: HostPingResult }> {
+  assertOwnSocket(metadata.socketPath);
   const socket = await new Promise<Socket>((resolveConnect, rejectConnect) => {
     const timer = setTimeout(() => {
       s.destroy();
@@ -345,6 +376,7 @@ export class HostClient {
   private readonly maxOpenRepos?: number;
   private readonly spawnCommand?: { command: string; args: string[] };
   private connection: SocketRpcConnection | undefined;
+  private readonly retiredConnections = new Set<SocketRpcConnection>();
   private lastPing: HostPingResult | undefined;
   private connectPromise: Promise<{ conn: SocketRpcConnection; ping: HostPingResult }> | undefined;
 
@@ -371,6 +403,11 @@ export class HostClient {
     return ping;
   }
 
+  /**
+   * Sends one request. It is sent again on a new connection only when the first attempt was not
+   * dispatched; a request that may have reached dispatch is never repeated, because it can be a
+   * mutation.
+   */
   async request<T = unknown>(
     method: string,
     scope?: HostRequestScope,
@@ -378,7 +415,6 @@ export class HostClient {
     options: { localStorePath?: string; timeoutMs?: number } = {}
   ): Promise<T> {
     const timeoutMs = options.timeoutMs ?? this.requestTimeoutMs;
-    const localStorePath = options.localStorePath ?? this.env[ARCHCONTEXT_LOCAL_STORE_PATH_ENV];
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const { conn } = await this.ensureConnected();
       try {
@@ -387,23 +423,18 @@ export class HostClient {
             method,
             ...(scope !== undefined ? { scope } : {}),
             ...(params !== undefined ? { params } : {}),
-            ...(localStorePath !== undefined ? { localStorePath } : {})
+            ...(options.localStorePath !== undefined ? { localStorePath: options.localStorePath } : {}),
+            policyDigest: hostPolicyEnvDigest(conn.metadata.token, this.env)
           },
           timeoutMs
         ) as T;
       } catch (error) {
-        const isDrainingOrDropped =
-          (error instanceof FailureError && error.reasonCode === "runtime-not-running")
-          || (!conn.isOpen() && !(error instanceof FailureError));
-        if (isDrainingOrDropped && attempt === 0) {
-          this.dropConnection();
-          await sleepMs(10);
-          continue;
-        }
-        throw error;
+        if (!(error instanceof RequestNotDispatchedError)) throw error;
+        this.retireConnection(conn);
+        if (attempt === 0) await sleepMs(10);
       }
     }
-    throw new FailureError("AC_RUNTIME_UNAVAILABLE", "runtime-not-running");
+    throw runtimeNotRunning();
   }
 
   status(): Promise<HostStatusSnapshot> {
@@ -437,7 +468,7 @@ export class HostClient {
   async shutdown(): Promise<void> {
     const paths = daemonControlPaths(this.stateRoot);
     const meta = readDaemonConnectionFile(paths.daemonConnectionPath);
-    if (!meta || !isProcessAlive(meta.pid)) {
+    if (!meta || !isConnectionRecordLive(meta)) {
       this.close();
       return;
     }
@@ -454,20 +485,29 @@ export class HostClient {
       this.close();
     }
     const deadline = Date.now() + 3_000;
-    while (Date.now() < deadline && isProcessAlive(meta.pid)) {
+    while (Date.now() < deadline && isConnectionRecordLive(meta)) {
       await sleepMs(10);
     }
   }
 
   close(): void {
-    this.dropConnection();
-  }
-
-  private dropConnection(): void {
+    for (const retired of this.retiredConnections) retired.close();
+    this.retiredConnections.clear();
     if (this.connection) {
       this.connection.close();
       this.connection = undefined;
     }
+  }
+
+  /**
+   * Stop sending new requests on `conn` (its host is draining) without closing it: requests already
+   * dispatched on it still get their answers. The host closes it when the drain ends.
+   */
+  private retireConnection(conn: SocketRpcConnection): void {
+    if (this.connection !== conn) return;
+    this.connection = undefined;
+    this.lastPing = undefined;
+    if (conn.isOpen()) this.retiredConnections.add(conn);
   }
 
   private async ensureConnected(): Promise<{ conn: SocketRpcConnection; ping: HostPingResult }> {
@@ -563,7 +603,7 @@ export class HostClient {
     }
 
     bootstrapLock?.release();
-    throw new FailureError("AC_RUNTIME_UNAVAILABLE", "runtime-not-running");
+    throw runtimeNotRunning();
   }
 
   /**
@@ -608,7 +648,7 @@ export class HostClient {
     } finally {
       res.conn.close();
     }
-    await waitForDaemonLockRelease(paths, meta.pid, deadline);
+    await waitForDaemonLockRelease(paths, meta, deadline);
     return undefined;
   }
 
@@ -661,12 +701,12 @@ export class HostClient {
 
 async function waitForDaemonLockRelease(
   paths: ReturnType<typeof daemonControlPaths>,
-  pid: number,
+  daemon: Pick<DaemonConnectionMetadata, "pid" | "startIdentity">,
   deadline: number
 ): Promise<void> {
   while (Date.now() < deadline) {
     const holder = readDaemonLockRecord(paths.daemonLockPath);
-    if (holder?.pid !== pid || !isProcessAlive(pid)) return;
+    if (holder?.pid !== daemon.pid || holder.startIdentity !== daemon.startIdentity || !isConnectionRecordLive(daemon)) return;
     await sleepMs(POLL_INTERVAL_MS);
   }
 }
@@ -681,27 +721,25 @@ function readLogTail(logPath: string): string {
 }
 
 export class HostRuntimeClient implements LocalRuntimeClient {
-  private readonly scope: HostRequestScope;
+  private readonly target: HostDaemonTarget;
 
   constructor(
     private readonly client: HostClient,
     private readonly cwd: string,
     private readonly env: Record<string, string | undefined> = process.env
   ) {
-    this.scope = resolveHostRequestScope(cwd, env);
+    this.target = resolveHostDaemonTarget(cwd, env);
   }
 
-  private scopeFor(root: string): HostRequestScope {
-    if (resolve(root) === resolve(this.cwd)) return this.scope;
-    return resolveHostRequestScope(root, this.env);
+  private targetFor(root: string | undefined): HostDaemonTarget {
+    if (root === undefined || resolve(root) === resolve(this.cwd)) return this.target;
+    return resolveHostDaemonTarget(root, this.env);
   }
 
+  /** The host runs `method` on the scope's workspace root; the caller resolves the local store. */
   private callDaemon<T = JsonEnvelope>(root: string | undefined, method: string, params: Record<string, unknown> = {}): Promise<T> {
-    const scope = root ? this.scopeFor(root) : this.scope;
-    return this.client.request<T>(`daemon.${method}`, scope, {
-      ...(root !== undefined ? { root: scope.workspaceRoot } : {}),
-      ...params
-    });
+    const target = this.targetFor(root);
+    return this.client.request<T>(`daemon.${method}`, target.scope, params, { localStorePath: target.localStorePath });
   }
 
   compositionReport(): HostCompositionReport {
@@ -897,7 +935,7 @@ export async function shutdownSingletonHost(
   const stateRoot = resolve(options.stateRoot ?? defaultArchContextStateRoot(env).path);
   const paths = daemonControlPaths(stateRoot);
   const meta = readDaemonConnectionFile(paths.daemonConnectionPath);
-  if (!meta || !isProcessAlive(meta.pid)) return;
+  if (!meta || !isConnectionRecordLive(meta)) return;
   const client = new HostClient(options);
   await client.shutdown();
 }
@@ -910,7 +948,7 @@ export function inspectSingletonDaemonStatus(
     : defaultArchContextStateRoot(stateRootOrEnv ?? process.env).path;
   const paths = daemonControlPaths(stateRoot);
   const meta = readDaemonConnectionFile(paths.daemonConnectionPath);
-  if (!meta || !isProcessAlive(meta.pid)) {
+  if (!meta || !isConnectionRecordLive(meta)) {
     return { running: false, socketPath: paths.daemonSocketPath };
   }
   return {

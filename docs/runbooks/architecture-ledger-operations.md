@@ -11,8 +11,8 @@ architecture authority.
 
 ## Shared Rules
 
-- Treat `.archcontext/` Git projections as the collaboration and rebuild
-  boundary until an explicit promotion decision changes that.
+- Treat `.archcontext/` YAML as the sole declarative architecture authority and
+  the collaboration and rebuild boundary.
 - Treat `runtime.sqlite` as operational state. Do not commit SQLite files, WAL
   files, daemon locks, logs, or local `_ops/` output to Git.
 - Use daemon-owned commands for all ledger-affecting writes.
@@ -21,8 +21,8 @@ architecture authority.
 - Do not paste source bodies, raw diffs, prompt/completion bodies, provider
   tokens, private keys, or full CodeGraph output into runbooks, tickets, logs,
   or evidence packets.
-- Stop at `yaml` mode whenever corruption, replay mismatch, projection drift, or
-  provider uncertainty could affect user work.
+- Stop ledger-affecting writes whenever corruption, replay mismatch, projection
+  drift, or provider uncertainty could affect user work.
 
 Common read-only triage:
 
@@ -102,17 +102,10 @@ archctx jobs list --status queued,running,failed,expired --format json
 
 Containment:
 
-1. Do not run `ledger-authoritative` promotion or new enforcement promotion.
-2. Set the local session to YAML-safe mode:
-
-   ```bash
-   ARCHCONTEXT_LEDGER_MODE=yaml
-   ARCHCONTEXT_LEDGER_READ_MODE=yaml
-   ARCHCONTEXT_LEDGER_WRITE_MODE=yaml
-   ```
-
-3. Leave hooks fail-open. Do not convert hook failures into user-work blockers.
-4. Preserve current Git state and collect only metadata: HEAD, worktree digest,
+1. Do not run new enforcement promotion. `.archcontext/` YAML is the sole
+   declarative authority; SQLite files are discardable local caches.
+2. Leave hooks fail-open. Do not convert hook failures into user-work blockers.
+3. Preserve current Git state and collect only metadata: HEAD, worktree digest,
    request IDs, graph digests, reason codes, and command outputs.
 
 Remediation:
@@ -161,7 +154,7 @@ Triage:
 archctx paths --json
 archctx doctor --json
 archctx ledger state
-ARCHCONTEXT_LEDGER_MODE=yaml archctx validate
+archctx validate
 ```
 
 Containment:
@@ -175,8 +168,8 @@ Containment:
 Remediation:
 
 ```bash
-ARCHCONTEXT_LEDGER_MODE=yaml archctx sync
-ARCHCONTEXT_LEDGER_MODE=yaml archctx validate
+archctx sync
+archctx validate
 archctx status --json
 archctx ledger rebuild --from-git --expected-worktree-digest <current>
 archctx ledger drift --json
@@ -311,9 +304,9 @@ Verification:
 
 ## full-rollback
 
-Signal: Ledger-authoritative mode blocks user work, migration verification
-fails, drift cannot be reconciled quickly, SQLite corruption is suspected, or a
-release decision requires reverting to YAML authority.
+Signal: Local ledger state blocks user work, migration verification fails,
+drift cannot be reconciled quickly, or SQLite corruption is suspected. YAML
+under `.archcontext/` stays the sole declarative authority throughout.
 
 Triage:
 
@@ -327,12 +320,9 @@ git status --short
 Rollback:
 
 ```bash
-ARCHCONTEXT_LEDGER_MODE=yaml
-ARCHCONTEXT_LEDGER_READ_MODE=yaml
-ARCHCONTEXT_LEDGER_WRITE_MODE=yaml
 archctx status --json
 archctx ledger rollback --to-yaml --write --expected-worktree-digest <current>
-ARCHCONTEXT_LEDGER_MODE=yaml ARCHCONTEXT_LEDGER_READ_MODE=yaml ARCHCONTEXT_LEDGER_WRITE_MODE=yaml archctx validate
+archctx validate
 ```
 
 The rollback command writes Git-visible YAML projections from the current ledger
@@ -342,9 +332,9 @@ state and records a backup manifest under
 Post-rollback rebuild:
 
 ```bash
-ARCHCONTEXT_LEDGER_MODE=yaml archctx sync
-ARCHCONTEXT_LEDGER_MODE=yaml archctx ledger drift --json
-ARCHCONTEXT_LEDGER_MODE=yaml archctx docs drift
+archctx sync
+archctx ledger drift --json
+archctx docs drift
 bun run readback:al10:rollout-workflow
 bun run readback:al10:hardening
 bun run verify

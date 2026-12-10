@@ -613,6 +613,49 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
     expect(publishedSchemaIssues("runtime/contract-drift-packet.schema.json", parseErrPacket)).toEqual([]);
   });
 
+  test("default scope keeps branch-committed drift when an unrelated uncommitted file appears", () => {
+    const root = setupIntentRepoFixture(["cloudflare-serverless-low-cost"]);
+    git(root, "branch", "-M", "main");
+    const mergeBase = git(root, "rev-parse", "HEAD");
+    git(root, "checkout", "-q", "-b", "feature/edge-fs");
+    writeRepoFile(
+      root,
+      "src/workers/index.ts",
+      "import { readFileSync } from \"node:fs\";\nexport function handleCheckout(): string { return readFileSync(\"/tmp/x\", \"utf8\"); }\n"
+    );
+    git(root, "add", "-A");
+    git(root, "commit", "-qm", "edge worker reads node:fs");
+    const headSha = git(root, "rev-parse", "HEAD");
+
+    const clean = readIncrementalContractDrift(root)!;
+    expect(clean.provenance.comparisonScope).toBe("base-to-worktree");
+    expect(clean.baseSha).toBe(mergeBase);
+    expect(clean.headSha).toBe(headSha);
+    expect(clean.light).toBe("red");
+    expect(clean.blockers.map((item) => [item.kind, item.diffAttribution.file, item.diffAttribution.offendingSpecifier])).toEqual([
+      ["intent-forbidden-runtime-import", "src/workers/index.ts", "node:fs"]
+    ]);
+
+    writeRepoFile(root, "notes/todo.md", "# unrelated scratch note\n");
+    const dirty = readIncrementalContractDrift(root)!;
+    expect(dirty.provenance.comparisonScope).toBe("base-to-worktree");
+    expect(dirty.baseSha).toBe(mergeBase);
+    expect(dirty.headSha).toBe("working-tree");
+    expect(dirty.light).toBe("red");
+    expect(dirty.blockers).toEqual(clean.blockers);
+  });
+
+  test("incremental drift rejects a changed path that is not repository-relative POSIX", () => {
+    const root = setupIntentRepoFixture(["cloudflare-serverless-low-cost"]);
+    let rejected: unknown;
+    try {
+      readIncrementalContractDrift(root, { changedPaths: ["src/workers/index.ts", "../outside.ts"] });
+    } catch (error) {
+      rejected = error;
+    }
+    expect(rejected).toMatchObject({ code: "AC_SCHEMA_INVALID", reasonCode: "changed-path-invalid" });
+  });
+
   test("Scenario 2: cloudflare-serverless-low-cost red -> repair -> green across checkpoint --verify-green, debt --delta, check, context, prepare, MODEL_PARSE_FAILURE, and <50ms warm latency", async () => {
     const root = setupIntentRepoFixture(["cloudflare-serverless-low-cost"]);
     // 1,000-line TS file inside edge worker for realistic incremental benchmark
@@ -683,14 +726,14 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
       expect(daemonStatusAfterCheckpoint.running).toBe(true);
       expect(typeof daemonStatusAfterCheckpoint.pid).toBe("number");
 
-      // 2. archctx debt --delta --json (same singleton host PID), --changed, and --base <sha> --json
+      // 2. archctx debt --delta --json (same singleton host PID), --changed-path, and --base <sha> --json
       const debtDeltaDirect = await runCli("debt", ["--delta", "--json"], root);
       expect(debtDeltaDirect.ok, JSON.stringify(debtDeltaDirect)).toBe(true);
       expect(publishedSchemaIssues("runtime/contract-drift-packet.schema.json", debtDeltaDirect.data)).toEqual([]);
       expect((debtDeltaDirect.data as any).light).toBe("red");
       expect(inspectSingletonDaemonStatus(stateDir).pid).toBe(daemonStatusAfterCheckpoint.pid);
 
-      const debtChangedRed = await runCli("debt", ["--changed", "src/workers/checkout.ts", "--json"], root);
+      const debtChangedRed = await runCli("debt", ["--changed-path", "src/workers/checkout.ts", "--json"], root);
       expect(debtChangedRed.ok).toBe(true);
       expect(debtChangedRed.data).toEqual(checkpointRed.data);
 

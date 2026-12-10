@@ -85,8 +85,10 @@ const DAEMON_DIR = "daemon";
 const POSIX_SOCKET_MAX_BYTES = 100;
 
 /**
- * The machine-wide singleton daemon control files under `<stateRoot>/daemon/` plus cross-platform
- * socket/pipe path (`archctxd.sock` on POSIX, `\\.\pipe\archctxd-<hash>` on Windows).
+ * The machine-wide singleton daemon control files under `<stateRoot>/daemon/` plus the socket
+ * name. POSIX: `archctxd.sock` in the private daemon directory, or a per-user name in a temp
+ * directory when that path is too long. Windows: the pipe-name prefix `\\.\pipe\archctxd-<hash>`;
+ * the daemon adds a random suffix and publishes the full name in its connection file.
  */
 export function daemonControlPaths(
   stateRoot: string,
@@ -110,9 +112,13 @@ export function daemonControlPaths(
 function resolvePosixDaemonSocketPath(daemonDir: string, stateHash: string): string {
   const preferred = join(daemonDir, "archctxd.sock");
   if (Buffer.byteLength(preferred, "utf8") <= POSIX_SOCKET_MAX_BYTES) return preferred;
-  const fallback = join(tmpdir(), `archctxd-${stateHash}.sock`);
+  // A temp directory is shared by local users: the uid separates their names, and the daemon and
+  // client refuse a socket that another user owns.
+  if (typeof process.getuid !== "function") throw new Error("a POSIX daemon socket path requires a user id");
+  const name = `archctxd-${process.getuid()}-${stateHash}.sock`;
+  const fallback = join(tmpdir(), name);
   if (Buffer.byteLength(fallback, "utf8") <= POSIX_SOCKET_MAX_BYTES) return fallback;
-  return `/tmp/archctxd-${stateHash}.sock`;
+  return `/tmp/${name}`;
 }
 
 function canonicalExistingAncestorPath(targetPath: string): string {

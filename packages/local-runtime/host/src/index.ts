@@ -23,8 +23,10 @@ export {
 export {
   claimDaemonLock,
   cleanupStaleConnectionAndSocket,
+  isConnectionRecordLive,
   isLockOwnedByToken,
   isProcessAlive,
+  processStartIdentity,
   readDaemonConnectionFile,
   readDaemonLockRecord,
   releaseLockIfOwned,
