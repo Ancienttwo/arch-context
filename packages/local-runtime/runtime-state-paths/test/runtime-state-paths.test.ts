@@ -3,10 +3,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createCommittedGitRepo, git } from "../../local-store-sqlite/test/git-fixtures";
-import { runtimeStatePaths } from "../src/index";
+import { daemonControlPaths, runtimeStatePaths } from "../src/index";
 
 describe("runtime state paths", () => {
-test("runtime state paths use an OS/user-data root partitioned by repository and worktree", () => {
+test("runtime state paths use an OS/user-data root with singleton daemon paths and repo/worktree partitions", () => {
     const root = mkdtempSync(join(tmpdir(), "archctx-state-paths-repo-"));
     const stateRoot = mkdtempSync(join(tmpdir(), "archctx-state-root-"));
     try {
@@ -20,16 +20,33 @@ test("runtime state paths use an OS/user-data root partitioned by repository and
       expect(paths.repositoryId).toBe(paths.storageRepositoryId);
       expect(paths.workspaceId).toBe(paths.storageWorkspaceId);
       expect(paths.localStorePath).toBe(join(paths.workspaceStateDir, "local-cache-v2.sqlite"));
-      expect(paths.daemonConnectionPath).toBe(join(paths.workspaceStateDir, "archctxd.json"));
+      expect(paths.daemonDir).toBe(join(paths.stateRoot, "daemon"));
+      expect(paths.daemonConnectionPath).toBe(join(paths.stateRoot, "daemon", "archctxd.json"));
+      expect(paths.daemonLockPath).toBe(join(paths.stateRoot, "daemon", "archctxd.lock"));
+      expect(paths.daemonLogPath).toBe(join(paths.stateRoot, "daemon", "archctxd.log"));
+      if (process.platform === "win32") {
+        expect(paths.daemonSocketPath).toMatch(/^\\\\\.\\pipe\\archctxd-[0-9a-f]{16}$/);
+      } else {
+        expect(paths.daemonSocketPath).toBe(join(paths.stateRoot, "daemon", "archctxd.sock"));
+      }
       expect(paths.legacyLocalStorePath).toBe(join(paths.repositoryRoot, ".archcontext", ".local", "runtime.sqlite"));
       expect(paths.localStorePath.startsWith(root)).toBe(false);
+
+      const winPaths = daemonControlPaths(stateRoot, "win32");
+      expect(winPaths.daemonSocketPath).toMatch(/^\\\\\.\\pipe\\archctxd-[0-9a-f]{16}$/);
+      const posixPaths = daemonControlPaths(stateRoot, "linux");
+      expect(posixPaths.daemonSocketPath).toBe(join(stateRoot, "daemon", "archctxd.sock"));
+      const longStateRoot = join(stateRoot, "nested-".repeat(20) + "deep");
+      const longPosix = daemonControlPaths(longStateRoot, "darwin");
+      expect(Buffer.byteLength(longPosix.daemonSocketPath, "utf8")).toBeLessThanOrEqual(100);
+      expect(longPosix.daemonSocketPath.endsWith(".sock")).toBe(true);
     } finally {
       rmSync(root, { recursive: true, force: true });
       rmSync(stateRoot, { recursive: true, force: true });
     }
   });
 
-test("runtime state paths use Git common-dir for linked worktrees and worktree root for workspace identity", () => {
+test("runtime state paths share singleton daemon control paths and per-repo state across linked worktrees", () => {
     const workspace = mkdtempSync(join(tmpdir(), "archctx-state-git-worktrees-"));
     const repo = join(workspace, "repo");
     const linked = join(workspace, "repo-linked");
@@ -42,14 +59,19 @@ test("runtime state paths use Git common-dir for linked worktrees and worktree r
       const linkedPaths = runtimeStatePaths(linked, { ARCHCONTEXT_STATE_DIR: stateRoot });
       expect(primary.storageRepositoryId).toBe(linkedPaths.storageRepositoryId);
       expect(primary.repositoryAnchor).toBe(linkedPaths.repositoryAnchor);
+      expect(primary.repositoryStateDir).toBe(linkedPaths.repositoryStateDir);
       expect(primary.storageWorkspaceId).not.toBe(linkedPaths.storageWorkspaceId);
       expect(primary.workspaceStateDir).not.toBe(linkedPaths.workspaceStateDir);
+      expect(primary.daemonConnectionPath).toBe(linkedPaths.daemonConnectionPath);
+      expect(primary.daemonLockPath).toBe(linkedPaths.daemonLockPath);
+      expect(primary.daemonLogPath).toBe(linkedPaths.daemonLogPath);
+      expect(primary.daemonSocketPath).toBe(linkedPaths.daemonSocketPath);
     } finally {
       rmSync(workspace, { recursive: true, force: true });
     }
   });
 
-test("runtime state paths collapse monorepo subdirectories and isolate sibling repositories", () => {
+test("runtime state paths collapse monorepo subdirectories and isolate sibling repositories while sharing singleton daemon", () => {
     const workspace = mkdtempSync(join(tmpdir(), "archctx-state-git-roots-"));
     const repo = join(workspace, "repo");
     const sibling = join(workspace, "sibling");
@@ -67,6 +89,8 @@ test("runtime state paths collapse monorepo subdirectories and isolate sibling r
       expect(subdirPaths.storageWorkspaceId).toBe(rootPaths.storageWorkspaceId);
       expect(siblingPaths.storageRepositoryId).not.toBe(rootPaths.storageRepositoryId);
       expect(siblingPaths.workspaceStateDir).not.toBe(rootPaths.workspaceStateDir);
+      expect(siblingPaths.daemonConnectionPath).toBe(rootPaths.daemonConnectionPath);
+      expect(siblingPaths.daemonSocketPath).toBe(rootPaths.daemonSocketPath);
     } finally {
       rmSync(workspace, { recursive: true, force: true });
     }

@@ -59,7 +59,8 @@ try {
 
   const doctor = await runArchctx("doctor");
   assert(doctor.ok === true, `doctor must succeed: ${JSON.stringify(doctor.error ?? {})}`);
-  assert(doctor.data?.runtime?.mode === "in-process", "doctor must report in-process runtime mode");
+  assert(doctor.data?.runtime?.mode === "singleton-daemon", "doctor must report singleton-daemon runtime mode");
+  assert(existsSync(connectionPath) === false, "doctor must not start the singleton daemon");
 
   const seedHelp = await runArchctx("index", "seed", "--help");
   assert(seedHelp.ok === true, "index seed --help must succeed");
@@ -69,9 +70,10 @@ try {
 
   const status = await runArchctx("status");
   assert(status.ok === true, "status must succeed through packaged bin");
-  assert(status.data?.running === true, "status must report in-process runtime active");
-  assert(status.data?.mode === "in-process", "status must report in-process mode");
+  assert(status.data?.running === true, "status must report singleton-daemon runtime active");
+  assert(status.data?.mode === "singleton-daemon", "status must report singleton-daemon mode");
   assert(status.data?.sessions === 1, "status must observe persisted repository session");
+  assert(existsSync(connectionPath) === true, "daemon-backed commands must create singleton daemon connection file");
   const repositoryId = status.data?.repositoryId;
   const initialWorktreeDigest = status.data?.worktreeDigest;
 
@@ -390,6 +392,8 @@ try {
   // The required flag is the whole point of the verb: without a subject there is nothing to verify,
   // and answering with a default would measure a recommendation nobody named. Confirm preflight
   // validation fails cleanly without leaving daemon control files or cache locks behind.
+  const connectionBefore = readFileSync(committedPaths.data.daemonConnectionPath, "utf8");
+  const lockBefore = readFileSync(committedPaths.data.daemonLockPath, "utf8");
   const verifyWithoutRequest = await runArchctxExpectingRejection("refactor", "verify", "--json");
   assert(verifyWithoutRequest.ok === false, "packaged refactor verify must refuse to run without --request-json");
   assert(
@@ -401,12 +405,12 @@ try {
     `packaged refactor verify rejection must name the flag: ${JSON.stringify(verifyWithoutRequest.error ?? {})}`
   );
   assert(
-    existsSync(committedPaths.data.daemonConnectionPath) === false,
-    `packaged refactor verify rejection must not create a daemon connection file: ${committedPaths.data.daemonConnectionPath} exists`
+    readFileSync(committedPaths.data.daemonConnectionPath, "utf8") === connectionBefore,
+    "packaged refactor verify rejection must not restart or alter the singleton daemon connection file"
   );
   assert(
-    existsSync(committedPaths.data.daemonLockPath) === false,
-    `packaged refactor verify rejection must not create a daemon lock file: ${committedPaths.data.daemonLockPath} exists`
+    readFileSync(committedPaths.data.daemonLockPath, "utf8") === lockBefore,
+    "packaged refactor verify rejection must not alter the singleton daemon lock file"
   );
 
   // Stage 5 packaged smoke (#639 AC #3): bounded deps calls matrix, pure-Git scan/decide/verify (with path#symbol), and simulate.
@@ -431,6 +435,7 @@ try {
 
   console.log("[packaged-cli-smoke] OK");
 } finally {
+  stopTestDaemon(join(stateRoot, "daemon", "archctxd.json"));
   cleanupRoot(repo);
   cleanupRoot(stateRoot);
 }
@@ -646,4 +651,14 @@ async function applyApprovedCliPlan(planned) {
   return runArchctx(
     "apply", "--id", preview.draft.id, "--approved", "--expected-worktree-digest", preview.draft.base.worktreeDigest
   );
+}
+
+function stopTestDaemon(connectionPath) {
+  try {
+    if (!existsSync(connectionPath)) return;
+    const meta = JSON.parse(readFileSync(connectionPath, "utf8"));
+    if (typeof meta?.pid === "number" && meta.pid > 0) {
+      try { process.kill(meta.pid, "SIGTERM"); } catch {}
+    }
+  } catch {}
 }

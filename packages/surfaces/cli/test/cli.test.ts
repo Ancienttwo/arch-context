@@ -14,6 +14,7 @@ import { indexCodeFactsFixture } from "../../../local-runtime/builtin-code-facts
 import { MockCodeFactsProvider, declareOptionalCodeFacts } from "@archcontext/local-runtime/test/builtin-code-facts-factories";
 import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-factories";
 import { createStartedDaemon, type ArchctxDaemon, type RuntimeDaemonClient } from "@archcontext/local-runtime/runtime-daemon";
+import { shutdownSingletonHost } from "@archcontext/local-runtime/host";
 import { SqliteLocalStore, runtimeStatePaths } from "@archcontext/local-runtime/local-store-sqlite";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
 import { ARCHCONTEXT_PRODUCT_VERSION, ARCHCTX_FEATURES, archctxCapabilities, digestJson, validateJsonSchema, projectionResultInvariantIssues, stableYaml, type AcceptedArchitectureChangeReferenceV1, type JsonEnvelope, type ProjectionRequestV1, type ProjectionResultV4 } from "@archcontext/contracts";
@@ -1415,6 +1416,7 @@ describe("archctx CLI", () => {
       expect((embedded.client as ArchctxDaemon).compositionReport().mode).toBe("embedded");
     } finally {
       for (const handle of handles) await handle.close().catch(() => undefined);
+      await shutdownSingletonHost(testStateRoot(root)).catch(() => undefined);
       if (previousStateDir === undefined) delete process.env.ARCHCONTEXT_STATE_DIR;
       else process.env.ARCHCONTEXT_STATE_DIR = previousStateDir;
       removeTempRoot(root);
@@ -1583,7 +1585,7 @@ describe("archctx CLI", () => {
       execFileSync("git", ["init", "-q"], { cwd: root });
       const doctor = await runTestCli("doctor", [], root);
       expect((doctor.data as any).version.schemaSetVersion).toBeTruthy();
-      expect((doctor.data as any).runtime).toMatchObject({ mode: "in-process" });
+      expect((doctor.data as any).runtime).toMatchObject({ mode: "singleton-daemon" });
       expect((doctor.data as any).sqlite.path).toContain("local-cache-v2.sqlite");
       expect((doctor.data as any).git).toMatchObject({ ok: true, headSha: "unborn" });
       expectSameExistingPath((doctor.data as any).git.root, root);
@@ -1623,6 +1625,7 @@ describe("archctx CLI", () => {
       expect((paths.data as any).storageWorkspaceId).toMatch(/^ws\.[0-9a-f]{16}$/);
       expect((paths.data as any).localStorePath).toContain("local-cache-v2.sqlite");
       expect((paths.data as any).localStorePath.startsWith(root)).toBe(false);
+      expect((paths.data as any).daemonConnectionPath).toBe(join((paths.data as any).stateRoot, "daemon", "archctxd.json"));
       expect((paths.data as any).npmGlobalInstallState).toBe("forbidden");
     } finally {
       removeTempRoot(root);

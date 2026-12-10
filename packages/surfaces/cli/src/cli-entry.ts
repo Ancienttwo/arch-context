@@ -133,10 +133,49 @@ export async function runCli(command = "help", args: string[] = [], cwd = proces
   }
 }
 
-const GRAMMAR_SKIP_COMMANDS = new Set(["help", "--version", "capabilities", "paths", "install", "uninstall", "hooks", "update"]);
+const GRAMMAR_SKIP_COMMANDS = new Set(["help", "--version", "capabilities", "paths", "install", "uninstall", "hooks", "update", "doctor"]);
+
+function isDaemonHostRoutedCommand(command: string, args: string[], deps: CliRuntimeDeps): boolean {
+  if (Object.keys(deps).length > 0) return false;
+  switch (command) {
+  case "init":
+  case "validate":
+  case "status":
+  case "repo":
+  case "landscape":
+  case "recommendations":
+  case "explore":
+  case "prepare":
+  case "agent-context":
+  case "practices":
+  case "review":
+  case "complete":
+  case "plan":
+  case "apply":
+  case "manifest":
+    return true;
+  case "sync":
+    return !args.includes("--check");
+  case "context":
+    return !args.includes("--path");
+  case "model":
+    return args[0] === "validate";
+  case "docs":
+    return args[0] !== "anchors";
+  case "refactor":
+    return args[0] !== "simulate";
+  default:
+    return false;
+  }
+}
 
 async function runCliUnchecked(command = "help", args: string[] = [], cwd: string, deps: CliRuntimeDeps = {}) {
-  if (!GRAMMAR_SKIP_COMMANDS.has(command) && !args.includes("--help") && !args.includes("-h")) {
+  if (
+    !GRAMMAR_SKIP_COMMANDS.has(command)
+    && !isDaemonHostRoutedCommand(command, args, deps)
+    && !args.includes("--help")
+    && !args.includes("-h")
+  ) {
     await preloadCodeFactsGrammars();
   }
   if (command === "impact") return runRefImpactCommand(args, cwd);

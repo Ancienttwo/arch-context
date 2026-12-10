@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
@@ -15,11 +15,21 @@ try {
   const help = runArchctx();
   const paths = runArchctx("paths");
   const doctor = runArchctx("doctor");
+  const doctorDaemonConnectionCreated = existsSync(paths.data.daemonConnectionPath);
+  const doctorDaemonLockCreated = existsSync(paths.data.daemonLockPath);
   const initialized = runArchctx("init", "--name", "Platform Readback");
   const cacheLockPath = `${paths.data.localStorePath}.cache.lock`;
 
   const stateDirMode = posixMode(paths.data.workspaceStateDir);
   const storeMode = posixMode(paths.data.localStorePath);
+  const daemonDirMode = posixMode(paths.data.daemonDir);
+  const daemonConnectionMode = posixMode(paths.data.daemonConnectionPath);
+  const daemonLockMode = posixMode(paths.data.daemonLockPath);
+  const daemonConnectionCreated = existsSync(paths.data.daemonConnectionPath);
+  const daemonLockCreated = existsSync(paths.data.daemonLockPath);
+
+  stopTestDaemonAndWait(paths.data.daemonConnectionPath);
+
   const readback = {
     schemaVersion: "archcontext.platform-ipc-permission-readback/v2",
     platform: process.platform,
@@ -44,11 +54,18 @@ try {
       npmGlobalInstallState: paths.data.npmGlobalInstallState,
       stateDirExists: existsSync(paths.data.workspaceStateDir),
       localStoreExists: existsSync(paths.data.localStorePath),
-      daemonConnectionCreated: existsSync(paths.data.daemonConnectionPath),
-      daemonLockCreated: existsSync(paths.data.daemonLockPath),
+      doctorDaemonConnectionCreated,
+      doctorDaemonLockCreated,
+      daemonConnectionCreated,
+      daemonLockCreated,
+      daemonConnectionRemaining: existsSync(paths.data.daemonConnectionPath),
+      daemonLockRemaining: existsSync(paths.data.daemonLockPath),
       cacheLockRemaining: existsSync(cacheLockPath),
       stateDirMode,
-      storeMode
+      storeMode,
+      daemonDirMode,
+      daemonConnectionMode,
+      daemonLockMode
     },
     lifecycle: {
       doctorOk: doctor.ok === true,
@@ -60,18 +77,24 @@ try {
   assert(readback.install.hasIndexCommand, "installed archctx bin must expose index command");
   assert(readback.install.hasDoctorCommand, "installed archctx bin must expose doctor command");
   assert(readback.install.daemonRemoved && readback.install.mcpRemoved, "installed archctx bin must omit daemon and mcp commands");
-  assert(readback.runtimeState.mode === "in-process", "doctor must report in-process runtime mode");
+  assert(readback.runtimeState.mode === "singleton-daemon", "doctor must report singleton-daemon runtime mode");
   assert(readback.runtimeState.npmGlobalInstallState === "forbidden", "mutable runtime state must not use npm global installation directories");
   assert(readback.runtimeState.stateDirExists && readback.runtimeState.localStoreExists, "runtime cache directory and SQLite store must exist");
-  assert(!readback.runtimeState.daemonConnectionCreated && !readback.runtimeState.daemonLockCreated, "daemonless commands must never create daemon control files");
-  assert(!readback.runtimeState.cacheLockRemaining, "SQLite cache writer lock must be released after command exit");
-  assert(readback.lifecycle.doctorOk && readback.lifecycle.initOk, "in-process doctor/init readback failed");
+  assert(!readback.runtimeState.doctorDaemonConnectionCreated && !readback.runtimeState.doctorDaemonLockCreated, "doctor must never create daemon control files");
+  assert(readback.runtimeState.daemonConnectionCreated && readback.runtimeState.daemonLockCreated, "init must start singleton archctxd and write daemon control files");
+  assert(!readback.runtimeState.daemonConnectionRemaining && !readback.runtimeState.daemonLockRemaining, "singleton daemon control files must be released after graceful exit");
+  assert(!readback.runtimeState.cacheLockRemaining, "SQLite cache writer lock must be released after singleton daemon exit");
+  assert(readback.lifecycle.doctorOk && readback.lifecycle.initOk, "singleton-daemon doctor/init readback failed");
   if (process.platform !== "win32") {
     assert(stateDirMode === "700", `workspace state dir must be 0700 on POSIX, got ${stateDirMode}`);
+    assert(daemonDirMode === "700", `daemon dir must be 0700 on POSIX, got ${daemonDirMode}`);
+    assert(daemonConnectionMode === "600", `daemon connection file must be 0600 on POSIX, got ${daemonConnectionMode}`);
+    assert(daemonLockMode === "600", `daemon lock file must be 0600 on POSIX, got ${daemonLockMode}`);
   }
 
   process.stdout.write(`${JSON.stringify(readback, null, 2)}\n`);
 } finally {
+  stopTestDaemonAndWait(join(stateRoot, "daemon", "archctxd.json"));
   rmSync(root, { recursive: true, force: true });
   rmSync(stateRoot, { recursive: true, force: true });
 }
@@ -149,4 +172,22 @@ function redactPath(path) {
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
+}
+
+function stopTestDaemonAndWait(connectionPath) {
+  try {
+    if (!existsSync(connectionPath)) return;
+    const meta = JSON.parse(readFileSync(connectionPath, "utf8"));
+    if (typeof meta?.pid !== "number" || meta.pid <= 0) return;
+    try { process.kill(meta.pid, "SIGTERM"); } catch { return; }
+    const deadline = Date.now() + 3_000;
+    while (Date.now() < deadline) {
+      try {
+        process.kill(meta.pid, 0);
+      } catch (err) {
+        if (err && err.code !== "EPERM") break;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15);
+    }
+  } catch {}
 }

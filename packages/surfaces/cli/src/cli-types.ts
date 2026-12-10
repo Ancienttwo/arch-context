@@ -1,3 +1,4 @@
+import { connectSingletonHostRuntimeClient } from "@archcontext/local-runtime/host";
 import { defaultLocalStorePath } from "@archcontext/local-runtime/local-store-sqlite";
 import { createStartedDaemon, createStartedProductionDaemon, type RuntimeDaemonClient, type RuntimeDeps } from "@archcontext/local-runtime/runtime-daemon";
 
@@ -22,9 +23,9 @@ export interface CliRuntimeHandle {
 export type AgentHost = "codex" | "claude" | "generic";
 
 /**
- * A command with no injected runtime double runs on the production composition root: real adapters
- * and the wall clock. Only an injected double selects the embedded composition, whose clock is
- * frozen at the epoch for deterministic tests, so a product command never stamps 1970 into Git.
+ * A command with no injected runtime double routes transparently through the machine-wide
+ * singleton `archctxd` host running on the production composition root. Only an injected double or
+ * explicit embedded store override selects an in-process daemon instance.
  */
 export async function createCliRuntime(cwd: string, deps: CliRuntimeDeps): Promise<CliRuntimeHandle> {
   if (deps.runtimeClient) return { client: deps.runtimeClient, close: async () => undefined };
@@ -35,6 +36,10 @@ export async function createCliRuntime(cwd: string, deps: CliRuntimeDeps): Promi
     maxRepoSessions,
     ...injected
   } = deps;
+  if (Object.keys(injected).length === 0 && localStorePath === undefined && maxRepoSessions === undefined) {
+    const client = await connectSingletonHostRuntimeClient(cwd);
+    return { client, close: () => client.stop() };
+  }
   const daemon = Object.keys(injected).length === 0
     ? await createStartedProductionDaemon({ root: cwd, localStorePath, maxRepoSessions })
     : await createStartedDaemon({ localStorePath: localStorePath ?? defaultLocalStorePath(cwd), maxRepoSessions, ...injected });

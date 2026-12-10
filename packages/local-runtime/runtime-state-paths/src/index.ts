@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 export const ARCHCONTEXT_STATE_DIR_ENV = "ARCHCONTEXT_STATE_DIR";
 
@@ -25,9 +25,11 @@ export interface RuntimeStatePaths {
   workspaceStateDir: string;
   sharedCacheDir: string;
   localStorePath: string;
+  daemonDir: string;
   daemonConnectionPath: string;
   daemonLockPath: string;
   daemonLogPath: string;
+  daemonSocketPath: string;
   legacyControlDir: string;
   legacyLocalStorePath: string;
 }
@@ -71,7 +73,7 @@ export function runtimeStatePaths(root = process.cwd(), env: Record<string, stri
     workspaceStateDir,
     sharedCacheDir: join(repositoryStateDir, "shared", "cache"),
     localStorePath: env[ARCHCONTEXT_LOCAL_STORE_PATH_ENV] ?? join(workspaceStateDir, "local-cache-v2.sqlite"),
-    ...daemonControlPaths(workspaceStateDir),
+    ...daemonControlPaths(stateRoot.path),
     legacyControlDir,
     legacyLocalStorePath: join(legacyControlDir, "runtime.sqlite")
   };
@@ -79,14 +81,57 @@ export function runtimeStatePaths(root = process.cwd(), env: Record<string, stri
 
 const REPOSITORIES_DIR = "repositories";
 const WORKTREES_DIR = "worktrees";
+const DAEMON_DIR = "daemon";
+const POSIX_SOCKET_MAX_BYTES = 100;
 
-/** The daemon control files of one workspace state directory (`RuntimeStatePaths.workspaceStateDir`). */
-export function daemonControlPaths(workspaceStateDir: string): Pick<RuntimeStatePaths, "daemonConnectionPath" | "daemonLockPath" | "daemonLogPath"> {
+/**
+ * The machine-wide singleton daemon control files under `<stateRoot>/daemon/` plus cross-platform
+ * socket/pipe path (`archctxd.sock` on POSIX, `\\.\pipe\archctxd-<hash>` on Windows).
+ */
+export function daemonControlPaths(
+  stateRoot: string,
+  platform: NodeJS.Platform = process.platform
+): Pick<RuntimeStatePaths, "daemonDir" | "daemonConnectionPath" | "daemonLockPath" | "daemonLogPath" | "daemonSocketPath"> {
+  const resolvedStateRoot = resolve(stateRoot);
+  const daemonDir = join(resolvedStateRoot, DAEMON_DIR);
+  const stateHash = createHash("sha256").update(canonicalExistingAncestorPath(resolvedStateRoot)).digest("hex").slice(0, 16);
+  const daemonSocketPath = platform === "win32"
+    ? `\\\\.\\pipe\\archctxd-${stateHash}`
+    : resolvePosixDaemonSocketPath(daemonDir, stateHash);
   return {
-    daemonConnectionPath: join(workspaceStateDir, "archctxd.json"),
-    daemonLockPath: join(workspaceStateDir, "archctxd.lock"),
-    daemonLogPath: join(workspaceStateDir, "archctxd.log")
+    daemonDir,
+    daemonConnectionPath: join(daemonDir, "archctxd.json"),
+    daemonLockPath: join(daemonDir, "archctxd.lock"),
+    daemonLogPath: join(daemonDir, "archctxd.log"),
+    daemonSocketPath
   };
+}
+
+function resolvePosixDaemonSocketPath(daemonDir: string, stateHash: string): string {
+  const preferred = join(daemonDir, "archctxd.sock");
+  if (Buffer.byteLength(preferred, "utf8") <= POSIX_SOCKET_MAX_BYTES) return preferred;
+  const fallback = join(tmpdir(), `archctxd-${stateHash}.sock`);
+  if (Buffer.byteLength(fallback, "utf8") <= POSIX_SOCKET_MAX_BYTES) return fallback;
+  return `/tmp/archctxd-${stateHash}.sock`;
+}
+
+function canonicalExistingAncestorPath(targetPath: string): string {
+  const resolved = resolve(targetPath);
+  const missingTail: string[] = [];
+  let current = resolved;
+  while (!existsSync(current)) {
+    const parent = dirname(current);
+    if (parent === current) return resolved;
+    missingTail.unshift(basename(current));
+    current = parent;
+  }
+  let base: string;
+  try {
+    base = realpathSync.native(current);
+  } catch {
+    base = current;
+  }
+  return missingTail.length === 0 ? base : join(base, ...missingTail);
 }
 
 /**

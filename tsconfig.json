@@ -44,6 +44,7 @@
       "@archcontext/local-runtime/projection-paths": ["./packages/local-runtime/projection-paths/src/index.ts"],
       "@archcontext/local-runtime/descriptor-write": ["./packages/local-runtime/descriptor-write/src/index.ts"],
       "@archcontext/local-runtime/runtime-state-paths": ["./packages/local-runtime/runtime-state-paths/src/index.ts"],
+      "@archcontext/local-runtime/host": ["./packages/local-runtime/host/src/index.ts"],
       "@archcontext/local-runtime/search-tokenizer": ["./packages/local-runtime/search-tokenizer/src/index.ts"],
       "@archcontext/local-runtime/test/builtin-code-facts-factories": ["./packages/local-runtime/builtin-code-facts/test/factories.ts"],
       "@archcontext/local-runtime/test/local-store-factories": ["./packages/local-runtime/local-store-sqlite/test/factories.ts"],

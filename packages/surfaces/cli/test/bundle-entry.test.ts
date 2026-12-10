@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ARCHCONTEXT_NODE_RANGE, stableYaml, type Json } from "@archcontext/contracts";
+import { shutdownSingletonHost } from "@archcontext/local-runtime/host";
 import { selectDarwinSqliteLibrary } from "../bin/bun-darwin-sqlite";
 
 /**
@@ -128,6 +129,7 @@ describe("bundled bin/archctx.mjs (#297)", () => {
       expect(existsSync(join(repo, NODE_FILE))).toBe(true);
     } finally {
       await runBundle(repo, ["daemon", "stop"], { env, allowFailure: true }).catch(() => undefined);
+      await shutdownSingletonHost(stateDir).catch(() => undefined);
       rmSync(repo, { recursive: true, force: true });
       rmSync(stateDir, { recursive: true, force: true });
     }
@@ -290,6 +292,7 @@ describe("bundled bin/archctx.mjs (#297)", () => {
         expect(readdirSync(dirname(blockedDbPath)).sort()).toEqual(dirBefore);
       }
     } finally {
+      await shutdownSingletonHost(stateDir).catch(() => undefined);
       rmSync(repo, { recursive: true, force: true });
       rmSync(stateDir, { recursive: true, force: true });
       rmSync(dbDir, { recursive: true, force: true });

@@ -32,6 +32,7 @@ interface SyntaxTree {
 interface WasmParserInstance {
   setLanguage(language: unknown): void;
   parse(source: string): SyntaxTree | null;
+  reset?(): void;
   delete(): void;
 }
 
@@ -72,6 +73,9 @@ const requireFromHere = createRequire(import.meta.url);
 
 let runtimePromise: Promise<{ module: WasmTreeSitterModule; wasmDir: string }> | undefined;
 let resolvedModule: WasmTreeSitterModule | undefined;
+let sharedParser: WasmParserInstance | undefined;
+let sharedParserLanguage: CodeFactsLanguageV1 | undefined;
+let sharedParserBusy = false;
 const languageCache = new Map<CodeFactsLanguageV1, Promise<unknown>>();
 const resolvedGrammars = new Map<CodeFactsLanguageV1, unknown>();
 
@@ -191,16 +195,30 @@ function runParserVisit<T>(
   sourceText: string,
   visit: (root: SyntaxNode) => T
 ): T {
-  const parser = new module.Parser();
+  const usingShared = !sharedParserBusy;
+  const parser = usingShared ? (sharedParser ??= new module.Parser()) : new module.Parser();
+  if (usingShared) sharedParserBusy = true;
   let tree: SyntaxTree | null = null;
   try {
-    parser.setLanguage(grammar);
+    if (!usingShared || sharedParserLanguage !== language) {
+      parser.setLanguage(grammar);
+      if (usingShared) sharedParserLanguage = language;
+    }
     tree = parser.parse(sourceText);
     if (!tree) throw new Error(`Tree-sitter failed to return a syntax tree for ${language}`);
     return visit(tree.rootNode);
   } finally {
     tree?.delete();
-    parser.delete();
+    if (usingShared) {
+      try { parser.reset?.(); } catch {
+        try { parser.delete(); } catch {}
+        sharedParser = undefined;
+        sharedParserLanguage = undefined;
+      }
+      sharedParserBusy = false;
+    } else {
+      parser.delete();
+    }
   }
 }
 

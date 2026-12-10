@@ -18,6 +18,7 @@
     "./architecture-debt": "./runtime-daemon/src/architecture-debt.ts",
     "./descriptor-write": "./descriptor-write/src/index.ts",
     "./runtime-state-paths": "./runtime-state-paths/src/index.ts",
+    "./host": "./host/src/index.ts",
     "./projection-paths": "./projection-paths/src/index.ts",
     "./search-tokenizer": "./search-tokenizer/src/index.ts",
     "./code-facts-extractor": "./code-facts-extractor/src/index.ts"

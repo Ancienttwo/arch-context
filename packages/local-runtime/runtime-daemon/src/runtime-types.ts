@@ -164,8 +164,8 @@ export interface LocalRuntimeClient {
   prepare(root: string, task: string, maxBytes?: number, maxItems?: number, taskSessionId?: string): Promise<JsonEnvelope>;
   practiceCheckpoint(root: string, input: RuntimePracticeCheckpointInput): Promise<JsonEnvelope>;
   planPracticeWaiver(root: string, input: RuntimePracticeWaiverInput): Promise<JsonEnvelope>;
-  practices(root: string, input: PracticeCatalogCommandInput): JsonEnvelope;
-  practiceWaivers(root: string): JsonEnvelope;
+  practices(root: string, input: PracticeCatalogCommandInput): JsonEnvelope | Promise<JsonEnvelope>;
+  practiceWaivers(root: string): JsonEnvelope | Promise<JsonEnvelope>;
   docs(root: string, input: RuntimeDocsInput): Promise<JsonEnvelope>;
   readResource(root: string, uri: string): Promise<JsonEnvelope>;
   planUpdate(root: string, input: RuntimePlanUpdateInput): Promise<JsonEnvelope>;
@@ -186,8 +186,8 @@ export interface LocalRuntimeClient {
   contextLandscape(task: string, maxSymbols?: number): Promise<JsonEnvelope>;
   explorerProjectionV2(root: string, query: import("@archcontext/contracts").ExplorerProjectionQueryV2): Promise<JsonEnvelope>;
   explorerProjectionDelta(root: string, query: import("@archcontext/contracts").ExplorerDeltaQueryV2): Promise<JsonEnvelope>;
-  explorerStatus(): JsonEnvelope;
-  explorerServiceContract(tokenTtlSeconds?: number): JsonEnvelope;
+  explorerStatus(): JsonEnvelope | Promise<JsonEnvelope>;
+  explorerServiceContract(tokenTtlSeconds?: number): JsonEnvelope | Promise<JsonEnvelope>;
   startExplorer(root: string, options?: ExplorerServerOptions): Promise<JsonEnvelope>;
   stopExplorer(): Promise<JsonEnvelope>;
   revokeExplorerToken(): Promise<JsonEnvelope>;

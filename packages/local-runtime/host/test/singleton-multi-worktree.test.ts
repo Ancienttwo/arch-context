@@ -1,0 +1,373 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { initializeArchContextModel } from "../../model-store-yaml/src/index";
+import { daemonControlPaths, runtimeStatePaths } from "../../runtime-state-paths/src/index";
+import {
+  HostClient,
+  SingletonHostServer,
+  connectSingletonHostClient,
+  isProcessAlive,
+  readDaemonConnectionFile,
+  resolveHostRequestScope,
+  shutdownSingletonHost
+} from "../src/index";
+
+const REPO_ROOT = resolve(import.meta.dir, "../../../..");
+const CLI_ENTRY = join(REPO_ROOT, "packages/surfaces/cli/src/main.ts");
+const MAX_RSS_BYTES = 140 * 1024 * 1024;
+
+const tempDirs: string[] = [];
+const stateRootsToStop: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync(
+    "git",
+    ["-c", "user.name=Host Test", "-c", "user.email=host-test@example.test", "-c", "commit.gpgsign=false", ...args],
+    { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
+  ).trim();
+}
+
+function writeSource(root: string, relPath: string, body: string): void {
+  const abs = join(root, relPath);
+  mkdirSync(dirname(abs), { recursive: true });
+  writeFileSync(abs, body, "utf8");
+}
+
+function createFixtureRepo(baseDir: string, name: string): {
+  primary: string;
+  worktrees: string[];
+} {
+  const primary = join(baseDir, name);
+  mkdirSync(primary, { recursive: true });
+  git(primary, "init", "-q");
+  writeSource(primary, "src/core/math.ts", `export function add_${name}(a: number, b: number): number {\n  return a + b;\n}\n`);
+  writeSource(primary, "src/app/main.ts", `import { add_${name} } from "../core/math";\nexport function run_${name}(): number {\n  return add_${name}(1, 2);\n}\n`);
+  writeSource(primary, "scripts/check.py", `def check_${name}(value: str) -> str:\n    return value.strip()\n`);
+  initializeArchContextModel(primary, `Host Fixture ${name}`, { noHooks: true, noSkills: true, noInstructions: true });
+  git(primary, "add", "-A");
+  git(primary, "commit", "-qm", `initial ${name}`);
+
+  const worktrees = [primary];
+  for (let i = 1; i <= 5; i += 1) {
+    const wt = join(baseDir, `${name}-wt-${i}`);
+    git(primary, "worktree", "add", "-q", "-b", `${name}-branch-${i}`, wt);
+    worktrees.push(wt);
+  }
+  return { primary, worktrees };
+}
+
+function runCliSubprocess(cwd: string, stateRoot: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn(process.execPath, [CLI_ENTRY, ...args], {
+      cwd,
+      env: {
+        ...process.env,
+        DO_NOT_TRACK: "1",
+        ARCHCONTEXT_STATE_DIR: stateRoot
+      },
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    let stdout = "";
+    let stderr = "";
+    const timer = setTimeout(() => {
+      child.kill("SIGTERM");
+      rejectPromise(new Error(`CLI timed out: archctx ${args.join(" ")}: ${stderr || stdout}`));
+    }, 30_000);
+    child.stdout.on("data", (chunk) => { stdout += chunk.toString(); });
+    child.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
+    child.once("error", (err) => {
+      clearTimeout(timer);
+      rejectPromise(err);
+    });
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      resolvePromise({ code: code ?? 1, stdout, stderr });
+    });
+  });
+}
+
+afterEach(async () => {
+  for (const stateRoot of stateRootsToStop.splice(0)) {
+    await shutdownSingletonHost(stateRoot).catch(() => undefined);
+  }
+  for (const dir of tempDirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+describe("machine-wide singleton archctxd host & shared pools", () => {
+  test("serves 3 real git repos x 6 worktrees (18 concurrent worktrees) from 1 daemon PID under 140 MB RSS and evicts removed worktrees", async () => {
+    const workspace = makeTempDir("archctx-singleton-18wt-");
+    const stateRoot = join(workspace, "state");
+    stateRootsToStop.push(stateRoot);
+
+    const repoA = createFixtureRepo(workspace, "repo_alpha");
+    const repoB = createFixtureRepo(workspace, "repo_beta");
+    const repoC = createFixtureRepo(workspace, "repo_gamma");
+    const allWorktrees = [...repoA.worktrees, ...repoB.worktrees, ...repoC.worktrees];
+    expect(allWorktrees).toHaveLength(18);
+
+    // Dirty one worktree per repo so worktree overlays and shared git blob cache both run.
+    writeSource(repoA.worktrees[2]!, "src/app/extra.ts", "export const extraA = 42;\n");
+    writeSource(repoB.worktrees[3]!, "src/app/extra.ts", "export const extraB = 84;\n");
+    writeSource(repoC.worktrees[4]!, "src/app/extra.ts", "export const extraC = 126;\n");
+
+    const env = { ...process.env, ARCHCONTEXT_STATE_DIR: stateRoot };
+    const clients = allWorktrees.map(() => new HostClient({ stateRoot, env }));
+
+    try {
+      // Cold-start auto-spawn + concurrent 18-worktree code-facts sync & checkpoint read.
+      const syncStartMs = performance.now();
+      const syncResults = await Promise.all(
+        allWorktrees.map(async (wt, index) => {
+          const client = clients[index]!;
+          const scope = resolveHostRequestScope(wt, env);
+          const syncRes = await client.request<{
+            daemonPid: number;
+            storageRepositoryId: string;
+            storageWorkspaceId: string;
+            treeFactsDigest: string;
+            insertedBlobs: number;
+          }>("host.codeFacts.sync", scope);
+          const checkpointRes = await client.request<{
+            daemonPid: number;
+            envelope: { ok: boolean; data?: { schemaVersion: string } };
+          }>("host.checkpointRead", scope, { changedPaths: ["src/app/main.ts"] });
+          return { wt, scope, syncRes, checkpointRes };
+        })
+      );
+      const concurrentElapsedMs = performance.now() - syncStartMs;
+
+      const uniqueDaemonPids = new Set(syncResults.map((entry) => entry.syncRes.daemonPid));
+      expect(uniqueDaemonPids.size).toBe(1);
+      for (const entry of syncResults) {
+        expect(entry.checkpointRes.daemonPid).toBe(entry.syncRes.daemonPid);
+        expect(entry.checkpointRes.envelope.ok).toBe(true);
+        expect(entry.checkpointRes.envelope.data?.schemaVersion).toBe("archcontext.architecture-debt/v1");
+      }
+
+      // Clean linked worktrees of the same repo share identical storageRepositoryId & blob_sha256 cache.
+      const repoAIds = new Set(syncResults.slice(0, 6).map((r) => r.syncRes.storageRepositoryId));
+      const repoBIds = new Set(syncResults.slice(6, 12).map((r) => r.syncRes.storageRepositoryId));
+      const repoCIds = new Set(syncResults.slice(12, 18).map((r) => r.syncRes.storageRepositoryId));
+      expect(repoAIds.size).toBe(1);
+      expect(repoBIds.size).toBe(1);
+      expect(repoCIds.size).toBe(1);
+      expect(new Set([...repoAIds, ...repoBIds, ...repoCIds]).size).toBe(3);
+
+      // Clean worktrees in repoA agree on treeFactsDigest while the dirty worktree differs.
+      expect(syncResults[0]!.syncRes.treeFactsDigest).toBe(syncResults[1]!.syncRes.treeFactsDigest);
+      expect(syncResults[2]!.syncRes.treeFactsDigest).not.toBe(syncResults[0]!.syncRes.treeFactsDigest);
+
+      // Control files reside under <stateRoot>/daemon/.
+      const control = daemonControlPaths(stateRoot);
+      expect(existsSync(control.daemonConnectionPath)).toBe(true);
+      expect(existsSync(control.daemonLockPath)).toBe(true);
+      expect(existsSync(control.daemonLogPath)).toBe(true);
+      if (process.platform !== "win32") {
+        expect(existsSync(control.daemonSocketPath)).toBe(true);
+      }
+
+      // Also hit worktrees concurrently with daemon-backed CLI `validate` + `status` calls.
+      const cliStatuses = await Promise.all(
+        allWorktrees.slice(0, 6).map(async (wt) => {
+          const valOut = await runCliSubprocess(wt, stateRoot, ["validate", "--json"]);
+          expect(valOut.code, valOut.stderr || valOut.stdout).toBe(0);
+          expect(JSON.parse(valOut.stdout).ok).toBe(true);
+          const out = await runCliSubprocess(wt, stateRoot, ["status", "--json"]);
+          expect(out.code, out.stderr || out.stdout).toBe(0);
+          return JSON.parse(out.stdout);
+        })
+      );
+      for (const st of cliStatuses) {
+        expect(st.ok).toBe(true);
+        expect(st.data.mode).toBe("singleton-daemon");
+        expect(st.data.sessions).toBe(1);
+        uniqueDaemonPids.add(st.data.daemonPid);
+      }
+      expect(uniqueDaemonPids.size).toBe(1);
+
+      // Verify daemon status: 18 active worktrees, 3 open repos, WASM loaded, RSS <= 140 MB.
+      const status = await clients[0]!.status();
+      expect(status.state).toBe("Ready");
+      expect(status.openRepoCount).toBe(3);
+      expect(status.activeWorktrees).toHaveLength(18);
+      expect(status.wasmPreloaded).toBe(true);
+      expect(status.rssBytes).toBeLessThanOrEqual(MAX_RSS_BYTES);
+      expect(concurrentElapsedMs).toBeLessThan(15_000);
+
+      // Explicit (repositoryAnchor, workspaceRoot) scope is required on RPC requests.
+      await expect(clients[0]!.request("host.codeFacts.inspect")).rejects.toMatchObject({
+        code: "AC_SCHEMA_INVALID",
+        reasonCode: "rpc-input-invalid"
+      });
+
+      // Remove 2 worktrees with `git worktree remove --force` and verify immediate eviction.
+      const removedWtA = repoA.worktrees[5]!;
+      const removedScopeA = resolveHostRequestScope(removedWtA, env);
+      git(repoA.primary, "worktree", "remove", "--force", removedWtA);
+      await expect(clients[0]!.request("host.codeFacts.inspect", removedScopeA)).rejects.toMatchObject({
+        code: "AC_REPO_NOT_FOUND",
+        reasonCode: "git-worktree-required"
+      });
+      const statusAfterOneRemoval = await clients[0]!.status();
+      expect(statusAfterOneRemoval.activeWorktrees.map((w) => w.workspaceRoot)).not.toContain(removedScopeA.workspaceRoot);
+      expect(statusAfterOneRemoval.activeWorktrees).toHaveLength(17);
+
+      // Removing a worktree without targeting it directly also sweeps immediately on next host.status/request.
+      const removedWtB = repoB.worktrees[5]!;
+      const removedScopeB = resolveHostRequestScope(removedWtB, env);
+      git(repoB.primary, "worktree", "remove", "--force", removedWtB);
+      const statusAfterSweep = await clients[0]!.status();
+      expect(statusAfterSweep.activeWorktrees.map((w) => w.workspaceRoot)).not.toContain(removedScopeB.workspaceRoot);
+      expect(statusAfterSweep.activeWorktrees).toHaveLength(16);
+
+      // Removing ALL remaining worktrees of repoC immediately closes & evicts repoC from the SQLite handle pool.
+      for (const wt of repoC.worktrees.slice(1)) {
+        git(repoC.primary, "worktree", "remove", "--force", wt);
+      }
+      rmSync(repoC.primary, { recursive: true, force: true });
+      const statusAfterRepoCRemoved = await clients[0]!.status();
+      expect(statusAfterRepoCRemoved.openRepoCount).toBe(2);
+      expect(statusAfterRepoCRemoved.activeWorktrees).toHaveLength(10);
+    } finally {
+      for (const c of clients) c.close();
+    }
+  }, 60_000);
+
+  test("enforces LRU maxOpenRepos = 16 SQLite handle pool limit across 18 distinct repositories", async () => {
+    const workspace = makeTempDir("archctx-singleton-lru-");
+    const stateRoot = join(workspace, "state");
+    stateRootsToStop.push(stateRoot);
+    const env = { ...process.env, ARCHCONTEXT_STATE_DIR: stateRoot };
+
+    const repos: string[] = [];
+    for (let i = 0; i < 18; i += 1) {
+      const repoDir = join(workspace, `lru_repo_${i}`);
+      mkdirSync(repoDir, { recursive: true });
+      git(repoDir, "init", "-q");
+      writeSource(repoDir, "src/index.ts", `export const id_${i} = ${i};\n`);
+      git(repoDir, "add", "-A");
+      git(repoDir, "commit", "-qm", `repo ${i}`);
+      repos.push(repoDir);
+    }
+
+    const client = await connectSingletonHostClient({ stateRoot, env });
+    try {
+      for (const repoDir of repos) {
+        const scope = resolveHostRequestScope(repoDir, env);
+        await client.request("host.codeFacts.sync", scope);
+      }
+      const status = await client.status();
+      expect(status.maxOpenRepos).toBe(16);
+      expect(status.openRepoCount).toBe(16);
+      expect(status.totalEvictions).toBeGreaterThanOrEqual(2);
+      // Oldest 2 repos were evicted from open pool while remaining 16 stay open.
+      const repo0Id = runtimeStatePaths(repos[0]!, env).storageRepositoryId;
+      const repo17Id = runtimeStatePaths(repos[17]!, env).storageRepositoryId;
+      expect(status.openRepoIds).not.toContain(repo0Id);
+      expect(status.openRepoIds).toContain(repo17Id);
+
+      // Accessing evicted repo0 transparently re-opens it and evicts another LRU entry.
+      await client.request("host.codeFacts.inspect", resolveHostRequestScope(repos[0]!, env));
+      const afterReopen = await client.status();
+      expect(afterReopen.openRepoCount).toBe(16);
+      expect(afterReopen.openRepoIds).toContain(repo0Id);
+    } finally {
+      client.close();
+    }
+  }, 60_000);
+
+  test("recovers from stale socket/lock and measures cold-start auto-spawn + idle hibernation lifecycle", async () => {
+    const workspace = makeTempDir("archctx-singleton-lifecycle-");
+    const stateRoot = join(workspace, "state");
+    const repo = join(workspace, "repo");
+    mkdirSync(repo, { recursive: true });
+    git(repo, "init", "-q");
+    writeSource(repo, "src/index.ts", "export const life = 1;\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "life");
+
+    // 1. Seed stale dead-PID control files + stale POSIX socket file and verify transparent recovery.
+    const control = daemonControlPaths(stateRoot);
+    mkdirSync(control.daemonDir, { recursive: true });
+    writeFileSync(control.daemonLockPath, JSON.stringify({
+      kind: "daemon",
+      pid: 999_991,
+      token: "stale-lock-token",
+      stateRoot,
+      socketPath: control.daemonSocketPath,
+      acquiredAt: "2026-01-01T00:00:00.000Z"
+    }));
+    writeFileSync(control.daemonConnectionPath, JSON.stringify({
+      schemaVersion: "archcontext.daemon-connection/v1",
+      pid: 999_991,
+      socketPath: control.daemonSocketPath,
+      stateRoot,
+      startedAt: "2026-01-01T00:00:00.000Z",
+      state: "Ready",
+      protocolVersion: 1,
+      token: "stale-conn-token",
+      idleTimeoutMs: 900_000,
+      maxOpenRepos: 16
+    }));
+    if (process.platform !== "win32") {
+      writeFileSync(control.daemonSocketPath, "");
+    }
+
+    const coldStartMs = performance.now();
+    const spawnedClient = await connectSingletonHostClient({
+      stateRoot,
+      idleTimeoutMs: 180,
+      env: { ...process.env, ARCHCONTEXT_STATE_DIR: stateRoot }
+    });
+    const coldPingElapsedMs = performance.now() - coldStartMs;
+    const spawnedPid = spawnedClient.getDaemonPid()!;
+    expect(spawnedPid).toBeGreaterThan(0);
+    expect(spawnedPid).not.toBe(999_991);
+    expect(coldPingElapsedMs).toBeLessThan(2_000);
+    spawnedClient.close();
+
+    // 2. Verify idle graceful exit cleans up control files and exits process after idleTimeoutMs.
+    const exitDeadline = Date.now() + 5_000;
+    while (Date.now() < exitDeadline && (isProcessAlive(spawnedPid) || existsSync(control.daemonConnectionPath))) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(isProcessAlive(spawnedPid)).toBe(false);
+    expect(existsSync(control.daemonConnectionPath)).toBe(false);
+    expect(existsSync(control.daemonLockPath)).toBe(false);
+    expect(readDaemonConnectionFile(control.daemonConnectionPath)).toBeUndefined();
+
+    // 3. Verify explicit lifecycle state transitions Hibernated -> Starting -> Ready -> Draining -> Hibernated.
+    const serverStateRoot = join(workspace, "server-state");
+    let drainedReason: string | undefined;
+    const server = new SingletonHostServer({
+      stateRoot: serverStateRoot,
+      idleTimeoutMs: 120,
+      preloadWasmOnStart: false,
+      onDrainComplete: (reason) => {
+        drainedReason = reason;
+      }
+    });
+    expect(server.getState()).toBe("Hibernated");
+    await server.start();
+    expect(server.getState()).toBe("Ready");
+
+    const waitIdleDeadline = Date.now() + 3_000;
+    while (Date.now() < waitIdleDeadline && server.getState() !== "Hibernated") {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(drainedReason).toBe("idle");
+    expect(server.getState()).toBe("Hibernated");
+    expect(server.stateTransitions).toEqual(["Hibernated", "Starting", "Ready", "Draining", "Hibernated"]);
+  }, 30_000);
+});
