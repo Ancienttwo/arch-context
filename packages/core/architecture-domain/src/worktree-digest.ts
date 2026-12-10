@@ -142,11 +142,13 @@ export function resolveContainedWorktreeFile(
   if (!fileStat.isFile()) {
     throw new WorktreeCheckoutBoundaryError(path, "non-regular-file");
   }
-  const canonicalPath = realpathSync.native(filePath);
-  if (!isStrictlyInsideRoot(canonicalRoot, canonicalPath)) {
+  // Every parent directory is already canonicalized and non-symlink, and lstatSync proved the
+  // final entry is a regular file. Avoid realpathSync.native on the file itself: under Bun on
+  // macOS it opens the file (O_RDONLY + F_GETPATH) and throws EACCES on mode 0o000 files.
+  if (!isStrictlyInsideRoot(canonicalRoot, filePath)) {
     throw new WorktreeCheckoutBoundaryError(path, "file-escapes-checkout");
   }
-  return { canonicalPath, dev: fileStat.dev, ino: fileStat.ino };
+  return { canonicalPath: filePath, dev: fileStat.dev, ino: fileStat.ino };
 }
 
 /**
