@@ -1,6 +1,7 @@
 import {
   CLI_CHECK_SCHEMA_VERSION,
   FailureError,
+  contractDriftPacketIssues,
   errorEnvelope,
   failureEnvelope,
   isRepoRelativePosixPath,
@@ -15,8 +16,8 @@ import {
   type ProjectionSliceV1,
   type RuntimeVerifyV1
 } from "@archcontext/contracts";
-import { runArchitectureDebtCommand, selectedProducerFailureEnvelope } from "@archcontext/local-runtime/architecture-debt";
-import { findRepositoryRoot } from "@archcontext/local-runtime/git-adapter";
+import { readIncrementalContractDrift, runArchitectureDebtCommand, selectedProducerFailureEnvelope } from "@archcontext/local-runtime/architecture-debt";
+import { findRepositoryRoot, isGitRevisionArgument } from "@archcontext/local-runtime/git-adapter";
 import {
   CapabilityDependenciesError,
   readCapabilityDependencies,
@@ -68,7 +69,7 @@ export function runCheckCommand(args: string[], cwd: string): JsonEnvelope {
     const debtEnvelope = runArchitectureDebtCommand(cwd, { changedPaths });
     if (!debtEnvelope.ok) return { ...debtEnvelope, requestId: "check" };
     const debt = debtEnvelope.data as unknown as ArchitectureDebtReportV1;
-    const hasDriftBlocker = (debt.contractDrift?.summary.blocking ?? 0) > 0;
+    const hasDriftBlocker = (debt.contractDrift?.blockers.length ?? 0) > 0;
     const status = debt.items.length === 0 && !hasDriftBlocker ? "pass" : "findings";
     const exitCode: 0 | 2 = status === "pass" ? 0 : 2;
     const payload: CliCheckChangedOutputV1 = {
@@ -103,7 +104,7 @@ export function runCheckCommand(args: string[], cwd: string): JsonEnvelope {
   if (!verify.checks.projection.ok || verify.checks.projection.data.verdict === "generated-only-not-render-equivalent") {
     blockingChecks.push("projection");
   }
-  if (!verify.checks.debt.ok || verify.checks.debt.data.items.length > 0 || (verify.checks.debt.data.contractDrift?.summary.blocking ?? 0) > 0) {
+  if (!verify.checks.debt.ok || verify.checks.debt.data.items.length > 0 || (verify.checks.debt.data.contractDrift?.blockers.length ?? 0) > 0) {
     blockingChecks.push("debt");
   }
   if (slice && !slice.ok) blockingChecks.push("slice");
@@ -149,7 +150,33 @@ export async function runDebtCommand(args: string[], cwd: string): Promise<JsonE
   }
   const base = readFlag(args, "--base");
   const complete = args.includes("--complete");
+  const delta = args.includes("--delta");
   const changedPaths = [...new Set([...(values.get("--changed") ?? []), ...(values.get("--changed-path") ?? [])])].sort();
+  if (delta) {
+    if (complete) return cliArgumentFailure("debt", "--delta cannot be combined with --complete");
+    if (readRepeatedFlag(args, "--base").length > 1) return cliArgumentFailure("debt", "Provide only one --base revision");
+    if (changedPaths.some((p) => !isRepoRelativePosixPath(p))) {
+      return failureEnvelope("debt", knownFailure("AC_SCHEMA_INVALID", "changed-path-invalid"));
+    }
+    if (base !== undefined && !isGitRevisionArgument(base)) {
+      return failureEnvelope("debt", knownFailure("AC_SCHEMA_INVALID", "cli-input-invalid"));
+    }
+    try {
+      const root = findRepositoryRoot(cwd);
+      const packet = readIncrementalContractDrift(root, {
+        ...(base !== undefined ? { baseRef: base } : {}),
+        ...(changedPaths.length > 0 ? { changedPaths } : {}),
+        allowUnconfigured: true
+      })!;
+      if (contractDriftPacketIssues(packet).length > 0) {
+        return failureEnvelope("debt", knownFailure("AC_SCHEMA_INVALID", "debt-report-invalid"));
+      }
+      return okEnvelope("debt", packet as unknown as Json);
+    } catch (error) {
+      if (error instanceof FailureError) return selectedProducerFailureEnvelope("debt", error, "debt");
+      return failureEnvelope("debt", knownFailure("AC_REPO_NOT_FOUND", "git-worktree-required"));
+    }
+  }
   if ((base !== undefined || complete) && changedPaths.length > 0) {
     return cliArgumentFailure("debt", "--changed-path cannot be combined with --base or --complete");
   }
@@ -169,7 +196,28 @@ export async function runDebtCommand(args: string[], cwd: string): Promise<JsonE
 }
 
 export function runCheckpointCommand(args: string[], cwd: string) {
-  return { ...runArchitectureDebtCommand(cwd, { changedPaths: readRepeatedFlag(args, "--changed-path") }), requestId: "checkpoint" };
+  const changedPaths = readRepeatedFlag(args, "--changed-path");
+  if (args.includes("--verify-green")) {
+    if (changedPaths.some((p) => !isRepoRelativePosixPath(p))) {
+      return failureEnvelope("checkpoint", knownFailure("AC_SCHEMA_INVALID", "changed-path-invalid"));
+    }
+    try {
+      const root = findRepositoryRoot(cwd);
+      const packet = readIncrementalContractDrift(root, {
+        ...(changedPaths.length > 0 ? { changedPaths } : {}),
+        allowUnconfigured: true,
+        checkProjectionFreshness: true
+      })!;
+      if (contractDriftPacketIssues(packet).length > 0) {
+        return failureEnvelope("checkpoint", knownFailure("AC_SCHEMA_INVALID", "debt-report-invalid"));
+      }
+      return okEnvelope("checkpoint", packet as unknown as Json);
+    } catch (error) {
+      if (error instanceof FailureError) return selectedProducerFailureEnvelope("checkpoint", error, "debt");
+      return failureEnvelope("checkpoint", knownFailure("AC_REPO_NOT_FOUND", "git-worktree-required"));
+    }
+  }
+  return { ...runArchitectureDebtCommand(cwd, { changedPaths }), requestId: "checkpoint" };
 }
 
 export function runConstraintsCommand(args: string[], cwd: string): JsonEnvelope {

@@ -2,13 +2,14 @@ import { posix } from "node:path";
 import {
   CAPABILITY_DEPENDENCY_DECLARING_RELATION_KINDS,
   CONTRACT_DRIFT_PACKET_SCHEMA_VERSION,
-  contractDriftItemId,
+  contractDriftFindingId,
   contractDriftPacketDigest,
-  type ContractDriftItemV1,
+  type ContractDriftFindingV1,
   type ContractDriftPacketV1,
+  type DriftComparisonScope,
+  type DriftFindingKind,
   type DriftLight,
-  type DriftVerdict,
-  type IntentInvariantKind,
+  type DriftVisualLensKind,
   type IntentProfileV1,
   type IntentSeverity
 } from "@archcontext/contracts";
@@ -35,7 +36,7 @@ export interface DiffHunkAttribution {
   removedLines: number[];
 }
 
-export interface ParsedDiffFileHunks {
+export interface FileDiffAttribution {
   path: string;
   hunks: DiffHunkAttribution[];
 }
@@ -43,8 +44,8 @@ export interface ParsedDiffFileHunks {
 export interface DriftImportFact {
   specifier: string;
   line: number;
-  importedName?: string | null;
-  localName?: string | null;
+  importedName: string | null;
+  localName: string | null;
   isTypeOnly?: boolean;
 }
 
@@ -54,82 +55,84 @@ export interface DriftDeclarationFact {
   kind: string;
   startLine: number;
   endLine: number;
-  isExported?: boolean;
+  isExported: boolean;
+}
+
+export interface DriftOccurrenceFact {
+  calleeName: string;
+  receiverName: string | null;
+  kind: "calls" | "references";
+  line: number;
 }
 
 export interface DriftAnalyzedFile {
   path: string;
   exists: boolean;
   untracked?: boolean;
-  hunks: readonly DiffHunkAttribution[];
-  imports: readonly DriftImportFact[];
-  declarations: readonly DriftDeclarationFact[];
+  hunks: DiffHunkAttribution[];
+  imports: DriftImportFact[];
+  declarations: DriftDeclarationFact[];
+  occurrences?: DriftOccurrenceFact[];
 }
 
 export interface ContractDriftEvaluationInput {
   compiledIntents: CompiledIntentCatalog;
   model: NativeModel;
-  scope: {
-    kind: "changed-paths" | "diff" | "repository";
-    paths: readonly string[];
-    baseRef: string | null;
-    comparisonMode: "head-to-worktree" | "base-to-worktree" | "changed-paths";
-  };
+  repositoryId: string;
+  worktreePath: string;
+  baseSha: string;
+  headSha: string;
+  comparisonScope: DriftComparisonScope;
+  projectionFresh?: boolean;
+  staleProjectionPaths?: readonly string[];
   changedFiles: readonly DriftAnalyzedFile[];
   allVisiblePaths: readonly string[];
   workspacePackages?: readonly ModuleStatisticsWorkspacePackageV1[];
 }
 
-const SEVERITY_ORDER: Readonly<Record<IntentSeverity, number>> = {
-  critical: 0,
-  error: 1,
-  warning: 2,
-  notice: 3
-};
+const SQL_RECEIVER_NAMES = new Set(["db", "sqlite", "sql", "knex", "prisma", "pool", "client", "database", "stmt"]);
+const SQL_CALL_NAMES = new Set(["prepare", "exec", "execute", "query", "raw", "run", "all"]);
 
 /**
- * Pure parser for `git diff -U3` output. Extracts strictly numeric hunk headers (`@@ -a,b +c,d @@`)
- * and 1-based added/removed line coordinates, stripping all raw source text and trailing context.
+ * Parses unified diff (`git diff -U3`) output into pure structural line/hunk intervals ONLY.
+ * Raw source lines (`+...`, `-...`), raw diff markers, and trailing `@@` function signatures are never stored.
  */
-export function parseUnifiedDiffHunks(diffText: string): ParsedDiffFileHunks[] {
+export function parseUnifiedDiffHunks(diffText: string): FileDiffAttribution[] {
   const byPath = new Map<string, DiffHunkAttribution[]>();
   let currentPath: string | null = null;
   let currentHunk: DiffHunkAttribution | null = null;
-  let oldLine = 0;
-  let newLine = 0;
+  let oldCursor = 0;
+  let newCursor = 0;
 
-  for (const rawLine of diffText.split(/\r?\n/)) {
-    if (rawLine.startsWith("diff --git ")) {
+  const lines = diffText.split(/\r?\n/);
+  for (const line of lines) {
+    if (line.startsWith("diff --git ")) {
       currentHunk = null;
-      const match = /^diff --git a\/.+ b\/(.+)$/.exec(rawLine);
-      currentPath = match ? unquoteGitPath(match[1]!) : null;
+      const match = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
+      currentPath = match ? match[2]! : null;
       continue;
     }
-    if (rawLine.startsWith("+++ ")) {
-      currentHunk = null;
-      const target = rawLine.slice(4).trim();
+    if (line.startsWith("+++ ")) {
+      const target = line.slice(4).trim();
       if (target === "/dev/null") {
         currentPath = null;
-      } else {
-        const cleaned = unquoteGitPath(target.startsWith("b/") ? target.slice(2) : target);
-        currentPath = cleaned;
+      } else if (target.startsWith("b/")) {
+        currentPath = target.slice(2);
       }
       continue;
     }
-    if (rawLine.startsWith("--- ") || rawLine.startsWith("index ") || rawLine.startsWith("new file ") || rawLine.startsWith("deleted file ")) {
+    if (line.startsWith("--- ") || line.startsWith("index ") || line.startsWith("new file ") || line.startsWith("deleted file ")) {
       continue;
     }
-    if (rawLine.startsWith("@@")) {
-      const match = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(rawLine);
-      if (!match || !currentPath) {
-        currentHunk = null;
-        continue;
-      }
-      const oldStart = Number(match[1]);
-      const oldCount = match[2] === undefined ? 1 : Number(match[2]);
-      const newStart = Number(match[3]);
-      const newCount = match[4] === undefined ? 1 : Number(match[4]);
-      currentHunk = {
+    const hunkMatch = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (hunkMatch && currentPath) {
+      const oldStart = Number(hunkMatch[1]);
+      const oldCount = hunkMatch[2] === undefined ? 1 : Number(hunkMatch[2]);
+      const newStart = Number(hunkMatch[3]);
+      const newCount = hunkMatch[4] === undefined ? 1 : Number(hunkMatch[4]);
+      oldCursor = oldStart;
+      newCursor = newStart;
+      const hunk: DiffHunkAttribution = {
         hunkHeader: `@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`,
         oldStart,
         oldCount,
@@ -138,23 +141,25 @@ export function parseUnifiedDiffHunks(diffText: string): ParsedDiffFileHunks[] {
         addedLines: [],
         removedLines: []
       };
-      oldLine = oldStart;
-      newLine = newStart;
-      const list = byPath.get(currentPath) ?? [];
-      list.push(currentHunk);
-      byPath.set(currentPath, list);
+      let list = byPath.get(currentPath);
+      if (!list) {
+        list = [];
+        byPath.set(currentPath, list);
+      }
+      list.push(hunk);
+      currentHunk = hunk;
       continue;
     }
     if (!currentHunk) continue;
-    if (rawLine.startsWith("+")) {
-      currentHunk.addedLines.push(newLine);
-      newLine += 1;
-    } else if (rawLine.startsWith("-")) {
-      currentHunk.removedLines.push(oldLine);
-      oldLine += 1;
-    } else if (rawLine.startsWith(" ")) {
-      oldLine += 1;
-      newLine += 1;
+    if (line.startsWith("+")) {
+      currentHunk.addedLines.push(newCursor);
+      newCursor += 1;
+    } else if (line.startsWith("-")) {
+      currentHunk.removedLines.push(oldCursor);
+      oldCursor += 1;
+    } else if (line.startsWith(" ") || line === "") {
+      oldCursor += 1;
+      newCursor += 1;
     }
   }
 
@@ -163,9 +168,77 @@ export function parseUnifiedDiffHunks(diffText: string): ParsedDiffFileHunks[] {
     .map(([path, hunks]) => ({ path, hunks }));
 }
 
+export function createModelParseFailureDriftPacket(input: {
+  repositoryId: string;
+  worktreePath: string;
+  baseSha: string;
+  headSha: string;
+  comparisonScope: DriftComparisonScope;
+  activeIntents?: { id: string; title: string }[];
+  file: string;
+  line: number;
+  reason: string;
+}): ContractDriftPacketV1 {
+  const safeLine = Number.isSafeInteger(input.line) && input.line > 0 ? input.line : 1;
+  const finding: ContractDriftFindingV1 = {
+    id: contractDriftFindingId({
+      profileId: "model-validation",
+      invariantId: "MODEL_PARSE_FAILURE",
+      kind: "model-parse-failure",
+      file: input.file,
+      addedLines: [safeLine],
+      offendingSpecifier: "MODEL_PARSE_FAILURE"
+    }),
+    kind: "model-parse-failure",
+    visualLens: "topology",
+    affectedNodes: [],
+    diffAttribution: {
+      file: input.file,
+      addedLines: [safeLine],
+      offendingSpecifier: "MODEL_PARSE_FAILURE"
+    },
+    blastRadius: {
+      upstreamCallers: [],
+      downstreamTargets: []
+    },
+    humanSummary: `Architecture model file ${input.file} failed to parse at line ${safeLine} (${input.reason}).`,
+    agentRepairDirective: {
+      why: `MODEL_PARSE_FAILURE: .archcontext model declaration in ${input.file} line ${safeLine} is malformed (${input.reason}).`,
+      howToFix: `Fix the YAML syntax or schema error in ${input.file} around line ${safeLine} and validate the model.`,
+      verifyCommand: "archctx checkpoint --verify-green --json"
+    },
+    severity: "error"
+  };
+
+  const withoutDigest: Omit<ContractDriftPacketV1, "packetDigest"> = {
+    schemaVersion: CONTRACT_DRIFT_PACKET_SCHEMA_VERSION,
+    repositoryId: input.repositoryId,
+    worktreePath: input.worktreePath,
+    baseSha: input.baseSha,
+    headSha: input.headSha,
+    light: "red",
+    autoExtinguishReady: false,
+    activeIntents: [...(input.activeIntents ?? [])].sort((a, b) => a.id.localeCompare(b.id)),
+    blockers: [finding],
+    advisories: [],
+    provenance: {
+      comparisonScope: input.comparisonScope,
+      projectionFresh: true,
+      filesEvaluated: 0,
+      hunksEvaluated: 0
+    }
+  };
+  return {
+    ...withoutDigest,
+    packetDigest: contractDriftPacketDigest(withoutDigest)
+  };
+}
+
 export function evaluateContractDrift(input: ContractDriftEvaluationInput): ContractDriftPacketV1 {
-  const activeProfiles = input.compiledIntents.activeProfiles;
-  const profileById = new Map(activeProfiles.map((profile) => [profile.id, profile]));
+  const projectionFresh = input.projectionFresh ?? true;
+  const profileById = new Map<string, IntentProfileV1>(
+    input.compiledIntents.activeProfiles.map((profile) => [profile.id, profile])
+  );
   const visibleSet = new Set<string>([
     ...input.allVisiblePaths,
     ...input.changedFiles.filter((file) => file.exists).map((file) => file.path)
@@ -189,476 +262,604 @@ export function evaluateContractDrift(input: ContractDriftEvaluationInput): Cont
   const nodeById = new Map(input.model.nodes.map((node) => [node.id, node]));
   const parents = new Map<string, string | undefined>(input.model.nodes.map((node) => [node.id, node.parent]));
   const kinds = new Map(input.model.nodes.map((node) => [node.id, node.kind]));
-  const layersOrder = input.model.layers ?? [];
+  const baseLayerOrder =
+    input.model.layers && input.model.layers.length > 0
+      ? [...input.model.layers]
+      : ["edge", "routes", "surfaces", "ui", "desktop", "shell", "effects", "application", "domain", "core", "store", "infra"];
 
-  const ownersOf = (path: string): string[] => ownership.byPath.get(path)?.owners ?? [];
-  const capabilityOfNode = (nodeId: string): string | null => {
-    let cur: string | undefined = nodeId;
-    const seen = new Set<string>();
-    while (cur && !seen.has(cur)) {
-      seen.add(cur);
-      if (kinds.get(cur) === "capability") return cur;
-      cur = parents.get(cur);
+  const ownerInfoForPath = (
+    filePath: string
+  ): { nodeId: string | null; capabilityId: string | null; layer: string | null } => {
+    const resolved = ownership.byPath.get(filePath);
+    if (!resolved || resolved.owners.length === 0) {
+      return { nodeId: null, capabilityId: null, layer: inferLayerFromPath(filePath) };
     }
-    return null;
+    const primaryOwner = resolved.owners[0]!;
+    const capabilityId = owningCapability(primaryOwner, parents, kinds);
+    const layer = resolveNodeLayer(primaryOwner, parents, nodeById) ?? inferLayerFromPath(filePath);
+    return { nodeId: primaryOwner, capabilityId, layer };
   };
-  const capabilitiesOfPath = (path: string): string[] =>
-    uniqueSorted(ownersOf(path).map(capabilityOfNode).filter((id): id is string => id !== null));
 
+  // Precompute relation adjacency + flows for blast radius and cycle detection
   const declaredCapabilityPairs = new Set<string>();
-  const declaringKinds = new Set<string>(CAPABILITY_DEPENDENCY_DECLARING_RELATION_KINDS);
-  for (const rel of input.model.relations) {
-    if (!declaringKinds.has(rel.kind)) continue;
-    const fromCap = capabilityOfNode(rel.source);
-    const toCap = capabilityOfNode(rel.target);
-    if (fromCap && toCap) declaredCapabilityPairs.add(`${fromCap}->${toCap}`);
+  const upstreamByNode = new Map<string, Set<string>>();
+  const downstreamByNode = new Map<string, Set<string>>();
+  const relationAdj = new Map<string, Set<string>>();
+  const addEdge = (from: string, to: string) => {
+    let down = downstreamByNode.get(from);
+    if (!down) {
+      down = new Set();
+      downstreamByNode.set(from, down);
+    }
+    down.add(to);
+    let up = upstreamByNode.get(to);
+    if (!up) {
+      up = new Set();
+      upstreamByNode.set(to, up);
+    }
+    up.add(from);
+    let adj = relationAdj.get(from);
+    if (!adj) {
+      adj = new Set();
+      relationAdj.set(from, adj);
+    }
+    adj.add(to);
+  };
+
+  const declaringRelationKinds: ReadonlySet<string> = new Set(CAPABILITY_DEPENDENCY_DECLARING_RELATION_KINDS);
+  for (const relation of input.model.relations) {
+    addEdge(relation.source, relation.target);
+    if (declaringRelationKinds.has(relation.kind)) {
+      const fromCap = owningCapability(relation.source, parents, kinds) ?? relation.source;
+      const toCap = owningCapability(relation.target, parents, kinds) ?? relation.target;
+      declaredCapabilityPairs.add(`${fromCap}\0${toCap}`);
+      addEdge(fromCap, toCap);
+    }
   }
 
-  const entrypointPathsByCapability = new Map<string, Set<string>>();
+  for (const flow of input.model.flows ?? []) {
+    const touchFlow = (nodeId: string) => {
+      let up = upstreamByNode.get(nodeId);
+      if (!up) {
+        up = new Set();
+        upstreamByNode.set(nodeId, up);
+      }
+      up.add(flow.id);
+    };
+    touchFlow(flow.capabilityId);
+    if ("participants" in flow) {
+      for (const participant of flow.participants) {
+        touchFlow(participant.nodeId);
+      }
+    }
+  }
+
+  const blastRadiusFor = (affectedNodes: readonly string[], targetNodeId: string | null): ContractDriftFindingV1["blastRadius"] => {
+    const upstream = new Set<string>();
+    const downstream = new Set<string>();
+    for (const nodeId of affectedNodes) {
+      const cap = owningCapability(nodeId, parents, kinds);
+      for (const candidate of cap ? [nodeId, cap] : [nodeId]) {
+        for (const u of upstreamByNode.get(candidate) ?? []) {
+          if (!affectedNodes.includes(u)) upstream.add(u);
+        }
+        for (const d of downstreamByNode.get(candidate) ?? []) {
+          if (!affectedNodes.includes(d)) downstream.add(d);
+        }
+      }
+    }
+    if (targetNodeId) downstream.add(targetNodeId);
+    return {
+      upstreamCallers: [...upstream].sort(),
+      downstreamTargets: [...downstream].sort()
+    };
+  };
+
+  const entrypointsByCapability = new Map<string, Set<string>>();
   for (const node of input.model.nodes) {
-    const cap = capabilityOfNode(node.id);
-    if (!cap) continue;
     const entrypoints = nativeNodeSource(node)?.entrypoints ?? [];
     if (entrypoints.length === 0) continue;
-    const set = entrypointPathsByCapability.get(cap) ?? new Set<string>();
-    for (const entry of entrypoints) set.add(entry.path);
-    entrypointPathsByCapability.set(cap, set);
+    const capId = owningCapability(node.id, parents, kinds) ?? node.id;
+    let set = entrypointsByCapability.get(capId);
+    if (!set) {
+      set = new Set<string>();
+      entrypointsByCapability.set(capId, set);
+    }
+    for (const ep of entrypoints) set.add(ep.path);
   }
 
-  const itemsById = new Map<string, ContractDriftItemV1>();
-  const pushItem = (item: ContractDriftItemV1) => {
-    if (!itemsById.has(item.driftId)) itemsById.set(item.driftId, item);
+  const findingsById = new Map<string, ContractDriftFindingV1>();
+  let totalHunks = 0;
+
+  const pushFinding = (params: {
+    profile: IntentProfileV1;
+    invariantId: string;
+    severity: IntentSeverity;
+    kind: DriftFindingKind;
+    visualLens: DriftVisualLensKind;
+    affectedNodes: string[];
+    file: string;
+    addedLines: number[];
+    offendingSpecifier: string | null;
+    targetNodeId?: string | null;
+    humanSummary: string;
+    why: string;
+    howToFix: string;
+    verifyCommand?: string;
+  }) => {
+    const sortedAddedLines = [...new Set(params.addedLines.filter((n) => Number.isSafeInteger(n) && n > 0))].sort((a, b) => a - b);
+    const affectedNodes = uniqueSorted(params.affectedNodes);
+    const id = contractDriftFindingId({
+      profileId: params.profile.id,
+      invariantId: params.invariantId,
+      kind: params.kind,
+      file: params.file,
+      addedLines: sortedAddedLines,
+      offendingSpecifier: params.offendingSpecifier
+    });
+    if (findingsById.has(id)) return;
+    findingsById.set(id, {
+      id,
+      kind: params.kind,
+      visualLens: params.visualLens,
+      affectedNodes,
+      diffAttribution: {
+        file: params.file,
+        addedLines: sortedAddedLines,
+        offendingSpecifier: params.offendingSpecifier
+      },
+      blastRadius: blastRadiusFor(affectedNodes, params.targetNodeId ?? null),
+      humanSummary: params.humanSummary,
+      agentRepairDirective: {
+        why: params.why,
+        howToFix: params.howToFix,
+        verifyCommand: params.verifyCommand ?? "archctx checkpoint --verify-green --json"
+      },
+      profileId: params.profile.id,
+      invariantId: params.invariantId,
+      severity: params.severity
+    });
   };
 
-  let hunksEvaluated = 0;
-  const changedPathsSet = new Set<string>([
-    ...input.scope.paths,
-    ...input.changedFiles.map((file) => file.path)
-  ]);
-
   for (const file of input.changedFiles) {
-    hunksEvaluated += file.hunks.length;
+    totalHunks += file.hunks.length;
     if (!file.exists) continue;
-    const fileOwners = ownersOf(file.path);
-    const fileCapabilities = capabilitiesOfPath(file.path);
+    const owner = ownerInfoForPath(file.path);
+    const affected = uniqueSorted([
+      ...(owner.nodeId ? [owner.nodeId] : []),
+      ...(owner.capabilityId ? [owner.capabilityId] : [])
+    ]);
 
-    // 1. forbid_io_in_pure_core
+    const addedLineSet = new Set<number>();
+    for (const hunk of file.hunks) {
+      for (const line of hunk.addedLines) addedLineSet.add(line);
+    }
+    const lineIsTouched = (line: number) => file.hunks.length === 0 || addedLineSet.has(line);
+
+    // 1. Forbidden runtime / telemetry / SQL / native addon imports & mutable singleton exports
     for (const rule of input.compiledIntents.forbiddenImports) {
       const profile = profileById.get(rule.profileId);
       if (!profile) continue;
-      if (!fileMatchesProfileRule(file.path, fileOwners, nodeById, profile, rule.pathGlobs, rule.negativePathGlobs)) {
-        continue;
-      }
-      for (const imp of importsInChangedScope(file, input.scope.comparisonMode)) {
-        if (!matchesForbiddenSpecifier(imp.specifier, rule.specifiers)) continue;
-        const hunk = hunkForLine(file, imp.line);
-        const symbolName = imp.localName ?? imp.importedName ?? enclosingSymbolName(file.declarations, imp.line);
-        const item = buildDriftItem({
+      if (!matchesScope(file.path, rule.pathGlobs, [...rule.negativePathGlobs, ...rule.excludePathGlobs])) continue;
+
+      for (const imp of file.imports) {
+        if (!lineIsTouched(imp.line)) continue;
+        const matchesExact = rule.specifiers.some(
+          (spec) => imp.specifier === spec || imp.specifier.startsWith(`${spec}/`)
+        );
+        const matchesSuffix = rule.specifierSuffixes.some((suffix) => imp.specifier.endsWith(suffix));
+        if (!matchesExact && !matchesSuffix) continue;
+
+        const template = remediationFor(profile, rule.invariantId);
+        pushFinding({
           profile,
           invariantId: rule.invariantId,
-          invariantKind: "forbid_io_in_pure_core",
           severity: rule.severity,
-          affectedNodeIds: fileOwners,
+          kind: "intent-forbidden-runtime-import",
+          visualLens: "topology",
+          affectedNodes: affected,
           file: file.path,
-          lineStart: imp.line,
-          lineEnd: imp.line,
-          hunk,
-          symbol: symbolName ?? undefined,
-          offendingSpecifiers: [imp.specifier],
-          offendingSymbols: symbolName ? [symbolName] : [],
-          changeSummary: `Import of forbidden specifier "${imp.specifier}" at line ${imp.line}`,
-          diagramKind: "ast_relation",
-          diagram: buildIoVisualLens(file.path, imp.line, imp.specifier)
+          addedLines: [imp.line],
+          offendingSpecifier: imp.specifier,
+          humanSummary: `${file.path} line ${imp.line} imported forbidden module "${imp.specifier}". ${template.human.summary}`,
+          why: `Intent profile '${profile.id}' (${rule.invariantId}) forbids importing '${imp.specifier}' inside ${file.path}.`,
+          howToFix: `${template.agent.directive} (Remove '${imp.specifier}' from ${file.path} line ${imp.line}.)`,
+          verifyCommand: template.agent.verificationCommand
         });
-        pushItem(item);
       }
-    }
 
-    // 2. layer_direction + 3. topology constraints
-    const importsToCheck = importsInChangedScope(file, input.scope.comparisonMode);
-    for (const imp of importsToCheck) {
-      const targetPath = resolveTargetPath(file.path, imp.specifier, visibleSet, workspacePackages);
-      if (!targetPath) continue;
-      const targetOwners = ownersOf(targetPath);
-      const targetCapabilities = capabilitiesOfPath(targetPath);
-      const hunk = hunkForLine(file, imp.line);
-      const symbolName = imp.localName ?? imp.importedName ?? enclosingSymbolName(file.declarations, imp.line);
-
-      // 2. layer_direction
-      if (layersOrder.length > 0 && fileOwners.length > 0 && targetOwners.length > 0) {
-        for (const rule of input.compiledIntents.layerRules) {
-          const profile = profileById.get(rule.profileId);
-          if (!profile) continue;
-          if (!fileMatchesProfileRule(file.path, fileOwners, nodeById, profile, rule.pathGlobs, rule.negativePathGlobs)) {
-            continue;
-          }
-          for (const fromOwner of fileOwners) {
-            const fromLayer = nodeById.get(fromOwner)?.layer;
-            if (!fromLayer) continue;
-            const fromRank = layersOrder.indexOf(fromLayer);
-            if (fromRank < 0) continue;
-            for (const toOwner of targetOwners) {
-              const toLayer = nodeById.get(toOwner)?.layer;
-              if (!toLayer) continue;
-              const toRank = layersOrder.indexOf(toLayer);
-              if (toRank < 0 || fromRank <= toRank) continue;
-              pushItem(
-                buildDriftItem({
-                  profile,
-                  invariantId: rule.invariantId,
-                  invariantKind: "layer_direction",
-                  severity: rule.severity,
-                  affectedNodeIds: uniqueSorted([fromOwner, toOwner]),
-                  file: file.path,
-                  lineStart: imp.line,
-                  lineEnd: imp.line,
-                  hunk,
-                  symbol: symbolName ?? undefined,
-                  offendingSpecifiers: [imp.specifier],
-                  offendingSymbols: symbolName ? [symbolName] : [],
-                  changeSummary: `Upward layer dependency ${fromOwner} (${fromLayer}) -> ${toOwner} (${toLayer}) at line ${imp.line}`,
-                  diagramKind: "mermaid_flow",
-                  diagram: buildLayerVisualLens(fromOwner, fromLayer, toOwner, toLayer)
-                })
-              );
-            }
-          }
+      if (rule.forbidMutableSingletonExports) {
+        for (const decl of file.declarations) {
+          if (!decl.isExported || decl.kind !== "variable") continue;
+          const touched =
+            file.hunks.length === 0 ||
+            file.hunks.some((h) => h.addedLines.some((ln) => ln >= decl.startLine && ln <= decl.endLine));
+          if (!touched) continue;
+          const template = remediationFor(profile, rule.invariantId);
+          pushFinding({
+            profile,
+            invariantId: rule.invariantId,
+            severity: rule.severity,
+            kind: "intent-forbidden-runtime-import",
+            visualLens: "topology",
+            affectedNodes: affected,
+            file: file.path,
+            addedLines: [decl.startLine],
+            offendingSpecifier: `export let ${decl.name}`,
+            humanSummary: `${file.path} line ${decl.startLine} exports mutable process-level singleton "${decl.name}". ${template.human.summary}`,
+            why: `Intent profile '${profile.id}' forbids mutable module-scope singleton exports ('export let ${decl.name}') in stateless runtimes.`,
+            howToFix: `Replace mutable exported state '${decl.name}' in ${file.path} with per-request arguments or an injected state port.`,
+            verifyCommand: template.agent.verificationCommand
+          });
         }
       }
 
-      // 3. forbid_cross_capability_internal_import & require_explicit_entrypoint
-      if (fileCapabilities.length > 0 && targetCapabilities.length > 0) {
-        for (const fromCap of fileCapabilities) {
-          for (const toCap of targetCapabilities) {
-            if (fromCap === toCap) continue;
-            const entrypoints = entrypointPathsByCapability.get(toCap);
-            const bypassesDeclaredEntrypoint = entrypoints !== undefined && entrypoints.size > 0 && !entrypoints.has(targetPath);
-            const looksInternal = /(?:^|\/)(?:_?internal|private)\//.test(targetPath);
-            const relationDeclared = declaredCapabilityPairs.has(`${fromCap}->${toCap}`);
+      if (rule.forbidDirectSqlCalls && file.occurrences) {
+        for (const occ of file.occurrences) {
+          if (!lineIsTouched(occ.line)) continue;
+          const isSqlReceiver = occ.receiverName !== null && SQL_RECEIVER_NAMES.has(occ.receiverName.toLowerCase());
+          const isSqlCall = SQL_CALL_NAMES.has(occ.calleeName.toLowerCase());
+          if (!isSqlReceiver || !isSqlCall) continue;
+          const spec = `${occ.receiverName}.${occ.calleeName}`;
+          const template = remediationFor(profile, rule.invariantId);
+          pushFinding({
+            profile,
+            invariantId: rule.invariantId,
+            severity: rule.severity,
+            kind: "intent-forbidden-runtime-import",
+            visualLens: "topology",
+            affectedNodes: affected,
+            file: file.path,
+            addedLines: [occ.line],
+            offendingSpecifier: spec,
+            humanSummary: `${file.path} line ${occ.line} executed direct SQL call "${spec}" inside route/UI layer.`,
+            why: `Intent profile '${profile.id}' forbids direct SQL execution ('${spec}') outside the store layer.`,
+            howToFix: template.agent.directive,
+            verifyCommand: template.agent.verificationCommand
+          });
+        }
+      }
+    }
 
-            for (const rule of input.compiledIntents.topologyConstraints) {
-              const profile = profileById.get(rule.profileId);
-              if (!profile) continue;
-              if (!fileMatchesProfileRule(file.path, fileOwners, nodeById, profile, rule.pathGlobs, rule.negativePathGlobs)) {
-                continue;
-              }
-              if (rule.kind === "forbid_cross_capability_internal_import" && (bypassesDeclaredEntrypoint || looksInternal)) {
-                pushItem(
-                  buildDriftItem({
-                    profile,
-                    invariantId: rule.invariantId,
-                    invariantKind: "forbid_cross_capability_internal_import",
-                    severity: rule.severity,
-                    affectedNodeIds: uniqueSorted([fromCap, toCap]),
-                    file: file.path,
-                    lineStart: imp.line,
-                    lineEnd: imp.line,
-                    hunk,
-                    symbol: symbolName ?? undefined,
-                    offendingSpecifiers: [imp.specifier],
-                    offendingSymbols: symbolName ? [symbolName] : [],
-                    changeSummary: `Cross-capability import from ${fromCap} into internal module ${targetPath} of ${toCap} at line ${imp.line}`,
-                    diagramKind: "mermaid_flow",
-                    diagram: buildCrossCapVisualLens(fromCap, toCap, targetPath, "bypasses entrypoint")
-                  })
-                );
-              }
-              if (
-                rule.kind === "require_explicit_entrypoint" &&
-                (bypassesDeclaredEntrypoint || (rule.requireDeclaredRelation && !relationDeclared))
-              ) {
-                const reason = bypassesDeclaredEntrypoint
-                  ? `bypasses declared entrypoint for ${toCap}`
-                  : `missing declared model relation ${fromCap} -> ${toCap}`;
-                pushItem(
-                  buildDriftItem({
-                    profile,
-                    invariantId: rule.invariantId,
-                    invariantKind: "require_explicit_entrypoint",
-                    severity: rule.severity,
-                    affectedNodeIds: uniqueSorted([fromCap, toCap]),
-                    file: file.path,
-                    lineStart: imp.line,
-                    lineEnd: imp.line,
-                    hunk,
-                    symbol: symbolName ?? undefined,
-                    offendingSpecifiers: [imp.specifier],
-                    offendingSymbols: symbolName ? [symbolName] : [],
-                    changeSummary: `Cross-capability import ${fromCap} -> ${toCap} (${reason}) at line ${imp.line}`,
-                    diagramKind: "mermaid_flow",
-                    diagram: buildCrossCapVisualLens(fromCap, toCap, targetPath, bypassesDeclaredEntrypoint ? "entrypoint bypass" : "undeclared relation")
-                  })
-                );
-              }
-            }
+    // 2. Layer direction & cross-layer cycle detection
+    for (const rule of input.compiledIntents.layerRules) {
+      const profile = profileById.get(rule.profileId);
+      if (!profile) continue;
+      if (!matchesScope(file.path, rule.pathGlobs, rule.negativePathGlobs)) continue;
+      const order = rule.layerOrder ?? baseLayerOrder;
+      const fromRank = owner.layer ? order.indexOf(owner.layer) : -1;
+
+      for (const imp of file.imports) {
+        if (imp.isTypeOnly || !lineIsTouched(imp.line)) continue;
+        const targetPath = resolveTargetPathCached(file.path, imp.specifier, visibleSet, workspacePackages, resolvedTargetsByKey);
+        if (!targetPath) continue;
+        const targetOwner = ownerInfoForPath(targetPath);
+
+        if (fromRank >= 0 && targetOwner.layer) {
+          const toRank = order.indexOf(targetOwner.layer);
+          if (toRank >= 0 && fromRank > toRank) {
+            const template = remediationFor(profile, rule.invariantId);
+            pushFinding({
+              profile,
+              invariantId: rule.invariantId,
+              severity: rule.severity,
+              kind: "layer-direction",
+              visualLens: "layers",
+              affectedNodes: affected,
+              file: file.path,
+              addedLines: [imp.line],
+              offendingSpecifier: imp.specifier,
+              targetNodeId: targetOwner.capabilityId ?? targetOwner.nodeId,
+              humanSummary: `${file.path} (${owner.layer}) line ${imp.line} imported higher layer ${targetOwner.layer} (${targetPath}), violating ${order.join(" -> ")}.`,
+              why: `Layer '${owner.layer}' cannot import '${targetOwner.layer}' under intent '${profile.id}'.`,
+              howToFix: template.agent.directive,
+              verifyCommand: template.agent.verificationCommand
+            });
+          }
+        }
+
+        const fromUnit = owner.capabilityId ?? owner.nodeId;
+        const toUnit = targetOwner.capabilityId ?? targetOwner.nodeId;
+        if (rule.forbidNewCycles && fromUnit && toUnit && fromUnit !== toUnit) {
+          if (canReach(relationAdj, toUnit, fromUnit)) {
+            const template = remediationFor(profile, rule.invariantId);
+            pushFinding({
+              profile,
+              invariantId: rule.invariantId,
+              severity: rule.severity,
+              kind: "new-cycle",
+              visualLens: "topology",
+              affectedNodes: uniqueSorted([...affected, toUnit]),
+              file: file.path,
+              addedLines: [imp.line],
+              offendingSpecifier: imp.specifier,
+              targetNodeId: toUnit,
+              humanSummary: `${file.path} line ${imp.line} created a cross-layer cycle between ${fromUnit} and ${toUnit}.`,
+              why: `Import '${imp.specifier}' closes a dependency cycle ${fromUnit} -> ${toUnit} ->* ${fromUnit}.`,
+              howToFix: template.agent.directive,
+              verifyCommand: template.agent.verificationCommand
+            });
           }
         }
       }
     }
 
-    // 4. require_contract_schema_update
+    // 3. Topology / entrypoint / relation contract breaks
+    for (const rule of input.compiledIntents.topologyConstraints) {
+      const profile = profileById.get(rule.profileId);
+      if (!profile) continue;
+      if (!matchesScope(file.path, rule.pathGlobs, rule.negativePathGlobs)) continue;
+
+      for (const imp of file.imports) {
+        if (imp.isTypeOnly || !lineIsTouched(imp.line)) continue;
+        const targetPath = resolveTargetPathCached(file.path, imp.specifier, visibleSet, workspacePackages, resolvedTargetsByKey);
+        if (!targetPath) continue;
+        const targetOwner = ownerInfoForPath(targetPath);
+        if (!targetOwner.capabilityId || !owner.capabilityId || targetOwner.capabilityId === owner.capabilityId) continue;
+
+        const targetEntrypoints = entrypointsByCapability.get(targetOwner.capabilityId);
+        if (rule.kind === "forbid_cross_capability_internal_import" && targetEntrypoints && !targetEntrypoints.has(targetPath)) {
+          const template = remediationFor(profile, rule.invariantId);
+          pushFinding({
+            profile,
+            invariantId: rule.invariantId,
+            severity: rule.severity,
+            kind: "flow-contract-break",
+            visualLens: "topology",
+            affectedNodes: affected,
+            file: file.path,
+            addedLines: [imp.line],
+            offendingSpecifier: imp.specifier,
+            targetNodeId: targetOwner.capabilityId,
+            humanSummary: `${file.path} line ${imp.line} bypassed ${targetOwner.capabilityId}'s declared entrypoint and imported internal module ${targetPath}.`,
+            why: `Cross-capability import targets internal path '${targetPath}' instead of a declared entrypoint.`,
+            howToFix: template.agent.directive,
+            verifyCommand: template.agent.verificationCommand
+          });
+        } else if (
+          rule.kind === "require_explicit_entrypoint" &&
+          rule.requireDeclaredRelation &&
+          !declaredCapabilityPairs.has(`${owner.capabilityId}\0${targetOwner.capabilityId}`)
+        ) {
+          const template = remediationFor(profile, rule.invariantId);
+          pushFinding({
+            profile,
+            invariantId: rule.invariantId,
+            severity: rule.severity,
+            kind: "flow-contract-break",
+            visualLens: "sequence",
+            affectedNodes: affected,
+            file: file.path,
+            addedLines: [imp.line],
+            offendingSpecifier: imp.specifier,
+            targetNodeId: targetOwner.capabilityId,
+            humanSummary: `${file.path} line ${imp.line} added undeclared dependency from ${owner.capabilityId} to ${targetOwner.capabilityId}.`,
+            why: `Capability relation ${owner.capabilityId} -> ${targetOwner.capabilityId} is not declared in .archcontext/model.`,
+            howToFix: template.agent.directive,
+            verifyCommand: template.agent.verificationCommand
+          });
+        }
+      }
+    }
+
+    // 4. Contract-first schema co-evolution advisories / checks
     for (const rule of input.compiledIntents.contractRules) {
       const profile = profileById.get(rule.profileId);
       if (!profile) continue;
-      if (!rule.surfacePathGlobs.some((glob) => matchesGlob(file.path, glob))) continue;
-      const contractUpdated = [...changedPathsSet].some((changedPath) =>
-        rule.contractPathGlobs.some((glob) => matchesGlob(changedPath, glob))
+      if (!matchesScope(file.path, rule.surfacePathGlobs, [])) continue;
+      const contractChanged = input.changedFiles.some((changed) =>
+        matchesScope(changed.path, rule.contractPathGlobs, [])
       );
-      if (contractUpdated) continue;
-      const exportedDecls = declarationsInChangedScope(file, input.scope.comparisonMode).filter(
-        (decl) => decl.isExported !== false
-      );
-      if (exportedDecls.length === 0) continue;
-      const primary = exportedDecls[0]!;
-      const hunk = hunkForLine(file, primary.startLine);
-      pushItem(
-        buildDriftItem({
-          profile,
-          invariantId: rule.invariantId,
-          invariantKind: "require_contract_schema_update",
-          severity: rule.severity,
-          affectedNodeIds: fileOwners,
-          file: file.path,
-          lineStart: primary.startLine,
-          lineEnd: Math.max(primary.startLine, primary.endLine),
-          hunk,
-          symbol: primary.qualifiedName,
-          offendingSpecifiers: [],
-          offendingSymbols: exportedDecls.map((decl) => decl.qualifiedName),
-          changeSummary: `Exported surface declaration "${primary.qualifiedName}" modified without paired contract/schema update`,
-          diagramKind: "mermaid_flow",
-          diagram: buildContractVisualLens(file.path, primary.startLine, primary.qualifiedName)
-        })
-      );
+      if (contractChanged) continue;
+      const exportedChanges = file.declarations.filter((decl) => {
+        if (!decl.isExported) return false;
+        if (file.hunks.length === 0) return true;
+        return file.hunks.some((h) => h.addedLines.some((ln) => ln >= decl.startLine && ln <= decl.endLine));
+      });
+      if (exportedChanges.length === 0) continue;
+
+      const template = remediationFor(profile, rule.invariantId);
+      const addedLines = exportedChanges.map((d) => d.startLine);
+      pushFinding({
+        profile,
+        invariantId: rule.invariantId,
+        severity: rule.severity,
+        kind: "flow-contract-break",
+        visualLens: "sequence",
+        affectedNodes: affected,
+        file: file.path,
+        addedLines,
+        offendingSpecifier: exportedChanges[0]!.name,
+        humanSummary: `${file.path} modified exported API symbol "${exportedChanges[0]!.name}" without a matching contract/schema update.`,
+        why: `Public export '${exportedChanges[0]!.name}' changed in ${file.path} without updating contract/schema artifacts.`,
+        howToFix: template.agent.directive,
+        verifyCommand: template.agent.verificationCommand
+      });
     }
   }
 
-  const items = [...itemsById.values()].sort(
-    (left, right) =>
-      SEVERITY_ORDER[left.severity] - SEVERITY_ORDER[right.severity] ||
-      left.location.file.localeCompare(right.location.file) ||
-      left.location.lineStart - right.location.lineStart ||
-      left.driftId.localeCompare(right.driftId)
-  );
-  const blocking = items.filter((item) => item.blocking).length;
-  const warning = items.filter((item) => !item.blocking && item.severity === "warning").length;
-  const notice = items.filter((item) => !item.blocking && item.severity === "notice").length;
-  const verdict: DriftVerdict = items.length === 0 ? "clean" : "drift_detected";
-  const light: DriftLight = blocking > 0 ? "red" : items.length > 0 ? "yellow" : "green";
+  // 5. Projection freshness check
+  if (!projectionFresh) {
+    const staleFile = input.staleProjectionPaths?.[0] ?? ".archcontext/manifest.yaml";
+    const id = contractDriftFindingId({
+      profileId: "projection-freshness",
+      invariantId: "projection-stale",
+      kind: "projection-stale",
+      file: staleFile,
+      addedLines: [1],
+      offendingSpecifier: "projection-stale"
+    });
+    if (!findingsById.has(id)) {
+      findingsById.set(id, {
+        id,
+        kind: "projection-stale",
+        visualLens: "topology",
+        affectedNodes: [],
+        diffAttribution: {
+          file: staleFile,
+          addedLines: [1],
+          offendingSpecifier: "projection-stale"
+        },
+        blastRadius: {
+          upstreamCallers: [],
+          downstreamTargets: []
+        },
+        humanSummary: `Committed architecture documentation projections are out of date (${staleFile}).`,
+        agentRepairDirective: {
+          why: "Auto-extinguish requires committed projections to be fresh alongside clean intent checks.",
+          howToFix: "Refresh projections with `archctx projection apply --approved` and re-run verification.",
+          verifyCommand: "archctx checkpoint --verify-green --json"
+        },
+        severity: "error"
+      });
+    }
+  }
 
-  const body: Omit<ContractDriftPacketV1, "packetDigest"> = {
+  const allFindings = [...findingsById.values()].sort((a, b) => a.id.localeCompare(b.id));
+  const blockers = allFindings.filter((item) => item.severity === "error" || item.severity === "critical");
+  const advisories = allFindings.filter((item) => item.severity !== "error" && item.severity !== "critical");
+  const autoExtinguishReady = blockers.length === 0 && projectionFresh;
+  const light: DriftLight = blockers.length > 0 ? "red" : advisories.length > 0 || !projectionFresh ? "yellow" : "green";
+
+  const withoutDigest: Omit<ContractDriftPacketV1, "packetDigest"> = {
     schemaVersion: CONTRACT_DRIFT_PACKET_SCHEMA_VERSION,
-    scope: {
-      kind: input.scope.kind,
-      paths: uniqueSorted(input.scope.paths),
-      baseRef: input.scope.baseRef,
-      comparisonMode: input.scope.comparisonMode
-    },
-    profilesApplied: activeProfiles.map((profile) => profile.id),
-    verdict,
+    repositoryId: input.repositoryId,
+    worktreePath: input.worktreePath,
+    baseSha: input.baseSha,
+    headSha: input.headSha,
     light,
-    summary: {
-      total: items.length,
-      blocking,
-      warning,
-      notice,
+    autoExtinguishReady,
+    activeIntents: [...input.compiledIntents.activeProfiles]
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map((profile) => ({ id: profile.id, title: profile.title })),
+    blockers,
+    advisories,
+    provenance: {
+      comparisonScope: input.comparisonScope,
+      projectionFresh,
       filesEvaluated: input.changedFiles.length,
-      hunksEvaluated
-    },
-    items
-  };
-
-  return {
-    ...body,
-    packetDigest: contractDriftPacketDigest(body)
-  };
-}
-
-function buildDriftItem(input: {
-  profile: IntentProfileV1;
-  invariantId: string;
-  invariantKind: IntentInvariantKind;
-  severity: IntentSeverity;
-  affectedNodeIds: string[];
-  file: string;
-  lineStart: number;
-  lineEnd: number;
-  hunk: DiffHunkAttribution;
-  symbol?: string;
-  offendingSpecifiers: string[];
-  offendingSymbols: string[];
-  changeSummary: string;
-  diagramKind: "mermaid_flow" | "ast_relation";
-  diagram: string;
-}): ContractDriftItemV1 {
-  const invariant = input.profile.invariants.find((entry) => entry.id === input.invariantId)!;
-  const override =
-    input.profile.remediationTemplates.byInvariant?.[input.invariantId] ??
-    input.profile.remediationTemplates.byInvariant?.[input.invariantKind];
-  const agentDirective = (override?.agent?.directive ?? input.profile.remediationTemplates.agent.directive).replaceAll(
-    "<file>",
-    input.file
-  );
-  const verificationCommand = (
-    override?.agent?.verificationCommand ?? input.profile.remediationTemplates.agent.verificationCommand
-  ).replaceAll("<file>", input.file);
-  const humanSummary = override?.human?.summary ?? input.profile.remediationTemplates.human.summary;
-  const humanRationale = override?.human?.rationale ?? input.profile.remediationTemplates.human.rationale;
-  const humanTradeOff = override?.human?.tradeOff ?? input.profile.remediationTemplates.human.tradeOff;
-
-  const specifiers = uniqueSorted(input.offendingSpecifiers);
-  const symbols = uniqueSorted(input.offendingSymbols);
-  const driftId = contractDriftItemId({
-    profileId: input.profile.id,
-    invariantId: input.invariantId,
-    file: input.file,
-    lineStart: input.lineStart,
-    lineEnd: input.lineEnd,
-    offendingSpecifiers: specifiers,
-    offendingSymbols: symbols
-  });
-
-  return {
-    driftId,
-    profileId: input.profile.id,
-    invariantId: input.invariantId,
-    invariantKind: input.invariantKind,
-    severity: input.severity,
-    blocking: input.severity === "error" || input.severity === "critical",
-    affectedNodeIds: uniqueSorted(input.affectedNodeIds),
-    location: {
-      file: input.file,
-      lineStart: input.lineStart,
-      lineEnd: input.lineEnd,
-      hunkHeader: input.hunk.hunkHeader,
-      ...(input.symbol ? { symbol: input.symbol } : {})
-    },
-    diffSlice: {
-      hunkHeader: input.hunk.hunkHeader,
-      addedLines: input.hunk.addedLines,
-      removedLines: input.hunk.removedLines,
-      offendingSpecifiers: specifiers,
-      offendingSymbols: symbols,
-      changeSummary: input.changeSummary
-    },
-    violatedIntent: {
-      profileId: input.profile.id,
-      rule: invariant.id,
-      description: invariant.description
-    },
-    forAgent: {
-      directive: agentDirective,
-      targetPaths: [input.file],
-      verificationCommand
-    },
-    forHuman: {
-      summary: humanSummary,
-      rationale: humanRationale,
-      tradeOff: humanTradeOff
-    },
-    visualLens: {
-      kind: input.diagramKind,
-      diagram: input.diagram
+      hunksEvaluated: totalHunks
     }
   };
+
+  return {
+    ...withoutDigest,
+    packetDigest: contractDriftPacketDigest(withoutDigest)
+  };
 }
 
-function fileMatchesProfileRule(
-  filePath: string,
-  fileOwners: readonly string[],
-  nodeById: ReadonlyMap<string, NativeNode>,
-  profile: IntentProfileV1,
-  pathGlobs: readonly string[],
-  negativePathGlobs: readonly string[]
-): boolean {
-  if (negativePathGlobs.some((glob) => matchesGlob(filePath, glob))) return false;
-  if (pathGlobs.some((glob) => matchesGlob(filePath, glob))) return true;
-  if (profile.appliesTo.layers.length > 0) {
-    for (const owner of fileOwners) {
-      const layer = nodeById.get(owner)?.layer;
-      if (layer && profile.appliesTo.layers.includes(layer)) return true;
+function canReach(adj: ReadonlyMap<string, ReadonlySet<string>>, from: string, target: string): boolean {
+  if (from === target) return true;
+  const visited = new Set<string>([from]);
+  const queue = [from];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    for (const next of adj.get(cur) ?? []) {
+      if (next === target) return true;
+      if (!visited.has(next)) {
+        visited.add(next);
+        queue.push(next);
+      }
     }
   }
   return false;
 }
 
-function importsInChangedScope(
-  file: DriftAnalyzedFile,
-  comparisonMode: "head-to-worktree" | "base-to-worktree" | "changed-paths"
-): readonly DriftImportFact[] {
-  if (file.hunks.length === 0) {
-    // Explicit changed-path inspection or newly untracked file without hunks inspects file AST directly.
-    return comparisonMode === "changed-paths" || file.untracked === true ? file.imports : [];
-  }
-  const addedSet = new Set<number>();
-  for (const hunk of file.hunks) {
-    for (const line of hunk.addedLines) addedSet.add(line);
-  }
-  if (addedSet.size === 0) return [];
-  return file.imports.filter((imp) => addedSet.has(imp.line));
-}
-
-function declarationsInChangedScope(
-  file: DriftAnalyzedFile,
-  comparisonMode: "head-to-worktree" | "base-to-worktree" | "changed-paths"
-): readonly DriftDeclarationFact[] {
-  if (file.hunks.length === 0) {
-    return comparisonMode === "changed-paths" || file.untracked === true ? file.declarations : [];
-  }
-  return file.declarations.filter((decl) =>
-    file.hunks.some((hunk) => hunk.addedLines.some((line) => line >= decl.startLine && line <= Math.max(decl.startLine, decl.endLine)))
-  );
-}
-
-function hunkForLine(file: DriftAnalyzedFile, line: number): DiffHunkAttribution {
-  for (const hunk of file.hunks) {
-    if (hunk.addedLines.includes(line)) return hunk;
-    const end = hunk.newStart + Math.max(0, hunk.newCount - 1);
-    if (line >= hunk.newStart && line <= end) return hunk;
-  }
+function remediationFor(profile: IntentProfileV1, invariantId: string) {
+  const override = profile.remediationTemplates.byInvariant?.[invariantId];
   return {
-    hunkHeader: `@@ -0,0 +${line},1 @@`,
-    oldStart: 0,
-    oldCount: 0,
-    newStart: line,
-    newCount: 1,
-    addedLines: [line],
-    removedLines: []
+    agent: {
+      directive: override?.agent?.directive ?? profile.remediationTemplates.agent.directive,
+      verificationCommand: override?.agent?.verificationCommand ?? profile.remediationTemplates.agent.verificationCommand
+    },
+    human: {
+      summary: override?.human?.summary ?? profile.remediationTemplates.human.summary,
+      rationale: override?.human?.rationale ?? profile.remediationTemplates.human.rationale,
+      tradeOff: override?.human?.tradeOff ?? profile.remediationTemplates.human.tradeOff
+    }
   };
 }
 
-function enclosingSymbolName(declarations: readonly DriftDeclarationFact[], line: number): string | null {
-  let best: DriftDeclarationFact | null = null;
-  for (const decl of declarations) {
-    if (line >= decl.startLine && line <= Math.max(decl.startLine, decl.endLine)) {
-      if (!best || decl.endLine - decl.startLine < best.endLine - best.startLine) best = decl;
-    }
-  }
-  return best?.qualifiedName ?? null;
+function matchesScope(filePath: string, includes: readonly string[], excludes: readonly string[]): boolean {
+  if (excludes.some((glob) => matchesGlob(filePath, glob))) return false;
+  if (includes.length === 0) return true;
+  return includes.some((glob) => matchesGlob(filePath, glob));
 }
 
-function matchesForbiddenSpecifier(specifier: string, forbiddenList: readonly string[]): boolean {
-  const normalized = specifier.startsWith("node:") ? specifier : specifier;
-  const bare = specifier.startsWith("node:") ? specifier.slice("node:".length) : specifier;
-  for (const forbidden of forbiddenList) {
-    const bareForbidden = forbidden.startsWith("node:") ? forbidden.slice("node:".length) : forbidden;
+function owningCapability(
+  nodeId: string,
+  parents: ReadonlyMap<string, string | undefined>,
+  kinds: ReadonlyMap<string, string>
+): string | null {
+  let cursor: string | undefined = nodeId;
+  const seen = new Set<string>();
+  while (cursor && !seen.has(cursor)) {
+    seen.add(cursor);
+    if (kinds.get(cursor) === "capability") return cursor;
+    cursor = parents.get(cursor);
+  }
+  return null;
+}
+
+function resolveNodeLayer(
+  nodeId: string,
+  parents: ReadonlyMap<string, string | undefined>,
+  nodeById: ReadonlyMap<string, NativeNode>
+): string | null {
+  let cursor: string | undefined = nodeId;
+  const seen = new Set<string>();
+  while (cursor && !seen.has(cursor)) {
+    seen.add(cursor);
+    const node = nodeById.get(cursor);
+    if (node?.layer) return node.layer;
+    cursor = parents.get(cursor);
+  }
+  return null;
+}
+
+function inferLayerFromPath(filePath: string): string | null {
+  const parts = filePath.split("/");
+  for (const segment of parts) {
     if (
-      normalized === forbidden ||
-      normalized.startsWith(`${forbidden}/`) ||
-      bare === bareForbidden ||
-      bare.startsWith(`${bareForbidden}/`)
+      segment === "edge" ||
+      segment === "routes" ||
+      segment === "surfaces" ||
+      segment === "ui" ||
+      segment === "desktop" ||
+      segment === "shell" ||
+      segment === "effects" ||
+      segment === "application" ||
+      segment === "domain" ||
+      segment === "core" ||
+      segment === "store" ||
+      segment === "infra"
     ) {
-      return true;
+      return segment;
     }
   }
-  return false;
+  return null;
+}
+
+function resolveTargetPathCached(
+  fromPath: string,
+  specifier: string,
+  visibleSet: Set<string>,
+  workspacePackages: readonly ModuleStatisticsWorkspacePackageV1[],
+  cache: Map<string, string | null>
+): string | null {
+  const key = `${fromPath}\0${specifier}`;
+  const existing = cache.get(key);
+  if (existing !== undefined) return existing;
+  const resolved = resolveTargetPath(fromPath, specifier, visibleSet, workspacePackages);
+  cache.set(key, resolved);
+  return resolved;
 }
 
 function resolveTargetPath(
   fromPath: string,
   specifier: string,
   visibleSet: Set<string>,
-  workspacePackages: ModuleStatisticsWorkspacePackageV1[]
+  workspacePackages: readonly ModuleStatisticsWorkspacePackageV1[]
 ): string | null {
   if (specifier.startsWith(".")) {
     const base = posix.normalize(posix.join(posix.dirname(fromPath), specifier));
@@ -684,52 +885,10 @@ function resolveTargetPath(
     return null;
   }
   if (workspacePackages.length > 0) {
-    return resolveWorkspaceSpecifier(specifier, workspacePackages, visibleSet);
+    const workspaceResolved = resolveWorkspaceSpecifier(specifier, [...workspacePackages], visibleSet);
+    if (workspaceResolved !== null) return workspaceResolved;
   }
   return null;
-}
-
-function buildIoVisualLens(file: string, line: number, specifier: string): string {
-  return [
-    "flowchart LR",
-    `  src["${sanitizeMermaidLabel(`${file}:${line}`)}"] -->|imports forbidden| dep["${sanitizeMermaidLabel(specifier)}"]`
-  ].join("\n");
-}
-
-function buildLayerVisualLens(fromNode: string, fromLayer: string, toNode: string, toLayer: string): string {
-  return [
-    "flowchart LR",
-    `  from["${sanitizeMermaidLabel(`${fromNode} (${fromLayer})`)}"] -->|violates layer_direction| to["${sanitizeMermaidLabel(`${toNode} (${toLayer})`)}"]`
-  ].join("\n");
-}
-
-function buildCrossCapVisualLens(fromCap: string, toCap: string, targetPath: string, reason: string): string {
-  return [
-    "flowchart LR",
-    `  from["${sanitizeMermaidLabel(fromCap)}"] -->|${sanitizeMermaidLabel(`${reason}: ${targetPath}`)}| to["${sanitizeMermaidLabel(toCap)}"]`
-  ].join("\n");
-}
-
-function buildContractVisualLens(file: string, line: number, symbol: string): string {
-  return [
-    "flowchart LR",
-    `  surface["${sanitizeMermaidLabel(`${file}:${line} (${symbol})`)}"] -.->|missing update| contract["contracts / schemas"]`
-  ].join("\n");
-}
-
-function sanitizeMermaidLabel(value: string): string {
-  return value.replace(/["`<>]/g, "'").replace(/[\r\n]+/g, " ").slice(0, 120);
-}
-
-function unquoteGitPath(raw: string): string {
-  if (raw.startsWith('"') && raw.endsWith('"')) {
-    try {
-      return JSON.parse(raw) as string;
-    } catch {
-      return raw.slice(1, -1);
-    }
-  }
-  return raw;
 }
 
 function uniqueSorted(values: readonly string[]): string[] {

@@ -461,34 +461,34 @@ describe("single-source TypeBox schema registry", () => {
     const zeroDigest = `sha256:${"a".repeat(64)}`;
     const validProfile = {
       schemaVersion: "archcontext.intent-profile/v1",
-      id: "archctx.intent.pure-core-isolation",
-      title: "Pure Core Isolation",
-      description: "Keep core pure.",
+      id: "cloudflare-serverless-low-cost",
+      title: "Cloudflare Serverless Low-Cost Stateless",
+      description: "Keep workers stateless without node filesystem/network/process or mutable singletons.",
       sourceKind: "builtin",
       appliesTo: {
-        nodeKinds: ["capability"],
-        layers: ["core"],
-        pathGlobs: ["src/core/**"]
+        nodeKinds: ["capability", "component"],
+        layers: ["edge", "core"],
+        pathGlobs: ["src/workers/**"]
       },
       invariants: [
         {
-          id: "inv.pure-core.forbid-io",
+          id: "inv.cloudflare.forbidden-runtime-imports",
           kind: "forbid_io_in_pure_core",
           severity: "error",
-          title: "Forbid I/O in core",
-          description: "No fs or net imports in core.",
+          title: "Forbid Node runtime imports in edge workers",
+          description: "No fs, net, child_process, or .node native addons.",
           parameters: { forbiddenSpecifiers: ["node:fs"] }
         }
       ],
       remediationTemplates: {
         agent: {
-          directive: "Move I/O behind a port.",
-          verificationCommand: "archctx checkpoint --changed-path <file> --json"
+          directive: "Move I/O behind StoragePort.",
+          verificationCommand: "archctx checkpoint --verify-green --json"
         },
         human: {
-          summary: "Core module imported host I/O.",
-          rationale: "Core must stay deterministic.",
-          tradeOff: "Inject data ports from outer layers."
+          summary: "Edge worker imported Node runtime I/O.",
+          rationale: "Cloudflare Workers cannot run node:fs.",
+          tradeOff: "Inject KV/R2 storage ports."
         }
       }
     } as Json;
@@ -510,68 +510,51 @@ describe("single-source TypeBox schema registry", () => {
 
     const validDriftPacket = {
       schemaVersion: "archcontext.contract-drift-packet/v1",
-      scope: {
-        kind: "changed-paths",
-        paths: ["src/core/bad.ts"],
-        baseRef: null,
-        comparisonMode: "changed-paths"
-      },
-      profilesApplied: ["archctx.intent.pure-core-isolation"],
-      verdict: "drift_detected",
+      repositoryId: "repo.8f3a000011112222",
+      worktreePath: "/tmp/app-wt-feat-pay",
+      baseSha: "a".repeat(40),
+      headSha: "working-tree",
       light: "red",
-      summary: {
-        total: 1,
-        blocking: 1,
-        warning: 0,
-        notice: 0,
+      autoExtinguishReady: false,
+      activeIntents: [
+        {
+          id: "cloudflare-serverless-low-cost",
+          title: "Cloudflare Serverless Low-Cost Stateless"
+        }
+      ],
+      blockers: [
+        {
+          id: `drift_${"1".repeat(16)}`,
+          kind: "intent-forbidden-runtime-import",
+          visualLens: "topology",
+          affectedNodes: ["component.edge.checkout-worker"],
+          diffAttribution: {
+            file: "src/workers/checkout.ts",
+            addedLines: [4, 42],
+            offendingSpecifier: "node:fs"
+          },
+          blastRadius: {
+            upstreamCallers: ["flow.checkout.submit"],
+            downstreamTargets: []
+          },
+          humanSummary: "Checkout worker imported node:fs, breaking Cloudflare Workers deployment.",
+          agentRepairDirective: {
+            why: "Intent profile 'cloudflare-serverless-low-cost' forbids Node filesystem APIs.",
+            howToFix: "Replace direct node:fs reads with StoragePort.",
+            verifyCommand: "archctx checkpoint --verify-green --json"
+          },
+          profileId: "cloudflare-serverless-low-cost",
+          invariantId: "inv.cloudflare.forbidden-runtime-imports",
+          severity: "error"
+        }
+      ],
+      advisories: [],
+      provenance: {
+        comparisonScope: "head-to-worktree",
+        projectionFresh: true,
         filesEvaluated: 1,
         hunksEvaluated: 1
       },
-      items: [
-        {
-          driftId: `drift.${"1".repeat(16)}`,
-          profileId: "archctx.intent.pure-core-isolation",
-          invariantId: "inv.pure-core.forbid-io",
-          invariantKind: "forbid_io_in_pure_core",
-          severity: "error",
-          blocking: true,
-          affectedNodeIds: ["capability.core"],
-          location: {
-            file: "src/core/bad.ts",
-            lineStart: 1,
-            lineEnd: 1,
-            hunkHeader: "@@ -0,0 +1,1 @@",
-            symbol: "readFileSync"
-          },
-          diffSlice: {
-            hunkHeader: "@@ -0,0 +1,1 @@",
-            addedLines: [1],
-            removedLines: [],
-            offendingSpecifiers: ["node:fs"],
-            offendingSymbols: ["readFileSync"],
-            changeSummary: "Import of forbidden specifier \"node:fs\" at line 1"
-          },
-          violatedIntent: {
-            profileId: "archctx.intent.pure-core-isolation",
-            rule: "inv.pure-core.forbid-io",
-            description: "No fs or net imports in core."
-          },
-          forAgent: {
-            directive: "Move I/O behind a port.",
-            targetPaths: ["src/core/bad.ts"],
-            verificationCommand: "archctx checkpoint --changed-path src/core/bad.ts --json"
-          },
-          forHuman: {
-            summary: "Core module imported host I/O.",
-            rationale: "Core must stay deterministic.",
-            tradeOff: "Inject data ports from outer layers."
-          },
-          visualLens: {
-            kind: "ast_relation",
-            diagram: "flowchart LR\n  src[\"src/core/bad.ts:1\"] -->|imports forbidden| dep[\"node:fs\"]"
-          }
-        }
-      ],
       packetDigest: zeroDigest
     } as Json;
 

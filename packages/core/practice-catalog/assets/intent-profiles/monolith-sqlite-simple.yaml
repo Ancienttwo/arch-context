@@ -1,0 +1,76 @@
+schemaVersion: "archcontext.intent-profile/v1"
+id: "monolith-sqlite-simple"
+title: "Monolith SQLite Simple Layered"
+description: "Keep monolith applications cleanly layered as routes -> domain -> store with zero cross-layer cycles or SQL inside UI/route layers."
+sourceKind: "builtin"
+appliesTo:
+  nodeKinds:
+    - "capability"
+    - "component"
+    - "domain"
+  layers:
+    - "routes"
+    - "surfaces"
+    - "ui"
+    - "domain"
+    - "application"
+    - "core"
+    - "store"
+    - "infra"
+  pathGlobs:
+    - "src/**"
+    - "packages/**"
+    - "desktop/**"
+  negativePathGlobs:
+    - "**/*.test.*"
+    - "**/test/**"
+invariants:
+  - id: "inv.monolith-sqlite.layer-direction"
+    kind: "layer_direction"
+    severity: "error"
+    title: "Enforce routes -> domain -> store direction with zero cycles"
+    description: "Dependencies must flow strictly downward from routes/UI to domain to store, with no cross-layer cycles."
+    parameters:
+      layerOrder:
+        - "edge"
+        - "routes"
+        - "surfaces"
+        - "ui"
+        - "application"
+        - "domain"
+        - "core"
+        - "store"
+        - "infra"
+      forbidNewCycles: true
+  - id: "inv.monolith-sqlite.no-sql-in-routes-ui"
+    kind: "forbid_io_in_pure_core"
+    severity: "error"
+    title: "Forbid direct SQL/SQLite database access in UI and route layers"
+    description: "UI and route handlers must call domain services rather than importing SQLite/SQL clients directly."
+    parameters:
+      corePathGlobs:
+        - "src/routes/**"
+        - "src/ui/**"
+        - "src/surfaces/**"
+        - "desktop/**"
+      excludePathGlobs:
+        - "**/*.test.*"
+        - "**/test/**"
+      forbiddenSpecifiers:
+        - "node:sqlite"
+        - "better-sqlite3"
+        - "sqlite3"
+        - "bun:sqlite"
+        - "kysely"
+        - "drizzle-orm"
+        - "pg"
+        - "mysql2"
+      forbidDirectSqlCalls: true
+remediationTemplates:
+  agent:
+    directive: "Move SQL/SQLite queries out of route/UI handlers into the store layer behind a domain service and break any cross-layer cycle."
+    verificationCommand: "archctx checkpoint --verify-green --json"
+  human:
+    summary: "Route/UI layer accessed SQLite directly or introduced a cross-layer cycle violating routes -> domain -> store."
+    rationale: "Keeping SQL in the store layer behind domain boundaries prevents circular imports and tangled handlers."
+    tradeOff: "Expose a typed domain method backed by a store repository module."

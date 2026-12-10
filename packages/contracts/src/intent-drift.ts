@@ -36,17 +36,33 @@ export type IntentInvariantKind = (typeof INTENT_INVARIANT_KINDS)[number];
 export const INTENT_SEVERITIES = ["notice", "warning", "error", "critical"] as const;
 export type IntentSeverity = (typeof INTENT_SEVERITIES)[number];
 
-export const DRIFT_VERDICTS = ["clean", "drift_detected"] as const;
-export type DriftVerdict = (typeof DRIFT_VERDICTS)[number];
-
 export const DRIFT_LIGHTS = ["green", "yellow", "red"] as const;
 export type DriftLight = (typeof DRIFT_LIGHTS)[number];
 
-export const DRIFT_VISUAL_LENS_KINDS = ["mermaid_flow", "ast_relation"] as const;
+export const DRIFT_FINDING_KINDS = [
+  "intent-forbidden-runtime-import",
+  "layer-direction",
+  "new-cycle",
+  "flow-contract-break",
+  "projection-stale",
+  "model-parse-failure"
+] as const;
+export type DriftFindingKind = (typeof DRIFT_FINDING_KINDS)[number];
+
+export const DRIFT_VISUAL_LENS_KINDS = ["topology", "layers", "sequence"] as const;
 export type DriftVisualLensKind = (typeof DRIFT_VISUAL_LENS_KINDS)[number];
 
-export const INTENT_PROFILE_ID_PATTERN = "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)+$";
-export const DRIFT_ID_PATTERN = "^drift\\.[a-f0-9]{16}$";
+export const DRIFT_COMPARISON_SCOPES = [
+  "base-to-worktree",
+  "head-to-worktree",
+  "changed-paths",
+  "repository"
+] as const;
+export type DriftComparisonScope = (typeof DRIFT_COMPARISON_SCOPES)[number];
+
+export const INTENT_PROFILE_ID_PATTERN = "^[a-z][a-z0-9-]*(?:[.-][a-z0-9-]+)*$";
+const IntentProfileIdSchema = Type.String({ pattern: INTENT_PROFILE_ID_PATTERN });
+const DriftFindingIdSchema = Type.String({ pattern: "^drift_[a-f0-9]{16}$" });
 
 export const IntentInvariantSchema = StrictObject({
   id: BoundedStringSchema,
@@ -58,18 +74,7 @@ export const IntentInvariantSchema = StrictObject({
 });
 export type IntentInvariantV1 = Static<typeof IntentInvariantSchema>;
 
-export const IntentAgentTemplateSchema = StrictObject({
-  directive: BoundedStringSchema,
-  verificationCommand: BoundedStringSchema
-});
-
-export const IntentHumanTemplateSchema = StrictObject({
-  summary: BoundedStringSchema,
-  rationale: BoundedStringSchema,
-  tradeOff: BoundedStringSchema
-});
-
-export const IntentRemediationOverrideSchema = StrictObject({
+export const IntentProfileRemediationOverrideSchema = StrictObject({
   agent: Type.Optional(
     StrictObject({
       directive: Type.Optional(BoundedStringSchema),
@@ -85,147 +90,107 @@ export const IntentRemediationOverrideSchema = StrictObject({
   )
 });
 
-export const IntentProfileBodySchema = StrictObject({
-  schemaVersion: Const(INTENT_PROFILE_SCHEMA_VERSION),
-  id: Type.String({ pattern: INTENT_PROFILE_ID_PATTERN }),
-  title: BoundedStringSchema,
-  description: BoundedStringSchema,
-  sourceKind: StringEnum(INTENT_SOURCE_KINDS),
-  appliesTo: StrictObject({
-    nodeKinds: UniqueStringArray(NonEmptyStringSchema),
-    layers: UniqueStringArray(NonEmptyStringSchema),
-    pathGlobs: UniqueStringArray(RepoPathSchema),
-    negativePathGlobs: Type.Optional(UniqueStringArray(RepoPathSchema))
-  }),
-  invariants: Type.Array(IntentInvariantSchema, { minItems: 1 }),
-  remediationTemplates: StrictObject({
-    agent: IntentAgentTemplateSchema,
-    human: IntentHumanTemplateSchema,
-    byInvariant: Type.Optional(RecordOf(IntentRemediationOverrideSchema))
-  })
-});
-
 export const IntentProfileV1Schema = SchemaDocument({
   $id: "https://archcontext.dev/schemas/repo/intent-profile.schema.json",
   title: "IntentProfileV1",
   description: "Declarative architectural intent profile compiled into structural invariants and agent/human guidance.",
-  schema: IntentProfileBodySchema
+  schema: StrictObject({
+    schemaVersion: Const(INTENT_PROFILE_SCHEMA_VERSION),
+    id: IntentProfileIdSchema,
+    title: BoundedStringSchema,
+    description: BoundedStringSchema,
+    sourceKind: StringEnum(INTENT_SOURCE_KINDS),
+    appliesTo: StrictObject({
+      nodeKinds: UniqueStringArray(NonEmptyStringSchema),
+      layers: UniqueStringArray(NonEmptyStringSchema),
+      pathGlobs: UniqueStringArray(RepoPathSchema),
+      negativePathGlobs: Type.Optional(UniqueStringArray(RepoPathSchema))
+    }),
+    invariants: Type.Array(IntentInvariantSchema, { minItems: 1 }),
+    remediationTemplates: StrictObject({
+      agent: StrictObject({
+        directive: BoundedStringSchema,
+        verificationCommand: BoundedStringSchema
+      }),
+      human: StrictObject({
+        summary: BoundedStringSchema,
+        rationale: BoundedStringSchema,
+        tradeOff: BoundedStringSchema
+      }),
+      byInvariant: Type.Optional(RecordOf(IntentProfileRemediationOverrideSchema))
+    })
+  })
 });
 export type IntentProfileV1 = Static<typeof IntentProfileV1Schema>;
 
-export const ContractDriftLocationSchema = StrictObject({
-  file: RepoPathSchema,
-  lineStart: PositiveIntSchema,
-  lineEnd: PositiveIntSchema,
-  hunkHeader: BoundedStringSchema,
-  symbol: Type.Optional(BoundedStringSchema)
+export const ActiveIntentSummarySchema = StrictObject({
+  id: IntentProfileIdSchema,
+  title: BoundedStringSchema
 });
-export type ContractDriftLocationV1 = Static<typeof ContractDriftLocationSchema>;
+export type ActiveIntentSummaryV1 = Static<typeof ActiveIntentSummarySchema>;
 
-export const ContractDriftDiffSliceSchema = StrictObject({
-  hunkHeader: BoundedStringSchema,
-  addedLines: Type.Array(PositiveIntSchema),
-  removedLines: Type.Array(PositiveIntSchema),
-  offendingSpecifiers: UniqueStringArray(BoundedStringSchema),
-  offendingSymbols: UniqueStringArray(BoundedStringSchema),
-  changeSummary: BoundedStringSchema
+export const ContractDriftFindingSchema = StrictObject({
+  id: DriftFindingIdSchema,
+  kind: StringEnum(DRIFT_FINDING_KINDS),
+  visualLens: StringEnum(DRIFT_VISUAL_LENS_KINDS),
+  affectedNodes: UniqueStringArray(NonEmptyStringSchema),
+  diffAttribution: StrictObject({
+    file: RepoPathSchema,
+    addedLines: Type.Array(PositiveIntSchema),
+    offendingSpecifier: NullableType("string", { minLength: 1, maxLength: 1024 })
+  }),
+  blastRadius: StrictObject({
+    upstreamCallers: UniqueStringArray(NonEmptyStringSchema),
+    downstreamTargets: UniqueStringArray(NonEmptyStringSchema)
+  }),
+  humanSummary: BoundedStringSchema,
+  agentRepairDirective: StrictObject({
+    why: BoundedStringSchema,
+    howToFix: BoundedStringSchema,
+    verifyCommand: BoundedStringSchema
+  }),
+  profileId: Type.Optional(IntentProfileIdSchema),
+  invariantId: Type.Optional(BoundedStringSchema),
+  severity: Type.Optional(StringEnum(INTENT_SEVERITIES))
 });
-export type ContractDriftDiffSliceV1 = Static<typeof ContractDriftDiffSliceSchema>;
-
-export const ContractDriftViolatedIntentSchema = StrictObject({
-  profileId: Type.String({ pattern: INTENT_PROFILE_ID_PATTERN }),
-  rule: BoundedStringSchema,
-  description: BoundedStringSchema
-});
-
-export const ContractDriftAgentPayloadSchema = StrictObject({
-  directive: BoundedStringSchema,
-  targetPaths: UniqueStringArray(RepoPathSchema),
-  verificationCommand: BoundedStringSchema
-});
-
-export const ContractDriftHumanPayloadSchema = StrictObject({
-  summary: BoundedStringSchema,
-  rationale: BoundedStringSchema,
-  tradeOff: BoundedStringSchema
-});
-
-export const ContractDriftVisualLensSchema = StrictObject({
-  kind: StringEnum(DRIFT_VISUAL_LENS_KINDS),
-  diagram: Type.String({ minLength: 1, maxLength: 4096 })
-});
-
-export const ContractDriftItemSchema = StrictObject({
-  driftId: Type.String({ pattern: DRIFT_ID_PATTERN }),
-  profileId: Type.String({ pattern: INTENT_PROFILE_ID_PATTERN }),
-  invariantId: BoundedStringSchema,
-  invariantKind: StringEnum(INTENT_INVARIANT_KINDS),
-  severity: StringEnum(INTENT_SEVERITIES),
-  blocking: Type.Boolean(),
-  affectedNodeIds: UniqueStringArray(NonEmptyStringSchema),
-  location: ContractDriftLocationSchema,
-  diffSlice: ContractDriftDiffSliceSchema,
-  violatedIntent: ContractDriftViolatedIntentSchema,
-  forAgent: ContractDriftAgentPayloadSchema,
-  forHuman: ContractDriftHumanPayloadSchema,
-  visualLens: ContractDriftVisualLensSchema
-});
-export type ContractDriftItemV1 = Static<typeof ContractDriftItemSchema>;
-
-export const ContractDriftSummarySchema = StrictObject({
-  total: CountSchema,
-  blocking: CountSchema,
-  warning: CountSchema,
-  notice: CountSchema,
-  filesEvaluated: CountSchema,
-  hunksEvaluated: CountSchema
-});
-
-export const ContractDriftScopeSchema = StrictObject({
-  kind: StringEnum(["changed-paths", "diff", "repository"] as const),
-  paths: UniqueStringArray(RepoPathSchema),
-  baseRef: NullableType("string", { minLength: 1 }),
-  comparisonMode: StringEnum(["head-to-worktree", "base-to-worktree", "changed-paths"] as const)
-});
-
-export const ContractDriftPacketBodySchema = StrictObject({
-  schemaVersion: Const(CONTRACT_DRIFT_PACKET_SCHEMA_VERSION),
-  scope: ContractDriftScopeSchema,
-  profilesApplied: UniqueStringArray(Type.String({ pattern: INTENT_PROFILE_ID_PATTERN })),
-  verdict: StringEnum(DRIFT_VERDICTS),
-  light: StringEnum(DRIFT_LIGHTS),
-  summary: ContractDriftSummarySchema,
-  items: Type.Array(ContractDriftItemSchema),
-  packetDigest: Sha256DigestSchema
-});
+export type ContractDriftFindingV1 = Static<typeof ContractDriftFindingSchema>;
 
 export const ContractDriftPacketV1Schema = SchemaDocument({
   $id: "https://archcontext.dev/schemas/runtime/contract-drift-packet.schema.json",
   title: "ContractDriftPacketV1",
-  description: "Incremental diff-attributed contract drift diagnostic packet with agent/human remediation and Mermaid visual lens.",
-  schema: ContractDriftPacketBodySchema
+  description: "Incremental diff-attributed contract drift diagnostic packet with visual lens, blast radius, and agent/human repair directives.",
+  schema: StrictObject({
+    schemaVersion: Const(CONTRACT_DRIFT_PACKET_SCHEMA_VERSION),
+    repositoryId: NonEmptyStringSchema,
+    worktreePath: NonEmptyStringSchema,
+    baseSha: NonEmptyStringSchema,
+    headSha: NonEmptyStringSchema,
+    light: StringEnum(DRIFT_LIGHTS),
+    autoExtinguishReady: Type.Boolean(),
+    activeIntents: Type.Array(ActiveIntentSummarySchema),
+    blockers: Type.Array(ContractDriftFindingSchema),
+    advisories: Type.Array(ContractDriftFindingSchema),
+    provenance: StrictObject({
+      comparisonScope: StringEnum(DRIFT_COMPARISON_SCOPES),
+      projectionFresh: Type.Boolean(),
+      filesEvaluated: CountSchema,
+      hunksEvaluated: CountSchema
+    }),
+    packetDigest: Sha256DigestSchema
+  })
 });
 export type ContractDriftPacketV1 = Static<typeof ContractDriftPacketV1Schema>;
 
-export function contractDriftItemId(input: {
+export function contractDriftFindingId(parts: {
   profileId: string;
   invariantId: string;
+  kind: DriftFindingKind;
   file: string;
-  lineStart: number;
-  lineEnd: number;
-  offendingSpecifiers: readonly string[];
-  offendingSymbols: readonly string[];
+  addedLines: readonly number[];
+  offendingSpecifier: string | null;
 }): string {
-  const digest = digestJson({
-    profileId: input.profileId,
-    invariantId: input.invariantId,
-    file: input.file,
-    lineStart: input.lineStart,
-    lineEnd: input.lineEnd,
-    offendingSpecifiers: [...input.offendingSpecifiers].sort(),
-    offendingSymbols: [...input.offendingSymbols].sort()
-  } as unknown as Json);
-  return `drift.${digest.slice("sha256:".length, "sha256:".length + 16)}`;
+  const hash = digestJson(parts as unknown as Json).replace(/^sha256:/, "").slice(0, 16);
+  return `drift_${hash}`;
 }
 
 export function contractDriftPacketDigest(packet: Omit<ContractDriftPacketV1, "packetDigest">): string {
@@ -235,34 +200,53 @@ export function contractDriftPacketDigest(packet: Omit<ContractDriftPacketV1, "p
 export function contractDriftPacketIssues(packet: ContractDriftPacketV1): string[] {
   const issues: string[] = [];
   if (packet.schemaVersion !== CONTRACT_DRIFT_PACKET_SCHEMA_VERSION) {
-    issues.push("unsupported schemaVersion");
+    issues.push(`unsupported schemaVersion ${String(packet.schemaVersion)}`);
   }
   const { packetDigest, ...body } = packet;
   if (packetDigest !== contractDriftPacketDigest(body)) {
-    issues.push("packetDigest must bind the packet body");
+    issues.push("packetDigest must bind ContractDriftPacketV1 body");
   }
-  const blocking = packet.items.filter((item) => item.blocking).length;
-  const warning = packet.items.filter((item) => !item.blocking && item.severity === "warning").length;
-  const notice = packet.items.filter((item) => !item.blocking && item.severity === "notice").length;
-  if (packet.summary.total !== packet.items.length || packet.summary.blocking !== blocking || packet.summary.warning !== warning || packet.summary.notice !== notice) {
-    issues.push("summary counts must match items");
-  }
-  const expectedVerdict: DriftVerdict = packet.items.length === 0 ? "clean" : "drift_detected";
-  if (packet.verdict !== expectedVerdict) {
-    issues.push("verdict must reflect item count");
-  }
-  const expectedLight: DriftLight = blocking > 0 ? "red" : packet.items.length > 0 ? "yellow" : "green";
+  const expectedLight: DriftLight =
+    packet.blockers.length > 0 ? "red" : packet.advisories.length > 0 || !packet.provenance.projectionFresh ? "yellow" : "green";
   if (packet.light !== expectedLight) {
-    issues.push("light must reflect blocking and advisory items");
+    issues.push(`light must equal ${expectedLight}, received ${packet.light}`);
   }
-  const seenIds = new Set<string>();
-  for (const item of packet.items) {
-    if (seenIds.has(item.driftId)) issues.push(`duplicate driftId ${item.driftId}`);
-    seenIds.add(item.driftId);
-    const serialized = JSON.stringify({ diffSlice: item.diffSlice, visualLens: item.visualLens, forAgent: item.forAgent, forHuman: item.forHuman });
-    if (serialized.includes("diff --git") || serialized.includes("--- a/") || serialized.includes("+++ b/")) {
-      issues.push(`item ${item.driftId} must not contain raw diff headers`);
+  const expectedAutoExtinguish = packet.blockers.length === 0 && packet.provenance.projectionFresh;
+  if (packet.autoExtinguishReady !== expectedAutoExtinguish) {
+    issues.push(`autoExtinguishReady must equal ${String(expectedAutoExtinguish)}`);
+  }
+  const checkSortedUnique = (label: string, values: readonly string[]) => {
+    for (let index = 1; index < values.length; index += 1) {
+      if (values[index]! <= values[index - 1]!) {
+        issues.push(`${label} must be sorted and unique`);
+        break;
+      }
     }
-  }
+  };
+  checkSortedUnique(
+    "activeIntents",
+    packet.activeIntents.map((intent) => intent.id)
+  );
+  checkSortedUnique(
+    "blockers",
+    packet.blockers.map((item) => item.id)
+  );
+  checkSortedUnique(
+    "advisories",
+    packet.advisories.map((item) => item.id)
+  );
+  const checkFinding = (group: string, item: ContractDriftFindingV1) => {
+    checkSortedUnique(`${group}.${item.id}.affectedNodes`, item.affectedNodes);
+    checkSortedUnique(`${group}.${item.id}.blastRadius.upstreamCallers`, item.blastRadius.upstreamCallers);
+    checkSortedUnique(`${group}.${item.id}.blastRadius.downstreamTargets`, item.blastRadius.downstreamTargets);
+    for (let i = 1; i < item.diffAttribution.addedLines.length; i += 1) {
+      if (item.diffAttribution.addedLines[i]! <= item.diffAttribution.addedLines[i - 1]!) {
+        issues.push(`${group}.${item.id}.diffAttribution.addedLines must be strictly increasing`);
+        break;
+      }
+    }
+  };
+  for (const item of packet.blockers) checkFinding("blockers", item);
+  for (const item of packet.advisories) checkFinding("advisories", item);
   return issues;
 }

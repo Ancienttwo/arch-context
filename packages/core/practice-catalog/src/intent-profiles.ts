@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   FailureError,
@@ -23,6 +23,7 @@ export const BUILTIN_INTENT_PROFILE_ASSETS_DIR = resolve(
   "../assets/intent-profiles"
 );
 export const INTENT_DIRECTORY = ".archcontext/intents" as const;
+export const PRACTICES_OVERLAY_DIRECTORY = ".archcontext/practices" as const;
 
 const PROTECTED_INVARIANT_KINDS = new Set<IntentInvariantKind>([
   "forbid_io_in_pure_core",
@@ -30,7 +31,7 @@ const PROTECTED_INVARIANT_KINDS = new Set<IntentInvariantKind>([
   "forbid_cross_capability_internal_import"
 ]);
 
-const SEVERITY_RANK: Readonly<Record<IntentSeverity, number>> = {
+const SEVERITY_RANK: Record<IntentSeverity, number> = {
   notice: 0,
   warning: 1,
   error: 2,
@@ -38,15 +39,17 @@ const SEVERITY_RANK: Readonly<Record<IntentSeverity, number>> = {
 };
 
 const FORBIDDEN_INTENT_KEYS = new Set([
+  "shell",
   "command",
   "commands",
   "exec",
-  "shell",
   "script",
+  "scripts",
   "network",
-  "http",
-  "https",
   "url",
+  "urls",
+  "endpoint",
+  "endpoints",
   "webhook",
   "hook",
   "hooks",
@@ -65,7 +68,11 @@ export interface CompiledForbiddenImportRule {
   severity: IntentSeverity;
   pathGlobs: string[];
   negativePathGlobs: string[];
+  excludePathGlobs: string[];
   specifiers: string[];
+  specifierSuffixes: string[];
+  forbidMutableSingletonExports: boolean;
+  forbidDirectSqlCalls: boolean;
 }
 
 export interface CompiledLayerRule {
@@ -74,6 +81,8 @@ export interface CompiledLayerRule {
   severity: IntentSeverity;
   pathGlobs: string[];
   negativePathGlobs: string[];
+  layerOrder?: string[];
+  forbidNewCycles: boolean;
 }
 
 export interface CompiledTopologyConstraint {
@@ -84,6 +93,7 @@ export interface CompiledTopologyConstraint {
   pathGlobs: string[];
   negativePathGlobs: string[];
   requireDeclaredRelation: boolean;
+  requireStatelessEntryContract: boolean;
 }
 
 export interface CompiledContractRule {
@@ -111,7 +121,7 @@ export interface CompiledIntentCatalog {
 export class IntentCatalogLoadError extends FailureError {
   constructor(
     code: "AC_SCHEMA_INVALID" | "AC_POLICY_VIOLATION",
-    reasonCode: "intent-profile-unknown" | "intent-profile-invalid" | "intent-override-forbidden",
+    reasonCode: "UNKNOWN_INTENT_PROFILE" | "intent-profile-unknown" | "intent-profile-invalid" | "intent-override-forbidden",
     details: Record<string, Json> = {}
   ) {
     super(code, reasonCode, details);
@@ -120,8 +130,9 @@ export class IntentCatalogLoadError extends FailureError {
 }
 
 /**
- * Returns true when the repository explicitly configures `intent` in `.archcontext/manifest.yaml`
- * or provides custom profile declarations under `.archcontext/intents/`.
+ * Returns true when the repository explicitly configures `intent` in `.archcontext/manifest.yaml`,
+ * provides custom profile declarations under `.archcontext/intents/`, or provides intent overlays
+ * under `.archcontext/practices/`.
  */
 export function hasIntentConfiguration(root: string): boolean {
   const intentsDir = resolve(root, INTENT_DIRECTORY);
@@ -130,6 +141,26 @@ export function hasIntentConfiguration(root: string): boolean {
       const stat = lstatSync(intentsDir);
       if (stat.isDirectory() && readdirSync(intentsDir).some((name) => /\.(ya?ml|json)$/.test(name))) {
         return true;
+      }
+    } catch {
+      return true;
+    }
+  }
+  const practicesDir = resolve(root, PRACTICES_OVERLAY_DIRECTORY);
+  if (existsSync(practicesDir)) {
+    try {
+      const stat = lstatSync(practicesDir);
+      if (stat.isDirectory()) {
+        for (const name of readdirSync(practicesDir)) {
+          if (!/\.(ya?ml|json)$/.test(name)) continue;
+          const fullPath = resolve(practicesDir, name);
+          try {
+            const parsed = parseJsonOrStableYaml(readFileSync(fullPath, "utf8"), `${PRACTICES_OVERLAY_DIRECTORY}/${name}`);
+            if (isIntentOverlayRecord(parsed)) return true;
+          } catch {
+            // Let compileIntentProfiles report any broken overlay cleanly.
+          }
+        }
       }
     } catch {
       return true;
@@ -180,38 +211,63 @@ export function compileIntentProfiles(
 ): CompiledIntentCatalog {
   const repoRoot = resolve(root);
   const builtin = [...readCachedBuiltinIntentProfiles(options.builtInDir)];
-  const repoProfiles = options.includeRepoIntents === false ? [] : loadRepoIntentProfiles(repoRoot, builtin);
+  const builtinIds = new Set(builtin.map((profile) => profile.id));
+  const repoCustom = options.includeRepoIntents === false
+    ? { profiles: [], overlays: new Map<string, Json>() }
+    : loadRepoIntentAndOverlayFiles(repoRoot, builtinIds);
+
   const allById = new Map<string, IntentProfileV1>();
   for (const profile of builtin) allById.set(profile.id, profile);
-  for (const profile of repoProfiles) allById.set(profile.id, profile);
+  for (const profile of repoCustom.profiles) allById.set(profile.id, profile);
 
   const manifestIntent = readManifestIntentConfig(repoRoot);
-  const configured = manifestIntent.present || repoProfiles.length > 0;
+  const configured = manifestIntent.present || repoCustom.profiles.length > 0 || repoCustom.overlays.size > 0;
+  const validProfileIds = [...allById.keys()].sort((a, b) => a.localeCompare(b));
 
   let selectedIds: string[];
   if (manifestIntent.profiles !== undefined) {
     selectedIds = [...new Set(manifestIntent.profiles)];
     for (const id of selectedIds) {
       if (!allById.has(id)) {
-        throw new IntentCatalogLoadError("AC_SCHEMA_INVALID", "intent-profile-unknown", { profileId: id });
+        throw new IntentCatalogLoadError("AC_SCHEMA_INVALID", "UNKNOWN_INTENT_PROFILE", {
+          profileId: id,
+          validProfiles: validProfileIds.slice(0, 8)
+        });
       }
     }
-  } else if (repoProfiles.length > 0) {
-    selectedIds = repoProfiles.map((profile) => profile.id);
+  } else if (repoCustom.profiles.length > 0) {
+    selectedIds = repoCustom.profiles.map((profile) => profile.id);
   } else {
     selectedIds = [];
   }
 
-  const overrides = manifestIntent.overrides ?? {};
-  for (const overrideProfileId of Object.keys(overrides)) {
+  const combinedOverrides: Record<string, Json> = { ...(manifestIntent.overrides ?? {}) };
+  for (const [profileId, overlayPatch] of repoCustom.overlays) {
+    if (!allById.has(profileId)) {
+      throw new IntentCatalogLoadError("AC_SCHEMA_INVALID", "UNKNOWN_INTENT_PROFILE", {
+        profileId,
+        validProfiles: validProfileIds.slice(0, 8)
+      });
+    }
+    if (combinedOverrides[profileId] === undefined) {
+      combinedOverrides[profileId] = overlayPatch;
+    } else {
+      combinedOverrides[profileId] = mergeOverrideRecords(combinedOverrides[profileId], overlayPatch, profileId);
+    }
+  }
+
+  for (const overrideProfileId of Object.keys(combinedOverrides)) {
     if (!allById.has(overrideProfileId)) {
-      throw new IntentCatalogLoadError("AC_SCHEMA_INVALID", "intent-profile-unknown", { profileId: overrideProfileId });
+      throw new IntentCatalogLoadError("AC_SCHEMA_INVALID", "UNKNOWN_INTENT_PROFILE", {
+        profileId: overrideProfileId,
+        validProfiles: validProfileIds.slice(0, 8)
+      });
     }
   }
 
   const activeProfiles = selectedIds
     .sort((left, right) => left.localeCompare(right))
-    .map((id) => applyProfileOverride(allById.get(id)!, overrides[id]));
+    .map((id) => applyProfileOverride(allById.get(id)!, combinedOverrides[id]));
 
   const forbiddenImports: CompiledForbiddenImportRule[] = [];
   const layerRules: CompiledLayerRule[] = [];
@@ -226,22 +282,33 @@ export function compileIntentProfiles(
       const params = isJsonRecord(invariant.parameters) ? invariant.parameters : {};
       if (invariant.kind === "forbid_io_in_pure_core") {
         const coreGlobs = stringArrayParam(params.corePathGlobs) ?? pathGlobs;
+        const excludePathGlobs = stringArrayParam(params.excludePathGlobs) ?? [];
         const specifiers = stringArrayParam(params.forbiddenSpecifiers) ?? [];
+        const specifierSuffixes = stringArrayParam(params.forbiddenSpecifierSuffixes) ?? [];
         forbiddenImports.push({
           profileId: profile.id,
           invariantId: invariant.id,
           severity: invariant.severity,
           pathGlobs: coreGlobs,
           negativePathGlobs,
-          specifiers
+          excludePathGlobs,
+          specifiers,
+          specifierSuffixes,
+          forbidMutableSingletonExports: params.forbidMutableSingletonExports === true,
+          forbidDirectSqlCalls: params.forbidDirectSqlCalls === true
         });
       } else if (invariant.kind === "layer_direction") {
+        const layerOrder = Array.isArray(params.layerOrder) && params.layerOrder.every((v) => typeof v === "string" && v.trim() !== "")
+          ? [...(params.layerOrder as string[])]
+          : undefined;
         layerRules.push({
           profileId: profile.id,
           invariantId: invariant.id,
           severity: invariant.severity,
           pathGlobs,
-          negativePathGlobs
+          negativePathGlobs,
+          ...(layerOrder ? { layerOrder } : {}),
+          forbidNewCycles: params.forbidNewCycles === true
         });
       } else if (
         invariant.kind === "forbid_cross_capability_internal_import" ||
@@ -254,7 +321,8 @@ export function compileIntentProfiles(
           severity: invariant.severity,
           pathGlobs,
           negativePathGlobs,
-          requireDeclaredRelation: params.requireDeclaredRelation === true
+          requireDeclaredRelation: params.requireDeclaredRelation === true || params.requireExplicitRelations === true,
+          requireStatelessEntryContract: params.requireStatelessEntryContract === true
         });
       } else if (invariant.kind === "require_contract_schema_update") {
         contractRules.push({
@@ -275,7 +343,7 @@ export function compileIntentProfiles(
     schemaVersion: "archcontext.compiled-intent-catalog/v1" as const,
     configured,
     availableBuiltinProfiles: builtin,
-    repoProfiles,
+    repoProfiles: repoCustom.profiles,
     activeProfiles,
     forbiddenImports,
     layerRules,
@@ -289,30 +357,104 @@ export function compileIntentProfiles(
   };
 }
 
-function loadRepoIntentProfiles(root: string, builtin: readonly IntentProfileV1[]): IntentProfileV1[] {
-  const intentsDir = resolve(root, INTENT_DIRECTORY);
-  if (!existsSync(intentsDir)) return [];
-  const stat = lstatSync(intentsDir);
-  if (stat.isSymbolicLink() || !stat.isDirectory()) {
-    throw new IntentCatalogLoadError("AC_SCHEMA_INVALID", "intent-profile-invalid", { path: INTENT_DIRECTORY });
-  }
-  const builtinIds = new Set(builtin.map((profile) => profile.id));
-  const files = listSafeYamlFiles(intentsDir, root);
+function isIntentOverlayRecord(parsed: unknown): boolean {
+  if (!isJsonRecord(parsed)) return false;
+  if (parsed.schemaVersion === INTENT_PROFILE_SCHEMA_VERSION) return true;
+  if (parsed.schemaVersion === "archcontext.intent-overlay/v1") return true;
+  if (parsed.intentOverrides !== undefined || parsed.intent !== undefined) return true;
+  return false;
+}
+
+function loadRepoIntentAndOverlayFiles(
+  root: string,
+  builtinIds: ReadonlySet<string>
+): { profiles: IntentProfileV1[]; overlays: Map<string, Json> } {
   const profiles: IntentProfileV1[] = [];
   const seenIds = new Set<string>();
-  for (const fullPath of files) {
-    const relPath = relative(root, fullPath).split(sep).join("/");
-    const parsed = parseProfileFile(fullPath, relPath);
-    if (parsed.sourceKind !== "repo-custom") {
-      throw new IntentCatalogLoadError("AC_SCHEMA_INVALID", "intent-profile-invalid", { path: relPath });
+  const overlays = new Map<string, Json>();
+
+  const intentsDir = resolve(root, INTENT_DIRECTORY);
+  if (existsSync(intentsDir)) {
+    const stat = lstatSync(intentsDir);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      throw new IntentCatalogLoadError("AC_SCHEMA_INVALID", "intent-profile-invalid", { path: INTENT_DIRECTORY });
     }
-    if (builtinIds.has(parsed.id) || seenIds.has(parsed.id)) {
-      throw new IntentCatalogLoadError("AC_SCHEMA_INVALID", "intent-profile-invalid", { path: relPath });
+    const files = listSafeYamlFiles(intentsDir, root);
+    for (const fullPath of files) {
+      const relPath = relative(root, fullPath).split(sep).join("/");
+      const parsed = parseProfileFile(fullPath, relPath);
+      if (parsed.sourceKind !== "repo-custom") {
+        throw new IntentCatalogLoadError("AC_SCHEMA_INVALID", "intent-profile-invalid", { path: relPath });
+      }
+      if (builtinIds.has(parsed.id) || seenIds.has(parsed.id)) {
+        throw new IntentCatalogLoadError("AC_SCHEMA_INVALID", "intent-profile-invalid", { path: relPath });
+      }
+      seenIds.add(parsed.id);
+      profiles.push(parsed);
     }
-    seenIds.add(parsed.id);
-    profiles.push(parsed);
   }
-  return profiles.sort((left, right) => left.id.localeCompare(right.id));
+
+  const practicesDir = resolve(root, PRACTICES_OVERLAY_DIRECTORY);
+  if (existsSync(practicesDir)) {
+    const stat = lstatSync(practicesDir);
+    if (!stat.isSymbolicLink() && stat.isDirectory()) {
+      const practiceFiles = listSafeYamlFilesAllowingEmpty(practicesDir, root);
+      for (const fullPath of practiceFiles) {
+        const relPath = relative(root, fullPath).split(sep).join("/");
+        let raw: Json;
+        try {
+          raw = parseJsonOrStableYaml(readFileSync(fullPath, "utf8"), relPath);
+        } catch {
+          continue;
+        }
+        if (!isIntentOverlayRecord(raw)) continue;
+        if (containsForbiddenIntentKey(raw)) {
+          throw new IntentCatalogLoadError("AC_POLICY_VIOLATION", "intent-override-forbidden", {
+            profileId: isJsonRecord(raw) && typeof raw.id === "string" ? raw.id : "practices-overlay"
+          });
+        }
+        if (isJsonRecord(raw) && raw.schemaVersion === INTENT_PROFILE_SCHEMA_VERSION) {
+          const parsed = parseProfileFile(fullPath, relPath);
+          if (builtinIds.has(parsed.id)) {
+            throw new IntentCatalogLoadError("AC_POLICY_VIOLATION", "intent-override-forbidden", { profileId: parsed.id });
+          }
+          if (parsed.sourceKind !== "repo-custom" || seenIds.has(parsed.id)) {
+            throw new IntentCatalogLoadError("AC_SCHEMA_INVALID", "intent-profile-invalid", { path: relPath });
+          }
+          seenIds.add(parsed.id);
+          profiles.push(parsed);
+          continue;
+        }
+        if (isJsonRecord(raw) && isJsonRecord(raw.intentOverrides)) {
+          for (const [profileId, patch] of Object.entries(raw.intentOverrides)) {
+            overlays.set(profileId, patch);
+          }
+          continue;
+        }
+        if (isJsonRecord(raw) && isJsonRecord(raw.intent) && isJsonRecord(raw.intent.overrides)) {
+          for (const [profileId, patch] of Object.entries(raw.intent.overrides)) {
+            overlays.set(profileId, patch);
+          }
+          continue;
+        }
+        throw new IntentCatalogLoadError("AC_POLICY_VIOLATION", "intent-override-forbidden", {
+          profileId: "practices-overlay"
+        });
+      }
+    }
+  }
+
+  return {
+    profiles: profiles.sort((left, right) => left.id.localeCompare(right.id)),
+    overlays
+  };
+}
+
+function mergeOverrideRecords(base: Json, extra: Json, profileId: string): Json {
+  if (!isJsonRecord(base) || !isJsonRecord(extra)) {
+    throw new IntentCatalogLoadError("AC_POLICY_VIOLATION", "intent-override-forbidden", { profileId });
+  }
+  return { ...base, ...extra };
 }
 
 function parseProfileFile(fullPath: string, displayPath: string): IntentProfileV1 {
@@ -405,7 +547,7 @@ function applyProfileOverride(base: IntentProfileV1, rawOverride: Json | undefin
   let appliesTo = base.appliesTo;
   if (rawOverride.appliesTo !== undefined) {
     if (!isJsonRecord(rawOverride.appliesTo)) {
-      throw new IntentCatalogLoadError("AC_SCHEMA_INVALID", "intent-profile-invalid", { profileId: base.id } as any);
+      throw new IntentCatalogLoadError("AC_SCHEMA_INVALID", "intent-profile-invalid", { path: ".archcontext/manifest.yaml" });
     }
     appliesTo = {
       nodeKinds: stringArrayParam(rawOverride.appliesTo.nodeKinds) ?? base.appliesTo.nodeKinds,
@@ -456,6 +598,9 @@ function applyProfileOverride(base: IntentProfileV1, rawOverride: Json | undefin
         }
         const mergedParams: Record<string, Json> = { ...(target.parameters ?? {}) };
         for (const [paramKey, paramVal] of Object.entries(patch.parameters)) {
+          if (paramKey === "excludePathGlobs" || paramKey === "forbidMutableSingletonExports" || paramKey === "forbidNewCycles" || paramKey === "forbidDirectSqlCalls") {
+            throw new IntentCatalogLoadError("AC_POLICY_VIOLATION", "intent-override-forbidden", { profileId: base.id });
+          }
           const baseArr = stringArrayParam(mergedParams[paramKey]);
           const extraArr = stringArrayParam(paramVal);
           if (baseArr && extraArr) {
@@ -507,6 +652,15 @@ function listSafeYamlFiles(dir: string, allowedRoot: string): string[] {
   };
   walk(dir);
   return out.sort();
+}
+
+function listSafeYamlFilesAllowingEmpty(dir: string, allowedRoot: string): string[] {
+  try {
+    return listSafeYamlFiles(dir, allowedRoot);
+  } catch (error) {
+    if (error instanceof IntentCatalogLoadError) throw error;
+    return [];
+  }
 }
 
 function safeRealpath(target: string): string {

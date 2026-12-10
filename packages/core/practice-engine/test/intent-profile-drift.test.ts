@@ -12,6 +12,7 @@ import {
   type ArchitectureDebtDeltaReportV1,
   type ArchitectureDebtReportV1,
   type CodeFactsPort,
+  type ContractDriftPacketV1,
   type Json
 } from "@archcontext/contracts";
 import {
@@ -20,7 +21,11 @@ import {
   loadBuiltinIntentProfiles
 } from "@archcontext/core/practice-catalog";
 import { compileTaskContext } from "@archcontext/core/context-compiler";
-import { evaluateContractDrift, parseUnifiedDiffHunks } from "../src/index";
+import {
+  createModelParseFailureDriftPacket,
+  evaluateContractDrift,
+  parseUnifiedDiffHunks
+} from "../src/index";
 import { publishedSchemaIssues, publishedSchemaResolver } from "../../../contracts/test/published-schemas";
 import { preloadCodeFactsGrammars } from "../../../local-runtime/code-facts-extractor/src/index";
 import { YamlModelStore, initializeArchContextModel } from "../../../local-runtime/model-store-yaml/src/index";
@@ -69,7 +74,7 @@ function setupIntentRepoFixture(profiles: string[], extraManifest: Record<string
     model: {
       layout: "split",
       root: ".archcontext/model",
-      layers: ["surfaces", "application", "core"]
+      layers: ["edge", "routes", "surfaces", "ui", "application", "domain", "core", "store"]
     },
     content: {
       decisions: "docs/adr",
@@ -91,6 +96,29 @@ function setupIntentRepoFixture(profiles: string[], extraManifest: Record<string
   writeRepoFile(root, ".archcontext/manifest.yaml", manifestYaml);
   writeRepoFile(
     root,
+    ".archcontext/model/nodes/capability.workers.yaml",
+    stableYaml({
+      schemaVersion: "archcontext.node/v2",
+      id: "capability.workers",
+      kind: "capability",
+      name: "Checkout Workers",
+      status: "active",
+      layer: "edge",
+      summary: "Stateless Cloudflare edge checkout worker.",
+      source: {
+        include: ["src/workers/**"],
+        entrypoints: [
+          {
+            id: "entrypoint.checkout-worker",
+            path: "src/workers/index.ts",
+            symbols: [{ name: "handleCheckout", sinks: [{ id: "sink.workers", path: "src/workers/index.ts", symbol: "handleCheckout" }] }]
+          }
+        ]
+      }
+    })
+  );
+  writeRepoFile(
+    root,
     ".archcontext/model/nodes/capability.core.yaml",
     stableYaml({
       schemaVersion: "archcontext.node/v2",
@@ -102,49 +130,43 @@ function setupIntentRepoFixture(profiles: string[], extraManifest: Record<string
       summary: "Pure domain core.",
       source: {
         include: ["src/core/**"],
-        entrypoints: [{ id: "entrypoint.core", path: "src/core/index.ts", symbols: [{ name: "pureAdd", sinks: [{ id: "sink.core", path: "src/core/index.ts", symbol: "pureAdd" }] }] }]
+        entrypoints: [
+          {
+            id: "entrypoint.core",
+            path: "src/core/index.ts",
+            symbols: [{ name: "pureAdd", sinks: [{ id: "sink.core", path: "src/core/index.ts", symbol: "pureAdd" }] }]
+          }
+        ]
       }
     })
   );
   writeRepoFile(
     root,
-    ".archcontext/model/nodes/capability.surfaces.yaml",
+    ".archcontext/model/nodes/capability.store.yaml",
     stableYaml({
       schemaVersion: "archcontext.node/v2",
-      id: "capability.surfaces",
+      id: "capability.store",
       kind: "capability",
-      name: "Surfaces",
+      name: "Store",
       status: "active",
-      layer: "surfaces",
-      summary: "API surfaces.",
+      layer: "store",
+      summary: "Persistence adapter.",
       source: {
-        include: ["src/api/**"],
-        entrypoints: [{ id: "entrypoint.surfaces", path: "src/api/index.ts", symbols: [{ name: "health", sinks: [{ id: "sink.surfaces", path: "src/api/index.ts", symbol: "health" }] }] }]
-      }
-    })
-  );
-  writeRepoFile(
-    root,
-    ".archcontext/model/nodes/capability.billing.yaml",
-    stableYaml({
-      schemaVersion: "archcontext.node/v2",
-      id: "capability.billing",
-      kind: "capability",
-      name: "Billing",
-      status: "active",
-      layer: "application",
-      summary: "Billing capability.",
-      source: {
-        include: ["src/billing/**"],
-        entrypoints: [{ id: "entrypoint.billing", path: "src/billing/index.ts", symbols: [{ name: "charge", sinks: [{ id: "sink.billing", path: "src/billing/index.ts", symbol: "charge" }] }] }]
+        include: ["src/store/**"],
+        entrypoints: [
+          {
+            id: "entrypoint.store",
+            path: "src/store/index.ts",
+            symbols: [{ name: "saveRow", sinks: [{ id: "sink.store", path: "src/store/index.ts", symbol: "saveRow" }] }]
+          }
+        ]
       }
     })
   );
 
+  writeRepoFile(root, "src/workers/index.ts", "export function handleCheckout(): string { return 'ok'; }\n");
   writeRepoFile(root, "src/core/index.ts", "export function pureAdd(a: number, b: number): number { return a + b; }\n");
-  writeRepoFile(root, "src/api/index.ts", "export function health(): string { return 'ok'; }\n");
-  writeRepoFile(root, "src/billing/index.ts", "export function charge(): number { return 1; }\n");
-  writeRepoFile(root, "src/billing/internal.ts", "export function secretTax(): number { return 2; }\n");
+  writeRepoFile(root, "src/store/index.ts", "export function saveRow(): void {}\n");
 
   git(root, "add", "-A");
   git(root, "commit", "-qm", "baseline clean architecture");
@@ -156,14 +178,14 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
     await preloadCodeFactsGrammars(["typescript", "javascript"]);
   });
 
-  test("loads and validates all 4 built-in IntentProfile YAML assets", () => {
+  test("loads and validates all 4 built-in PRD IntentProfile YAML assets", () => {
     const resolveSchema = publishedSchemaResolver();
     const builtin = loadBuiltinIntentProfiles();
     expect(builtin.map((profile) => profile.id)).toEqual([
-      "archctx.intent.api-contract-first",
-      "archctx.intent.no-implicit-cross-capability",
-      "archctx.intent.pure-core-isolation",
-      "archctx.intent.strict-domain-boundary"
+      "cloudflare-serverless-low-cost",
+      "local-first-desktop",
+      "monolith-sqlite-simple",
+      "vercel-edge-stateless"
     ]);
     for (const profile of builtin) {
       expect(profile.sourceKind).toBe("builtin");
@@ -178,9 +200,9 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
     }
   });
 
-  test("compiles manifest.yaml#intent + .archcontext/intents/*.yaml and fails closed on unknown or unsafe overrides", () => {
+  test("compiles manifest.yaml#intent, custom intents, and rejects unknown IDs & security-relaxing .archcontext/practices overlays", () => {
     const root = setupIntentRepoFixture([
-      "archctx.intent.pure-core-isolation",
+      "cloudflare-serverless-low-cost",
       "repo.intent.custom-worker"
     ]);
     writeRepoFile(
@@ -194,29 +216,29 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
         sourceKind: "repo-custom",
         appliesTo: {
           nodeKinds: ["capability"],
-          layers: ["core"],
-          pathGlobs: ["src/core/**"]
+          layers: ["edge", "core"],
+          pathGlobs: ["src/workers/**"]
         },
         invariants: [
           {
             id: "inv.custom-worker.no-sqlite",
             kind: "forbid_io_in_pure_core",
             severity: "error",
-            title: "Forbid sqlite in core",
-            description: "Core cannot import node:sqlite.",
+            title: "Forbid sqlite in worker",
+            description: "Worker cannot import node:sqlite.",
             parameters: {
-              corePathGlobs: ["src/core/**"],
+              corePathGlobs: ["src/workers/**"],
               forbiddenSpecifiers: ["node:sqlite"]
             }
           }
         ],
         remediationTemplates: {
           agent: {
-            directive: "Delegate persistence to repository port.",
-            verificationCommand: "archctx checkpoint --changed-path <file> --json"
+            directive: "Delegate persistence to D1/R2 port.",
+            verificationCommand: "archctx checkpoint --verify-green --json"
           },
           human: {
-            summary: "Worker/core imported sqlite directly.",
+            summary: "Worker imported sqlite directly.",
             rationale: "Keep persistence behind store ports.",
             tradeOff: "Requires injecting store adapter."
           }
@@ -227,27 +249,36 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
     const compiled = compileIntentProfiles(root);
     expect(compiled.configured).toBe(true);
     expect(compiled.activeProfiles.map((p) => p.id)).toEqual([
-      "archctx.intent.pure-core-isolation",
+      "cloudflare-serverless-low-cost",
       "repo.intent.custom-worker"
     ]);
     expect(compiled.forbiddenImports.some((rule) => rule.specifiers.includes("node:sqlite"))).toBe(true);
     expect(compiled.prepareGuidanceBullets.length).toBeGreaterThanOrEqual(2);
 
-    // Unknown profile ID fails closed
-    const unknownRoot = setupIntentRepoFixture(["archctx.intent.does-not-exist"]);
+    // Unknown profile ID fails closed with UNKNOWN_INTENT_PROFILE and validProfiles list
+    const unknownRoot = setupIntentRepoFixture(["not-a-real-profile"]);
     expect(() => compileIntentProfiles(unknownRoot)).toThrow(IntentCatalogLoadError);
     try {
       compileIntentProfiles(unknownRoot);
     } catch (error) {
-      expect((error as IntentCatalogLoadError).reasonCode).toBe("intent-profile-unknown");
+      const err = error as IntentCatalogLoadError;
+      expect(err.reasonCode).toBe("UNKNOWN_INTENT_PROFILE");
+      expect(err.details.profileId).toBe("not-a-real-profile");
+      expect(err.details.validProfiles).toEqual([
+        "cloudflare-serverless-low-cost",
+        "local-first-desktop",
+        "monolith-sqlite-simple",
+        "vercel-edge-stateless"
+      ]);
+      expect(err.message).toContain("cloudflare-serverless-low-cost");
     }
 
-    // Attempting to relax a protected pure-core invariant fails closed
-    const relaxRoot = setupIntentRepoFixture(["archctx.intent.pure-core-isolation"], {
+    // Attempting to relax a protected invariant via manifest.yaml overrides fails closed
+    const relaxRoot = setupIntentRepoFixture(["cloudflare-serverless-low-cost"], {
       overrides: {
-        "archctx.intent.pure-core-isolation": {
+        "cloudflare-serverless-low-cost": {
           invariants: {
-            "inv.pure-core-isolation.forbid-io": {
+            "inv.cloudflare.forbidden-runtime-imports": {
               severity: "notice"
             }
           }
@@ -261,8 +292,33 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
       expect((error as IntentCatalogLoadError).reasonCode).toBe("intent-override-forbidden");
     }
 
+    // Attempting to relax a security boundary via .archcontext/practices/*.yaml fails closed
+    const practicesOverlayRoot = setupIntentRepoFixture(["cloudflare-serverless-low-cost"]);
+    writeRepoFile(
+      practicesOverlayRoot,
+      ".archcontext/practices/relax-cloudflare.yaml",
+      stableYaml({
+        schemaVersion: "archcontext.intent-overlay/v1",
+        intentOverrides: {
+          "cloudflare-serverless-low-cost": {
+            invariants: {
+              "inv.cloudflare.forbidden-runtime-imports": {
+                severity: "notice"
+              }
+            }
+          }
+        }
+      })
+    );
+    expect(() => compileIntentProfiles(practicesOverlayRoot)).toThrow(IntentCatalogLoadError);
+    try {
+      compileIntentProfiles(practicesOverlayRoot);
+    } catch (error) {
+      expect((error as IntentCatalogLoadError).reasonCode).toBe("intent-override-forbidden");
+    }
+
     // Forbidden execution key fails closed
-    const execRoot = setupIntentRepoFixture(["archctx.intent.pure-core-isolation"]);
+    const execRoot = setupIntentRepoFixture(["cloudflare-serverless-low-cost"]);
     writeRepoFile(
       execRoot,
       ".archcontext/intents/bad-exec.yaml",
@@ -284,7 +340,7 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
           }
         ],
         remediationTemplates: {
-          agent: { directive: "x", verificationCommand: "archctx check --json" },
+          agent: { directive: "x", verificationCommand: "archctx checkpoint --verify-green --json" },
           human: { summary: "x", rationale: "x", tradeOff: "x" }
         }
       })
@@ -292,7 +348,7 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
     expect(() => compileIntentProfiles(execRoot)).toThrow(IntentCatalogLoadError);
 
     if (process.platform !== "win32") {
-      const symRoot = setupIntentRepoFixture(["archctx.intent.pure-core-isolation"]);
+      const symRoot = setupIntentRepoFixture(["cloudflare-serverless-low-cost"]);
       const outside = makeTempDir("archctx-intent-outside-");
       writeRepoFile(outside, "ext.yaml", "{}");
       mkdirSync(join(symRoot, ".archcontext/intents"), { recursive: true });
@@ -301,31 +357,33 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
     }
   });
 
-  test("parseUnifiedDiffHunks strips raw code and evaluateContractDrift catches all 5 invariant kinds cleanly", () => {
+  test("evaluates all 4 built-in PRD profiles, visualLens, blastRadius, cycles, projection-stale, and MODEL_PARSE_FAILURE", () => {
     const diff = [
-      "diff --git a/src/core/index.ts b/src/core/index.ts",
+      "diff --git a/src/workers/checkout.ts b/src/workers/checkout.ts",
       "index 1111111..2222222 100644",
-      "--- a/src/core/index.ts",
-      "+++ b/src/core/index.ts",
-      "@@ -1,2 +1,5 @@ export function secretRawSignature(token = 'AKIA')",
+      "--- a/src/workers/checkout.ts",
+      "+++ b/src/workers/checkout.ts",
+      "@@ -1,2 +1,7 @@ export function secretRawSignature(token = 'AKIA')",
       "+import { readFileSync } from 'node:fs';",
-      "+import { health } from '../api/index';",
-      "+import { secretTax } from '../billing/internal';",
-      " export function pureAdd(a: number, b: number): number { return a + b; }"
+      "+import nativeAddon from './addon.node';",
+      "+import * as Sentry from '@sentry/node';",
+      "+import { Database } from 'better-sqlite3';",
+      "+export let mutableCache = {};",
+      " export function handleCheckout(): string { return 'ok'; }"
     ].join("\n");
 
     const parsed = parseUnifiedDiffHunks(diff);
     expect(parsed).toEqual([
       {
-        path: "src/core/index.ts",
+        path: "src/workers/checkout.ts",
         hunks: [
           {
-            hunkHeader: "@@ -1,2 +1,5 @@",
+            hunkHeader: "@@ -1,2 +1,7 @@",
             oldStart: 1,
             oldCount: 2,
             newStart: 1,
-            newCount: 5,
-            addedLines: [1, 2, 3],
+            newCount: 7,
+            addedLines: [1, 2, 3, 4, 5],
             removedLines: []
           }
         ]
@@ -336,146 +394,262 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
     expect(JSON.stringify(parsed)).not.toContain("readFileSync");
 
     const root = setupIntentRepoFixture([
-      "archctx.intent.pure-core-isolation",
-      "archctx.intent.strict-domain-boundary",
-      "archctx.intent.api-contract-first",
-      "archctx.intent.no-implicit-cross-capability"
+      "cloudflare-serverless-low-cost",
+      "vercel-edge-stateless",
+      "local-first-desktop",
+      "monolith-sqlite-simple"
     ]);
     const compiled = compileIntentProfiles(root);
     const packet = evaluateContractDrift({
       compiledIntents: compiled,
+      repositoryId: "repo.0000111122223333",
+      worktreePath: root,
+      baseSha: "a".repeat(40),
+      headSha: "working-tree",
+      comparisonScope: "head-to-worktree",
+      projectionFresh: true,
       model: {
-        layers: ["surfaces", "application", "core"],
+        layers: ["edge", "routes", "surfaces", "ui", "application", "domain", "core", "store"],
         nodes: [
           {
             schemaVersion: "archcontext.node/v2",
-            id: "capability.core",
-            kind: "capability",
-            name: "Core",
+            id: "component.edge.checkout-worker",
+            kind: "component",
+            name: "Checkout Worker",
             status: "active",
-            layer: "core",
-            summary: "Core",
-            source: { include: ["src/core/**"], entrypoints: [{ id: "e.core", path: "src/core/index.ts", symbols: [] }] }
+            layer: "edge",
+            summary: "Edge worker",
+            source: {
+              include: ["src/workers/**", "src/edge/**", "src/routes/**"],
+              entrypoints: [{ id: "e.w", path: "src/workers/index.ts", symbols: [{ name: "handleCheckout", sinks: [{ id: "s.w", path: "src/workers/index.ts", symbol: "handleCheckout" }] }] }]
+            }
           },
           {
             schemaVersion: "archcontext.node/v2",
-            id: "capability.surfaces",
+            id: "capability.domain",
             kind: "capability",
-            name: "Surfaces",
+            name: "Domain",
             status: "active",
-            layer: "surfaces",
-            summary: "Surfaces",
-            source: { include: ["src/api/**"], entrypoints: [{ id: "e.surf", path: "src/api/index.ts", symbols: [] }] }
+            layer: "domain",
+            summary: "Domain",
+            source: { include: ["src/domain/**"], entrypoints: [{ id: "e.d", path: "src/domain/index.ts", symbols: [{ name: "calc", sinks: [{ id: "s.d", path: "src/domain/index.ts", symbol: "calc" }] }] }] }
           },
           {
             schemaVersion: "archcontext.node/v2",
-            id: "capability.billing",
+            id: "capability.store",
             kind: "capability",
-            name: "Billing",
+            name: "Store",
             status: "active",
-            layer: "application",
-            summary: "Billing",
-            source: { include: ["src/billing/**"], entrypoints: [{ id: "e.bill", path: "src/billing/index.ts", symbols: [] }] }
+            layer: "store",
+            summary: "Store",
+            source: { include: ["src/store/**"], entrypoints: [{ id: "e.s", path: "src/store/index.ts", symbols: [{ name: "saveRow", sinks: [{ id: "s.s", path: "src/store/index.ts", symbol: "saveRow" }] }] }] }
           }
         ],
-        relations: [],
-        flows: []
+        relations: [
+          {
+            schemaVersion: "archcontext.relation/v1",
+            id: "rel.worker-domain",
+            source: "component.edge.checkout-worker",
+            target: "capability.domain",
+            kind: "depends-on",
+            intent: "Checkout worker calls domain"
+          }
+        ],
+        flows: [
+          {
+            schemaVersion: "archcontext.flow/v1",
+            id: "flow.checkout.submit",
+            name: "Checkout Submit",
+            capabilityId: "component.edge.checkout-worker",
+            applicability: "required",
+            participants: [{ id: "p.worker", nodeId: "component.edge.checkout-worker" }],
+            steps: [
+              {
+                id: "step.1",
+                from: "p.worker",
+                to: "p.worker",
+                label: "Handle submit",
+                evidence: {
+                  entrypointId: "e.w",
+                  sourceSymbol: "handleCheckout",
+                  sinkId: "s.w"
+                }
+              }
+            ],
+            outcomes: [
+              {
+                id: "ok",
+                kind: "success",
+                label: "Submitted",
+                steps: [],
+                terminal: { participant: "p.worker", label: "Done" }
+              },
+              {
+                id: "err",
+                kind: "error",
+                label: "Failed",
+                steps: [],
+                terminal: { participant: "p.worker", label: "Failed" }
+              }
+            ]
+          }
+        ]
       },
-      scope: {
-        kind: "diff",
-        paths: ["src/core/index.ts", "src/api/index.ts"],
-        baseRef: "HEAD",
-        comparisonMode: "head-to-worktree"
-      },
-      allVisiblePaths: ["src/core/index.ts", "src/api/index.ts", "src/billing/index.ts", "src/billing/internal.ts"],
+      allVisiblePaths: [
+        "src/workers/checkout.ts",
+        "src/routes/orders.ts",
+        "src/domain/order.ts",
+        "src/store/db.ts",
+        "src/egress-admission/telemetry.ts"
+      ],
       changedFiles: [
         {
-          path: "src/core/index.ts",
+          path: "src/workers/checkout.ts",
           exists: true,
           hunks: parsed[0]!.hunks,
           imports: [
             { specifier: "node:fs", line: 1, importedName: "readFileSync", localName: "readFileSync" },
-            { specifier: "../api/index", line: 2, importedName: "health", localName: "health" },
-            { specifier: "../billing/internal", line: 3, importedName: "secretTax", localName: "secretTax" }
+            { specifier: "./addon.node", line: 2, importedName: "default", localName: "nativeAddon" },
+            { specifier: "@sentry/node", line: 3, importedName: "*", localName: "Sentry" },
+            { specifier: "better-sqlite3", line: 4, importedName: "Database", localName: "Database" }
           ],
-          declarations: [{ name: "pureAdd", qualifiedName: "pureAdd", kind: "function", startLine: 4, endLine: 4, isExported: true }]
+          declarations: [
+            { name: "mutableCache", qualifiedName: "mutableCache", kind: "variable", startLine: 5, endLine: 5, isExported: true }
+          ]
         },
         {
-          path: "src/api/index.ts",
+          path: "src/routes/orders.ts",
           exists: true,
-          hunks: [
-            { hunkHeader: "@@ -1,1 +1,2 @@", oldStart: 1, oldCount: 1, newStart: 1, newCount: 2, addedLines: [2], removedLines: [] }
-          ],
-          imports: [],
-          declarations: [{ name: "v2Endpoint", qualifiedName: "v2Endpoint", kind: "function", startLine: 2, endLine: 2, isExported: true }]
+          hunks: [{ hunkHeader: "@@ -1,1 +1,3 @@", oldStart: 1, oldCount: 1, newStart: 1, newCount: 3, addedLines: [1, 2], removedLines: [] }],
+          imports: [{ specifier: "better-sqlite3", line: 1, importedName: "Database", localName: "Database" }],
+          declarations: [],
+          occurrences: [{ calleeName: "prepare", receiverName: "db", kind: "calls", line: 2 }]
+        },
+        {
+          path: "src/domain/order.ts",
+          exists: true,
+          hunks: [{ hunkHeader: "@@ -1,1 +1,2 @@", oldStart: 1, oldCount: 1, newStart: 1, newCount: 2, addedLines: [1], removedLines: [] }],
+          imports: [{ specifier: "../workers/checkout", line: 1, importedName: "handleCheckout", localName: "handleCheckout" }],
+          declarations: []
+        },
+        // egress-admission file importing @sentry/node MUST be allowed under local-first-desktop
+        {
+          path: "src/egress-admission/telemetry.ts",
+          exists: true,
+          hunks: [{ hunkHeader: "@@ -1,1 +1,2 @@", oldStart: 1, oldCount: 1, newStart: 1, newCount: 2, addedLines: [1], removedLines: [] }],
+          imports: [{ specifier: "@sentry/node", line: 1, importedName: "*", localName: "Sentry" }],
+          declarations: []
         }
       ]
     });
 
     expect(contractDriftPacketIssues(packet)).toEqual([]);
     expect(publishedSchemaIssues("runtime/contract-drift-packet.schema.json", packet)).toEqual([]);
-    expect(packet.verdict).toBe("drift_detected");
     expect(packet.light).toBe("red");
-    const kinds = new Set(packet.items.map((item) => item.invariantKind));
-    expect(kinds).toEqual(
-      new Set([
-        "forbid_io_in_pure_core",
-        "layer_direction",
-        "forbid_cross_capability_internal_import",
-        "require_explicit_entrypoint",
-        "require_contract_schema_update"
-      ])
-    );
-    for (const item of packet.items) {
-      expect(item.forAgent.directive.length).toBeGreaterThan(0);
-      expect(item.forHuman.summary.length).toBeGreaterThan(0);
-      expect(item.visualLens.diagram).toContain("flowchart LR");
-    }
+    expect(packet.autoExtinguishReady).toBe(false);
+    expect(packet.activeIntents.map((i) => i.id)).toEqual([
+      "cloudflare-serverless-low-cost",
+      "local-first-desktop",
+      "monolith-sqlite-simple",
+      "vercel-edge-stateless"
+    ]);
+    expect(packet.blockers.some((b) => b.kind === "intent-forbidden-runtime-import" && b.visualLens === "topology" && b.diffAttribution.offendingSpecifier === "node:fs")).toBe(true);
+    expect(packet.blockers.some((b) => b.kind === "intent-forbidden-runtime-import" && b.diffAttribution.offendingSpecifier === "./addon.node")).toBe(true);
+    expect(packet.blockers.some((b) => b.kind === "intent-forbidden-runtime-import" && b.diffAttribution.offendingSpecifier === "export let mutableCache")).toBe(true);
+    expect(packet.blockers.some((b) => b.kind === "intent-forbidden-runtime-import" && b.diffAttribution.offendingSpecifier === "db.prepare")).toBe(true);
+    expect(packet.blockers.some((b) => b.kind === "layer-direction" && b.visualLens === "layers")).toBe(true);
+    expect(packet.blockers.some((b) => b.kind === "new-cycle" && b.visualLens === "topology")).toBe(true);
+    // egress-admission path must NOT trigger telemetry blocker
+    expect(packet.blockers.some((b) => b.diffAttribution.file === "src/egress-admission/telemetry.ts")).toBe(false);
+
+    const workerBlocker = packet.blockers.find((b) => b.diffAttribution.offendingSpecifier === "node:fs")!;
+    expect(workerBlocker.blastRadius.upstreamCallers).toContain("flow.checkout.submit");
+    expect(workerBlocker.agentRepairDirective.verifyCommand).toBe("archctx checkpoint --verify-green --json");
+
     const serialized = JSON.stringify(packet);
     expect(serialized).not.toContain("diff --git");
     expect(serialized).not.toContain("--- a/");
     expect(serialized).not.toContain("+++ b/");
+
+    // Stale projection blocks auto-extinguish
+    const stalePacket = evaluateContractDrift({
+      compiledIntents: compiled,
+      repositoryId: "repo.0000111122223333",
+      worktreePath: root,
+      baseSha: "a".repeat(40),
+      headSha: "a".repeat(40),
+      comparisonScope: "head-to-worktree",
+      projectionFresh: false,
+      staleProjectionPaths: ["docs/architecture/archimap.html"],
+      model: { layers: [], nodes: [], relations: [], flows: [] },
+      allVisiblePaths: [],
+      changedFiles: []
+    });
+    expect(stalePacket.light).toBe("red");
+    expect(stalePacket.autoExtinguishReady).toBe(false);
+    expect(stalePacket.blockers[0]!.kind).toBe("projection-stale");
+    expect(publishedSchemaIssues("runtime/contract-drift-packet.schema.json", stalePacket)).toEqual([]);
+
+    // MODEL_PARSE_FAILURE packet helper validates cleanly
+    const parseErrPacket = createModelParseFailureDriftPacket({
+      repositoryId: "repo.0000111122223333",
+      worktreePath: root,
+      baseSha: "a".repeat(40),
+      headSha: "working-tree",
+      comparisonScope: "head-to-worktree",
+      file: ".archcontext/model/nodes/capability.workers.yaml",
+      line: 7,
+      reason: "yaml-syntax-error"
+    });
+    expect(parseErrPacket.light).toBe("red");
+    expect(parseErrPacket.autoExtinguishReady).toBe(false);
+    expect(parseErrPacket.blockers[0]!.kind).toBe("model-parse-failure");
+    expect(parseErrPacket.blockers[0]!.diffAttribution.addedLines).toEqual([7]);
+    expect(publishedSchemaIssues("runtime/contract-drift-packet.schema.json", parseErrPacket)).toEqual([]);
   });
 
-  test("red -> repair -> green lifecycle across checkpoint, debt (--changed/--base), check, context, prepare, and <50ms warm latency", async () => {
-    const root = setupIntentRepoFixture([
-      "archctx.intent.pure-core-isolation",
-      "archctx.intent.strict-domain-boundary"
-    ]);
-    // 1,000-line TS file inside core for realistic incremental benchmark
+  test("Scenario 2: cloudflare-serverless-low-cost red -> repair -> green across checkpoint --verify-green, debt --delta, check, context, prepare, MODEL_PARSE_FAILURE, and <50ms warm latency", async () => {
+    const root = setupIntentRepoFixture(["cloudflare-serverless-low-cost"]);
+    // 1,000-line TS file inside edge worker for realistic incremental benchmark
     const bigBody = Array.from({ length: 1000 }, (_, i) => `export function helper_${i}(x: number): number { return x + ${i}; }`).join("\n");
-    writeRepoFile(root, "src/core/service.ts", `${bigBody}\n`);
-    git(root, "add", "src/core/service.ts");
-    git(root, "commit", "-qm", "add 1000-line core service");
+    writeRepoFile(root, "src/workers/checkout.ts", `${bigBody}\n`);
+    git(root, "add", "src/workers/checkout.ts");
+    git(root, "commit", "-qm", "add 1000-line edge worker");
     const baseSha = git(root, "rev-parse", "HEAD");
 
-    // RED: introduce forbidden node:fs import at line 1 of the 1,000-line file
-    writeRepoFile(root, "src/core/service.ts", `import { readFileSync } from "node:fs";\n${bigBody}\nexport function readIt(p: string) { return readFileSync(p, "utf8"); }\n`);
+    // RED: introduce forbidden node:fs import at line 1 of the 1,000-line edge worker
+    writeRepoFile(
+      root,
+      "src/workers/checkout.ts",
+      `import { readFileSync } from "node:fs";\n${bigBody}\nexport function readOrder(p: string) { return readFileSync(p, "utf8"); }\n`
+    );
 
-    // Warm up JIT + blob cache, then measure warm incremental latency (< 50 ms)
-    expect(readIncrementalContractDrift(root, { changedPaths: ["src/core/service.ts"] })).toBeDefined();
-    expect(readIncrementalContractDrift(root, { changedPaths: ["src/core/service.ts"] })).toBeDefined();
+    // Warm up JIT + blob/stat caches, then measure warm incremental latency (< 50 ms)
+    expect(readIncrementalContractDrift(root, { changedPaths: ["src/workers/checkout.ts"] })).toBeDefined();
+    expect(readIncrementalContractDrift(root, { changedPaths: ["src/workers/checkout.ts"] })).toBeDefined();
 
     const start = performance.now();
-    const warmDrift = readIncrementalContractDrift(root, { changedPaths: ["src/core/service.ts"] })!;
+    const warmDrift = readIncrementalContractDrift(root, { changedPaths: ["src/workers/checkout.ts"] })!;
     const elapsedMs = performance.now() - start;
     expect(elapsedMs).toBeLessThan(50);
 
-    expect(warmDrift.verdict).toBe("drift_detected");
     expect(warmDrift.light).toBe("red");
-    expect(warmDrift.summary.blocking).toBe(1);
-    expect(warmDrift.items[0]).toMatchObject({
-      profileId: "archctx.intent.pure-core-isolation",
-      invariantKind: "forbid_io_in_pure_core",
-      blocking: true,
-      location: {
-        file: "src/core/service.ts",
-        lineStart: 1,
-        lineEnd: 1
+    expect(warmDrift.autoExtinguishReady).toBe(false);
+    expect(warmDrift.activeIntents).toEqual([
+      { id: "cloudflare-serverless-low-cost", title: "Cloudflare Serverless Low-Cost Stateless" }
+    ]);
+    expect(warmDrift.blockers.length).toBe(1);
+    expect(warmDrift.blockers[0]).toMatchObject({
+      kind: "intent-forbidden-runtime-import",
+      visualLens: "topology",
+      affectedNodes: ["capability.workers"],
+      diffAttribution: {
+        file: "src/workers/checkout.ts",
+        addedLines: [1],
+        offendingSpecifier: "node:fs"
       },
-      diffSlice: {
-        offendingSpecifiers: ["node:fs"],
-        offendingSymbols: ["readFileSync"]
+      agentRepairDirective: {
+        verifyCommand: "archctx checkpoint --verify-green --json"
       }
     });
     expect(publishedSchemaIssues("runtime/contract-drift-packet.schema.json", warmDrift)).toEqual([]);
@@ -484,16 +658,28 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
     const prevStateDir = process.env.ARCHCONTEXT_STATE_DIR;
     process.env.ARCHCONTEXT_STATE_DIR = stateDir;
     try {
-      // 1. archctx checkpoint --changed-path src/core/service.ts --json
-      const checkpointRed = await runCli("checkpoint", ["--changed-path", "src/core/service.ts", "--json"], root);
+      // 1. archctx checkpoint --changed-path src/workers/checkout.ts --json & --verify-green --json
+      const checkpointRed = await runCli("checkpoint", ["--changed-path", "src/workers/checkout.ts", "--json"], root);
       expect(checkpointRed.ok, JSON.stringify(checkpointRed)).toBe(true);
       const checkpointReport = checkpointRed.data as unknown as ArchitectureDebtReportV1;
       expect(publishedSchemaIssues("runtime/architecture-debt.schema.json", checkpointReport)).toEqual([]);
       expect(checkpointReport.contractDrift?.light).toBe("red");
-      expect(checkpointReport.contractDrift?.summary.blocking).toBe(1);
+      expect(checkpointReport.contractDrift?.autoExtinguishReady).toBe(false);
 
-      // 2. archctx debt --changed src/core/service.ts --json & --base <sha> --json
-      const debtChangedRed = await runCli("debt", ["--changed", "src/core/service.ts", "--json"], root);
+      const verifyGreenRed = await runCli("checkpoint", ["--verify-green", "--json"], root);
+      expect(verifyGreenRed.ok, JSON.stringify(verifyGreenRed)).toBe(true);
+      const verifyGreenRedPacket = verifyGreenRed.data as unknown as ContractDriftPacketV1;
+      expect(publishedSchemaIssues("runtime/contract-drift-packet.schema.json", verifyGreenRedPacket)).toEqual([]);
+      expect(verifyGreenRedPacket.light).toBe("red");
+      expect(verifyGreenRedPacket.blockers[0]?.diffAttribution.offendingSpecifier).toBe("node:fs");
+
+      // 2. archctx debt --delta --json, --changed, and --base <sha> --json
+      const debtDeltaDirect = await runCli("debt", ["--delta", "--json"], root);
+      expect(debtDeltaDirect.ok, JSON.stringify(debtDeltaDirect)).toBe(true);
+      expect(publishedSchemaIssues("runtime/contract-drift-packet.schema.json", debtDeltaDirect.data)).toEqual([]);
+      expect((debtDeltaDirect.data as any).light).toBe("red");
+
+      const debtChangedRed = await runCli("debt", ["--changed", "src/workers/checkout.ts", "--json"], root);
       expect(debtChangedRed.ok).toBe(true);
       expect(debtChangedRed.data).toEqual(checkpointRed.data);
 
@@ -502,10 +688,10 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
       const debtDelta = debtBaseRed.data as unknown as ArchitectureDebtDeltaReportV1;
       expect(publishedSchemaIssues("runtime/architecture-debt-delta.schema.json", debtDelta)).toEqual([]);
       expect(debtDelta.contractDrift?.light).toBe("red");
-      expect(debtDelta.head.debt.contractDrift?.summary.blocking).toBe(1);
+      expect(debtDelta.head.debt.contractDrift?.blockers.length).toBe(1);
 
-      // 3. archctx check --changed src/core/service.ts --json & check --base <sha> --json return exitCode=2 & status="findings"
-      const checkRed = await runCli("check", ["--changed", "src/core/service.ts", "--json"], root);
+      // 3. archctx check --changed src/workers/checkout.ts --json & check --base <sha> --json return exitCode=2 & status="findings"
+      const checkRed = await runCli("check", ["--changed", "src/workers/checkout.ts", "--json"], root);
       expect(checkRed.ok).toBe(true);
       expect((checkRed.data as any).status).toBe("findings");
       expect((checkRed.data as any).exitCode).toBe(2);
@@ -520,12 +706,11 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
       expect((checkBaseRed.data as any).verify.checks.debt.data.contractDrift.light).toBe("red");
       expect(publishedSchemaIssues("runtime/cli-check.schema.json", checkBaseRed.data)).toEqual([]);
 
-      // 4. archctx context --path src/core/service.ts --json includes intentProfiles + contractDrift
-      const ctxPath = await runCli("context", ["--path", "src/core/service.ts", "--json"], root);
+      // 4. archctx context --path src/workers/checkout.ts --json includes intentProfiles + contractDrift
+      const ctxPath = await runCli("context", ["--path", "src/workers/checkout.ts", "--json"], root);
       expect(ctxPath.ok).toBe(true);
       expect((ctxPath.data as any).intentProfiles.map((p: any) => p.id)).toEqual([
-        "archctx.intent.pure-core-isolation",
-        "archctx.intent.strict-domain-boundary"
+        "cloudflare-serverless-low-cost"
       ]);
       expect((ctxPath.data as any).contractDrift.light).toBe("red");
       expect(publishedSchemaIssues("runtime/path-context.schema.json", ctxPath.data)).toEqual([]);
@@ -553,10 +738,10 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
         async buildTaskContext({ task }) {
           return {
             task,
-            symbols: [{ id: "sym.core", name: "pureAdd", kind: "function", path: "src/core/index.ts" }],
+            symbols: [{ id: "sym.worker", name: "handleCheckout", kind: "function", path: "src/workers/index.ts" }],
             edges: [],
             evidence: [],
-            digest: digestJson({ task, symbols: ["sym.core"] })
+            digest: digestJson({ task, symbols: ["sym.worker"] })
           };
         },
         async findSymbols() {
@@ -573,21 +758,20 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
           root,
           headSha: baseSha
         },
-        task: "Refactor core service safely",
+        task: "Refactor checkout worker safely",
         codeFacts: stubCodeFacts,
         modelStore,
         budget: { maxBytes: 12_288, maxItems: 12 }
       });
       expect(compiledTask.recommendedTargetState.activeIntentProfiles).toEqual([
-        "archctx.intent.pure-core-isolation",
-        "archctx.intent.strict-domain-boundary"
+        "cloudflare-serverless-low-cost"
       ]);
-      expect(compiledTask.constraints.some((bullet) => bullet.includes("archctx.intent.pure-core-isolation"))).toBe(true);
+      expect(compiledTask.constraints.some((bullet) => bullet.includes("cloudflare-serverless-low-cost"))).toBe(true);
       expect(compiledTask.extensions.byteLength).toBeLessThanOrEqual(12_288);
       expect(compiledTask.extensions.budgetExceeded).toBe(false);
       expect(publishedSchemaIssues("runtime/task-context.schema.json", compiledTask)).toEqual([]);
 
-      const prepared = await runCli("prepare", ["--task", "Refactor core service safely", "--json"], root, {
+      const prepared = await runCli("prepare", ["--task", "Refactor checkout worker safely", "--json"], root, {
         runtimeClient: {
           async prepare(_root: string, task: string) {
             return {
@@ -601,15 +785,14 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
       });
       expect(prepared.ok).toBe(true);
       expect((prepared.data as any).context.recommendedTargetState.activeIntentProfiles).toEqual([
-        "archctx.intent.pure-core-isolation",
-        "archctx.intent.strict-domain-boundary"
+        "cloudflare-serverless-low-cost"
       ]);
     } finally {
       if (prevStateDir === undefined) delete process.env.ARCHCONTEXT_STATE_DIR;
       else process.env.ARCHCONTEXT_STATE_DIR = prevStateDir;
     }
 
-    // 6. Verify process entry sets exitCode = 2 on red checkpoint
+    // 6. Verify process entry sets exitCode = 2 on red checkpoint --verify-green
     const prevExit = process.exitCode;
     const stdoutWrites: string[] = [];
     const origWrite = process.stdout.write.bind(process.stdout);
@@ -619,7 +802,7 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
     };
     try {
       process.exitCode = 0;
-      await runCliProcessEntry(["bun", "archctx", "checkpoint", "--changed-path", "src/core/service.ts", "--json"], root, {
+      await runCliProcessEntry(["bun", "archctx", "checkpoint", "--verify-green", "--json"], root, {
         node: process.versions.node,
         bun: process.versions.bun
       });
@@ -629,23 +812,48 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
       (process.stdout as any).write = origWrite;
     }
 
-    // GREEN: Agent removes node:fs import and injects a pure StoragePort interface
+    // GREEN: Agent replaces node:fs with injected StoragePort interface -> auto-extinguish!
     writeRepoFile(
       root,
-      "src/core/service.ts",
-      `export interface StoragePort { read(path: string): string; }\n${bigBody}\nexport function readIt(port: StoragePort, p: string) { return port.read(p); }\n`
+      "src/workers/checkout.ts",
+      `export interface StoragePort { read(path: string): string; }\n${bigBody}\nexport function readOrder(port: StoragePort, p: string) { return port.read(p); }\n`
     );
 
-    const checkpointGreen = readArchitectureDebt(root, { changedPaths: ["src/core/service.ts"] });
-    expect(checkpointGreen.contractDrift?.verdict).toBe("clean");
+    const checkpointGreen = readArchitectureDebt(root, { changedPaths: ["src/workers/checkout.ts"] });
     expect(checkpointGreen.contractDrift?.light).toBe("green");
-    expect(checkpointGreen.contractDrift?.summary.blocking).toBe(0);
-    expect(checkpointGreen.contractDrift?.items).toEqual([]);
+    expect(checkpointGreen.contractDrift?.autoExtinguishReady).toBe(true);
+    expect(checkpointGreen.contractDrift?.blockers).toEqual([]);
 
-    const checkGreen = await runCli("check", ["--changed", "src/core/service.ts", "--json"], root);
+    const verifyGreenPass = await runCli("checkpoint", ["--verify-green", "--json"], root);
+    expect(verifyGreenPass.ok).toBe(true);
+    expect((verifyGreenPass.data as any).light).toBe("green");
+    expect((verifyGreenPass.data as any).autoExtinguishReady).toBe(true);
+    expect((verifyGreenPass.data as any).blockers).toEqual([]);
+
+    const checkGreen = await runCli("check", ["--changed", "src/workers/checkout.ts", "--json"], root);
     expect(checkGreen.ok).toBe(true);
     expect((checkGreen.data as any).status).toBe("pass");
     expect((checkGreen.data as any).exitCode).toBe(0);
     expect((checkGreen.data as any).debt.contractDrift.light).toBe("green");
+
+    // 7. MODEL_PARSE_FAILURE blocker points to broken YAML file & line
+    const originalWorkerNode = execFileSync("git", ["show", "HEAD:.archcontext/model/nodes/capability.workers.yaml"], {
+      cwd: root,
+      encoding: "utf8"
+    });
+    writeRepoFile(
+      root,
+      ".archcontext/model/nodes/capability.workers.yaml",
+      `${originalWorkerNode.split("\n").slice(0, 2).join("\n")}\n  broken: [unclosed\n`
+    );
+    const modelErrVerify = await runCli("checkpoint", ["--verify-green", "--json"], root);
+    expect(modelErrVerify.ok).toBe(true);
+    const modelErrPacket = modelErrVerify.data as unknown as ContractDriftPacketV1;
+    expect(modelErrPacket.light).toBe("red");
+    expect(modelErrPacket.autoExtinguishReady).toBe(false);
+    expect(modelErrPacket.blockers[0]?.kind).toBe("model-parse-failure");
+    expect(modelErrPacket.blockers[0]?.diffAttribution.file).toBe(".archcontext/model/nodes/capability.workers.yaml");
+    expect(modelErrPacket.blockers[0]?.diffAttribution.addedLines).toEqual([3]);
+    expect(publishedSchemaIssues("runtime/contract-drift-packet.schema.json", modelErrPacket)).toEqual([]);
   }, 60_000);
 });

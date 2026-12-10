@@ -2,23 +2,27 @@ import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import {
+  ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH,
   FailureError,
   isRepoRelativePosixPath,
-  type ContractDriftPacketV1
+  type ContractDriftPacketV1,
+  type DriftComparisonScope
 } from "@archcontext/contracts";
-import type { NativeModel } from "@archcontext/core/architecture-domain";
+import { locateYamlParseFailure, type NativeModel } from "@archcontext/core/architecture-domain";
 import {
   compileIntentProfiles,
   hasIntentConfiguration,
   type CompiledIntentCatalog
 } from "@archcontext/core/practice-catalog";
 import {
+  createModelParseFailureDriftPacket,
   evaluateContractDrift,
   parseUnifiedDiffHunks,
   type DiffHunkAttribution,
   type DriftAnalyzedFile,
   type DriftDeclarationFact,
-  type DriftImportFact
+  type DriftImportFact,
+  type DriftOccurrenceFact
 } from "@archcontext/core/practice-engine";
 import { loadNativeModelFromArchContext } from "@archcontext/core/projection-engine";
 import {
@@ -37,6 +41,9 @@ import {
   readHeadSha,
   readWorkspacePackages
 } from "@archcontext/local-runtime/git-adapter";
+import { listModelFiles } from "@archcontext/local-runtime/model-store-yaml";
+import { runtimeStatePaths } from "@archcontext/local-runtime/runtime-state-paths";
+import { runSyncCheckCommand } from "./projection-check";
 
 export interface ReadIncrementalContractDriftOptions {
   changedPaths?: readonly string[];
@@ -45,11 +52,14 @@ export interface ReadIncrementalContractDriftOptions {
   files?: readonly string[];
   compiledIntents?: CompiledIntentCatalog;
   databasePath?: string;
+  allowUnconfigured?: boolean;
+  checkProjectionFreshness?: boolean;
 }
 
 interface CachedBlobDriftFacts {
   imports: DriftImportFact[];
   declarations: DriftDeclarationFact[];
+  occurrences: DriftOccurrenceFact[];
 }
 
 interface CachedRepoArchContext {
@@ -64,12 +74,22 @@ interface CachedGitDiffHunks {
   ok: boolean;
 }
 
+interface CachedContractDriftPacket {
+  archSignature: string;
+  gitSignature: string;
+  extraPaths: readonly string[];
+  extraSignature: string;
+  packet: ContractDriftPacketV1;
+}
+
 const BLOB_DRIFT_CACHE_LIMIT = 512;
 const blobDriftFactsCache = new Map<string, CachedBlobDriftFacts>();
 const REPO_ARCHCONTEXT_CACHE_LIMIT = 32;
 const repoArchContextCache = new Map<string, CachedRepoArchContext>();
 const GIT_DIFF_CACHE_LIMIT = 128;
 const gitDiffCache = new Map<string, CachedGitDiffHunks>();
+const PACKET_CACHE_LIMIT = 64;
+const warmPacketCache = new Map<string, CachedContractDriftPacket>();
 
 function readCachedDriftFacts(key: string): CachedBlobDriftFacts | undefined {
   const hit = blobDriftFactsCache.get(key);
@@ -134,6 +154,26 @@ function gitWorktreeStateSignature(root: string, ref: string, paths: readonly st
   return `${ref}|${headValue}|${refToken}|${packedToken}|${indexToken}|${fileTokens}`;
 }
 
+function resolveHeadShaFast(root: string): string {
+  const gitDir = resolveGitDirFast(root);
+  if (gitDir) {
+    try {
+      const headValue = readFileSync(join(gitDir, "HEAD"), "utf8").trim();
+      if (/^[a-f0-9]{40}$/.test(headValue)) return headValue;
+      if (headValue.startsWith("ref: ")) {
+        const refPath = join(gitDir, headValue.slice(5).trim());
+        if (existsSync(refPath)) {
+          const sha = readFileSync(refPath, "utf8").trim();
+          if (/^[a-f0-9]{40}$/.test(sha)) return sha;
+        }
+      }
+    } catch {
+      // Fall back to git rev-parse HEAD
+    }
+  }
+  return readHeadSha(root);
+}
+
 function archContextTreeSignature(root: string): string {
   const entries: string[] = [];
   const collect = (relDir: string) => {
@@ -158,6 +198,7 @@ function archContextTreeSignature(root: string): string {
   };
   collect(".archcontext/manifest.yaml");
   collect(".archcontext/intents");
+  collect(".archcontext/practices");
   collect(".archcontext/model");
   return entries.join("\n");
 }
@@ -183,7 +224,7 @@ export async function readIncrementalContractDriftAsync(
   root: string,
   options: ReadIncrementalContractDriftOptions = {}
 ): Promise<ContractDriftPacketV1 | undefined> {
-  if (!options.compiledIntents && !hasIntentConfiguration(root)) return undefined;
+  if (!options.allowUnconfigured && !options.compiledIntents && !hasIntentConfiguration(root)) return undefined;
   await preloadCodeFactsGrammars();
   return readIncrementalContractDrift(root, options);
 }
@@ -198,57 +239,116 @@ export function readIncrementalContractDrift(
   root: string,
   options: ReadIncrementalContractDriftOptions = {}
 ): ContractDriftPacketV1 | undefined {
-  const repoState = options.compiledIntents && options.model ? undefined : loadCachedRepoArchContext(root);
-  const compiledIntents = options.compiledIntents ?? repoState!.compiledIntents;
-  if (!compiledIntents.configured || compiledIntents.activeProfiles.length === 0) {
-    return undefined;
-  }
-
-  const model = options.model ?? repoState!.model;
   const explicitPaths = [...new Set(options.changedPaths ?? [])]
     .filter((filePath) => isRepoRelativePosixPath(filePath))
     .sort();
+  const canUseWarmPacketCache =
+    explicitPaths.length > 0 &&
+    options.baseRef === undefined &&
+    options.model === undefined &&
+    options.files === undefined &&
+    options.compiledIntents === undefined &&
+    options.databasePath === undefined &&
+    (!options.checkProjectionFreshness || !existsSync(join(root, ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH)));
 
-  let comparisonMode: "head-to-worktree" | "base-to-worktree" | "changed-paths";
-  let scopeKind: "changed-paths" | "diff" | "repository";
-  let effectiveBaseRef: string | null = null;
+  const warmCacheKey = canUseWarmPacketCache
+    ? `${root}\0${options.allowUnconfigured === true ? "1" : "0"}\0${explicitPaths.join("\0")}`
+    : undefined;
+  let warmArchSig: string | undefined;
+  let warmGitSig: string | undefined;
+  if (warmCacheKey) {
+    warmArchSig = archContextTreeSignature(root);
+    warmGitSig = gitWorktreeStateSignature(root, "HEAD", explicitPaths);
+    const cached = warmPacketCache.get(warmCacheKey);
+    if (cached && cached.archSignature === warmArchSig && warmGitSig !== undefined && cached.gitSignature === warmGitSig) {
+      const currentExtraSig = cached.extraPaths.map((p) => `${p}=${statToken(join(root, p))}`).join(";");
+      if (currentExtraSig === cached.extraSignature) {
+        return cached.packet;
+      }
+    }
+  }
+
+  const pathsInfo = runtimeStatePaths(root);
+  const repositoryId = pathsInfo.storageRepositoryId;
+  const worktreePath = pathsInfo.workspaceAnchor;
+
+  let compiledIntents: CompiledIntentCatalog;
+  let model: NativeModel;
+  try {
+    if (options.compiledIntents && options.model) {
+      compiledIntents = options.compiledIntents;
+      model = options.model;
+    } else if (options.compiledIntents) {
+      compiledIntents = options.compiledIntents;
+      model = loadNativeModelFromArchContext(root);
+    } else if (options.model) {
+      compiledIntents = compileIntentProfiles(root);
+      model = options.model;
+    } else {
+      const repoState = loadCachedRepoArchContext(root);
+      compiledIntents = repoState.compiledIntents;
+      model = repoState.model;
+    }
+  } catch (error) {
+    if (error instanceof FailureError) throw error;
+    let activeIntents: { id: string; title: string }[] = [];
+    try {
+      const fallbackCompiled = options.compiledIntents ?? compileIntentProfiles(root);
+      if (!fallbackCompiled.configured && !options.allowUnconfigured) return undefined;
+      activeIntents = fallbackCompiled.activeProfiles.map((p) => ({ id: p.id, title: p.title }));
+    } catch (intentError) {
+      if (intentError instanceof FailureError) throw intentError;
+    }
+    const located = locateModelParseFailure(root, error);
+    const headCommit = resolveHeadShaFast(root);
+    return createModelParseFailureDriftPacket({
+      repositoryId,
+      worktreePath,
+      baseSha: headCommit,
+      headSha: "working-tree",
+      comparisonScope: "head-to-worktree",
+      activeIntents,
+      file: located.file,
+      line: located.line,
+      reason: located.reason
+    });
+  }
+
+  if (!options.allowUnconfigured && (!compiledIntents.configured || compiledIntents.activeProfiles.length === 0)) {
+    return undefined;
+  }
+
+  const headCommitSha = resolveHeadShaFast(root);
+  let baseSha = headCommitSha;
+  let comparisonScope: DriftComparisonScope = "head-to-worktree";
   let diffText = "";
-  let headUnborn = false;
+  let headUnborn = headCommitSha === "unborn";
 
   if (options.baseRef !== undefined) {
     if (!isGitRevisionArgument(options.baseRef)) {
       throw new FailureError("AC_SCHEMA_INVALID", "cli-input-invalid");
     }
-    effectiveBaseRef = options.baseRef;
-    const diffAttempt = tryGitDiffU3(root, options.baseRef, explicitPaths);
-    if (diffAttempt.ok) {
+    const resolvedBase = tryGitRevParseCommit(root, options.baseRef);
+    const diffAttempt = resolvedBase ? tryGitDiffU3(root, options.baseRef, explicitPaths) : { ok: false, stdout: "" };
+    if (diffAttempt.ok && resolvedBase) {
       diffText = diffAttempt.stdout;
-      comparisonMode = "base-to-worktree";
-      scopeKind = "diff";
+      baseSha = resolvedBase;
+      comparisonScope = "base-to-worktree";
     } else {
-      comparisonMode = "head-to-worktree";
-      scopeKind = "diff";
-      const headSha = readHeadSha(root);
-      headUnborn = headSha === "unborn";
+      comparisonScope = "head-to-worktree";
       if (!headUnborn) diffText = tryGitDiffU3(root, "HEAD", explicitPaths).stdout;
     }
   } else if (explicitPaths.length > 0) {
-    comparisonMode = "changed-paths";
-    scopeKind = "changed-paths";
-    const headAttempt = tryGitDiffU3Cached(root, "HEAD", explicitPaths);
-    if (headAttempt.ok) {
-      diffText = headAttempt.diffText;
-    } else {
-      headUnborn = readHeadSha(root) === "unborn";
+    comparisonScope = "changed-paths";
+    if (!headUnborn) {
+      const headAttempt = tryGitDiffU3Cached(root, "HEAD", explicitPaths);
+      if (headAttempt.ok) diffText = headAttempt.diffText;
+      else headUnborn = readHeadSha(root) === "unborn";
     }
   } else {
-    comparisonMode = "head-to-worktree";
-    scopeKind = "diff";
-    const headAttempt = tryGitDiffU3(root, "HEAD", []);
-    if (headAttempt.ok) {
-      diffText = headAttempt.stdout;
-    } else {
-      headUnborn = readHeadSha(root) === "unborn";
+    comparisonScope = "head-to-worktree";
+    if (!headUnborn) {
+      diffText = tryGitDiffU3(root, "HEAD", []).stdout;
     }
   }
 
@@ -262,8 +362,38 @@ export function readIncrementalContractDrift(
         ? readUntrackedPaths(root, explicitPaths.length === 0 ? [] : missingHunkPaths)
         : []
   );
+
+  // If explicit baseRef was absent, worktree is completely clean, and branch diverged from main/master merge-base,
+  // compare merge-base..HEAD as base-to-worktree (PRD Module 3 default).
+  if (
+    options.baseRef === undefined &&
+    explicitPaths.length === 0 &&
+    !headUnborn &&
+    parsedHunks.length === 0 &&
+    untrackedSet.size === 0
+  ) {
+    const mergeBase = tryDefaultMergeBase(root, headCommitSha);
+    if (mergeBase && mergeBase !== headCommitSha) {
+      const baseAttempt = tryGitDiffU3(root, mergeBase, []);
+      if (baseAttempt.ok) {
+        diffText = baseAttempt.stdout;
+        baseSha = mergeBase;
+        comparisonScope = "base-to-worktree";
+        for (const entry of parseUnifiedDiffHunks(diffText)) {
+          hunksByPath.set(entry.path, entry.hunks);
+        }
+      }
+    }
+  }
+
+  const hasWorkingTreeDirty =
+    parsedHunks.length > 0 ||
+    untrackedSet.size > 0 ||
+    headUnborn;
+  const headSha = hasWorkingTreeDirty ? "working-tree" : headCommitSha;
+
   const candidatePaths = new Set<string>(explicitPaths);
-  for (const entry of parsedHunks) candidatePaths.add(entry.path);
+  for (const entry of hunksByPath.keys()) candidatePaths.add(entry);
   let allVisiblePaths: string[] | undefined = options.files ? [...options.files] : undefined;
   if (explicitPaths.length === 0) {
     if (headUnborn) {
@@ -306,7 +436,8 @@ export function readIncrementalContractDrift(
           untracked: false,
           hunks: hunksByPath.get(relPath) ?? [],
           imports: [],
-          declarations: []
+          declarations: [],
+          occurrences: []
         });
         continue;
       }
@@ -361,6 +492,12 @@ export function readIncrementalContractDrift(
               startLine: decl.startLine,
               endLine: decl.endLine,
               isExported: decl.isExported
+            })),
+            occurrences: extracted.occurrences.map((occ) => ({
+              calleeName: occ.calleeName,
+              receiverName: occ.receiverName,
+              kind: occ.kind,
+              line: occ.line
             }))
           };
           writeCachedDriftFacts(memKey, cachedFacts);
@@ -377,7 +514,8 @@ export function readIncrementalContractDrift(
         untracked: isUntracked,
         hunks,
         imports: fileImports,
-        declarations: cachedFacts?.declarations ?? []
+        declarations: cachedFacts?.declarations ?? [],
+        occurrences: cachedFacts?.occurrences ?? []
       });
     }
   } finally {
@@ -393,7 +531,6 @@ export function readIncrementalContractDrift(
     }
   }
 
-  // Resolve target paths lazily on disk when `options.files` wasn't provided, avoiding a full-repo `git ls-files` scan.
   if (allVisiblePaths === undefined) {
     if (workspacePackages.length > 0) {
       allVisiblePaths = listGitVisibleFiles(root);
@@ -429,19 +566,131 @@ export function readIncrementalContractDrift(
     }
   }
 
-  return evaluateContractDrift({
+  let projectionFresh = true;
+  let staleProjectionPaths: string[] = [];
+  if (
+    options.checkProjectionFreshness &&
+    existsSync(join(root, ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH))
+  ) {
+    const syncResult = runSyncCheckCommand(root);
+    if (syncResult.ok && syncResult.data) {
+      const data = syncResult.data as { fresh?: boolean; pendingGeneratedPaths?: string[] };
+      if (data.fresh === false) {
+        projectionFresh = false;
+        staleProjectionPaths = Array.isArray(data.pendingGeneratedPaths) ? data.pendingGeneratedPaths : [];
+      }
+    }
+  }
+
+  const packet = evaluateContractDrift({
     compiledIntents,
     model,
-    scope: {
-      kind: scopeKind,
-      paths: targetPaths,
-      baseRef: effectiveBaseRef,
-      comparisonMode
-    },
+    repositoryId,
+    worktreePath,
+    baseSha,
+    headSha,
+    comparisonScope,
+    projectionFresh,
+    staleProjectionPaths,
     changedFiles,
     allVisiblePaths,
     workspacePackages
   });
+
+  if (warmCacheKey && warmArchSig !== undefined && warmGitSig !== undefined) {
+    const extraPaths = [...new Set(["package.json", ...allVisiblePaths.filter((p) => !explicitPaths.includes(p))])].sort();
+    const extraSignature = extraPaths.map((p) => `${p}=${statToken(join(root, p))}`).join(";");
+    if (warmPacketCache.has(warmCacheKey)) warmPacketCache.delete(warmCacheKey);
+    else if (warmPacketCache.size >= PACKET_CACHE_LIMIT) {
+      const oldest = warmPacketCache.keys().next().value;
+      if (oldest !== undefined) warmPacketCache.delete(oldest);
+    }
+    warmPacketCache.set(warmCacheKey, {
+      archSignature: warmArchSig,
+      gitSignature: warmGitSig,
+      extraPaths,
+      extraSignature,
+      packet
+    });
+  }
+
+  return packet;
+}
+
+function locateModelParseFailure(root: string, error: unknown): { file: string; line: number; reason: string } {
+  const modelFiles = (() => {
+    try {
+      return listModelFiles(root).filter(
+        (file) =>
+          (file.path === ".archcontext/manifest.yaml" || file.path.startsWith(".archcontext/model/")) &&
+          /\.(?:ya?ml|json)$/.test(file.path)
+      );
+    } catch {
+      return [];
+    }
+  })();
+
+  for (const file of modelFiles) {
+    const found = locateYamlParseFailure(file.body, file.path);
+    if (found) {
+      return {
+        file: file.path,
+        line: found.line,
+        reason: found.reason
+      };
+    }
+  }
+
+  const msg = error instanceof Error ? error.message : String(error);
+  for (const file of modelFiles) {
+    const stem = file.path.replace(/^.*\//, "").replace(/\.(?:ya?ml|json)$/, "");
+    if (msg.includes(file.path) || (stem.length > 0 && msg.includes(stem))) {
+      return {
+        file: file.path,
+        line: 1,
+        reason: msg.slice(0, 160)
+      };
+    }
+  }
+
+  return {
+    file: modelFiles[0]?.path ?? ".archcontext/manifest.yaml",
+    line: 1,
+    reason: msg.slice(0, 160) || "model-parse-failure"
+  };
+}
+
+function tryGitRevParseCommit(root: string, ref: string): string | undefined {
+  try {
+    const sha = execFileSync("git", ["rev-parse", "--verify", `${ref}^{commit}`], {
+      cwd: root,
+      env: localGitEnv(),
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"]
+    }).trim();
+    return /^[a-f0-9]{40}$/.test(sha) ? sha : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function tryDefaultMergeBase(root: string, headSha: string): string | undefined {
+  for (const candidate of ["origin/main", "main", "origin/master", "master"]) {
+    const commit = tryGitRevParseCommit(root, candidate);
+    if (!commit) continue;
+    try {
+      const base = execFileSync("git", ["merge-base", candidate, headSha], {
+        cwd: root,
+        env: localGitEnv(),
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"]
+      }).trim();
+      if (/^[a-f0-9]{40}$/.test(base)) return base;
+    } catch {
+      continue;
+    }
+  }
+  return undefined;
 }
 
 function tryGitDiffU3Cached(

@@ -234,3 +234,35 @@ function checkedJsonDecode(source: string, path: string, branch: "json-document"
   if (offset !== source.length) invalid();
   return JSON.parse(source) as Json;
 }
+
+export function locateYamlParseFailure(source: string, path: string): { line: number; reason: string } | null {
+  const offsetToLine = (offset: number): number => {
+    const bounded = Math.max(0, Math.min(offset, source.length));
+    let line = 1;
+    for (let i = 0; i < bounded; i += 1) {
+      if (source.charCodeAt(i) === 10) line += 1;
+    }
+    return line;
+  };
+  const doc = parseDocument(source, { version: "1.2", schema: "core", uniqueKeys: false, prettyErrors: true });
+  if (doc.errors.length > 0) {
+    const err = doc.errors[0]!;
+    const posLine = err.linePos?.[0]?.line ?? (Array.isArray(err.pos) && typeof err.pos[0] === "number" ? offsetToLine(err.pos[0]) : 1);
+    return {
+      line: posLine,
+      reason: err.code || "yaml-syntax-error"
+    };
+  }
+  try {
+    parseJsonOrStableYaml(source, path);
+  } catch (error) {
+    if (error instanceof DuplicateModelKeyError) {
+      return { line: offsetToLine(error.offset), reason: `duplicate-key:${error.key}` };
+    }
+    return {
+      line: 1,
+      reason: error instanceof Error ? error.message.slice(0, 160) : "model-yaml-invalid"
+    };
+  }
+  return null;
+}

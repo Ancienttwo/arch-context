@@ -80,4 +80,4 @@ export {
   type ReviewWorktreeDigestInput,
   type WorktreeDigestOptions
 } from "./worktree-digest";
-export { DuplicateModelKeyError, parseJsonOrStableYaml } from "./yaml-codec";
+export { DuplicateModelKeyError, locateYamlParseFailure, parseJsonOrStableYaml } from "./yaml-codec";

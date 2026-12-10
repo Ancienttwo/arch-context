@@ -1,0 +1,89 @@
+schemaVersion: "archcontext.intent-profile/v1"
+id: "vercel-edge-stateless"
+title: "Vercel Edge Stateless"
+description: "Keep Vercel Edge routes stateless by forbidding Node-only modules and direct heavy ORM imports in edge routes."
+sourceKind: "builtin"
+appliesTo:
+  nodeKinds:
+    - "capability"
+    - "component"
+    - "route"
+    - "edge"
+  layers:
+    - "edge"
+    - "routes"
+    - "surfaces"
+    - "api"
+  pathGlobs:
+    - "src/edge/**"
+    - "src/routes/**"
+    - "src/api/**"
+    - "app/api/**"
+    - "pages/api/**"
+    - "workers/**"
+  negativePathGlobs:
+    - "**/*.test.*"
+    - "**/test/**"
+invariants:
+  - id: "inv.vercel-edge.no-node-or-heavy-orm"
+    kind: "forbid_io_in_pure_core"
+    severity: "error"
+    title: "Forbid Node-only APIs and heavy ORM clients in edge routes"
+    description: "Vercel Edge runtime cannot execute Node-only modules or direct heavy ORM database clients."
+    parameters:
+      corePathGlobs:
+        - "src/edge/**"
+        - "src/routes/**"
+        - "src/api/**"
+        - "app/api/**"
+        - "pages/api/**"
+        - "workers/**"
+      excludePathGlobs:
+        - "**/*.test.*"
+        - "**/test/**"
+      forbiddenSpecifiers:
+        - "node:fs"
+        - "node:fs/promises"
+        - "fs"
+        - "fs/promises"
+        - "node:net"
+        - "net"
+        - "node:child_process"
+        - "child_process"
+        - "node:dgram"
+        - "dgram"
+        - "node:sqlite"
+        - "better-sqlite3"
+        - "prisma"
+        - "@prisma/client"
+        - "typeorm"
+        - "sequelize"
+        - "knex"
+        - "pg"
+        - "mysql2"
+        - "mongoose"
+      forbiddenSpecifierSuffixes:
+        - ".node"
+      forbidMutableSingletonExports: true
+  - id: "inv.vercel-edge.layer-direction"
+    kind: "layer_direction"
+    severity: "error"
+    title: "Enforce stateless edge-to-core dependency direction"
+    description: "Core and domain modules cannot import edge route modules."
+    parameters:
+      layerOrder:
+        - "edge"
+        - "routes"
+        - "surfaces"
+        - "api"
+        - "application"
+        - "domain"
+        - "core"
+remediationTemplates:
+  agent:
+    directive: "Remove the Node-only or heavy ORM import from the edge route and call an HTTP/fetch-based data port or core domain service."
+    verificationCommand: "archctx checkpoint --verify-green --json"
+  human:
+    summary: "Edge route imported a Node-only module or heavy ORM client, which is unsupported on Vercel Edge."
+    rationale: "Edge functions bundle for a lightweight V8 isolate without TCP sockets or native ORM drivers."
+    tradeOff: "Use stateless fetch/HTTP drivers or delegate heavy DB work to a backend service."
