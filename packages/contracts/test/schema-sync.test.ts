@@ -4,6 +4,9 @@ import { describe, expect, test } from "bun:test";
 import {
   CONTRACT_SCHEMA_REGISTRY,
   RepoPathSchema,
+  contractDriftPacketDigest,
+  decodeContractDriftPacket,
+  decodeIntentProfile,
   isCanonicalRepoRelativePosixPath,
   isValidRefactorKillListSymbolTarget,
   serializeSchemaDocument,
@@ -572,5 +575,16 @@ describe("single-source TypeBox schema registry", () => {
         { resolveSchema }
       ).valid
     ).toBe(false);
+
+    expect(decodeIntentProfile(validProfile)).toEqual(validProfile as never);
+    expect(() => decodeIntentProfile({ ...(validProfile as Record<string, unknown>), invariants: [] }))
+      .toThrow("IntentProfileV1 failed schema validation");
+
+    const { packetDigest: _placeholder, ...driftBody } = validDriftPacket as Record<string, unknown>;
+    const boundPacket = { ...driftBody, packetDigest: contractDriftPacketDigest(driftBody as never) };
+    expect(decodeContractDriftPacket(boundPacket)).toEqual(boundPacket as never);
+    const greenWithBlocker = { ...driftBody, light: "green" };
+    expect(() => decodeContractDriftPacket({ ...greenWithBlocker, packetDigest: contractDriftPacketDigest(greenWithBlocker as never) }))
+      .toThrow("ContractDriftPacketV1 failed invariant validation: light must equal red, received green");
   });
 });

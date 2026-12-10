@@ -17,7 +17,7 @@ export const WORKTREE_DIGEST = digestOf("worktree.main");
 export const MODEL: NativeModel = {
   nodes: [
     { id: "module.core", kind: "module", name: "Core", source: { include: ["packages/core/**"], exclude: ["packages/core/**/test/**"] } },
-    { id: "component.pressure", kind: "component", name: "Pressure", parent: "module.core", source: { include: ["packages/core/analysis/pressure-engine/**"] } },
+    { id: "component.pressure", kind: "component", name: "Pressure", parent: "module.core", source: { include: ["packages/core/pressure-engine/**"] } },
     { id: "module.runtime", kind: "module", name: "Runtime", source: { include: ["packages/runtime/**"] } },
     { id: "component.shared", kind: "component", name: "Shared", parent: "module.runtime", source: { include: ["packages/core/shared/**"] } },
     { id: "node.undeclared", kind: "component", name: "Undeclared", parent: "module.runtime" }
@@ -28,8 +28,8 @@ export const MODEL: NativeModel = {
 export const TRACKED_FILES = [
   { path: "docs/readme.md", lineCount: 1 },
   { path: "packages/core/index.ts", lineCount: 5 },
-  { path: "packages/core/analysis/pressure-engine/src/index.ts", lineCount: 9 },
-  { path: "packages/core/analysis/pressure-engine/engine.ts", lineCount: 10 },
+  { path: "packages/core/pressure-engine/src/index.ts", lineCount: 9 },
+  { path: "packages/core/pressure-engine/engine.ts", lineCount: 10 },
   { path: "packages/core/shared/util.ts", lineCount: 7 },
   { path: "packages/core/test/core.test.ts", lineCount: 4 },
   { path: "packages/runtime/main.ts", lineCount: 3 },
@@ -59,8 +59,8 @@ export function makeInput(overrides: Partial<ModuleStatisticsInputV1> = {}): Mod
     },
     trackedFiles: TRACKED_FILES,
     importEdges: [
-      { from: "packages/core/index.ts", specifier: "./pressure-engine/engine", to: "packages/core/analysis/pressure-engine/engine.ts" },
-      { from: "packages/core/analysis/pressure-engine/engine.ts", specifier: "../shared/util", to: "packages/core/shared/util.ts" },
+      { from: "packages/core/index.ts", specifier: "./pressure-engine/engine", to: "packages/core/pressure-engine/engine.ts" },
+      { from: "packages/core/pressure-engine/engine.ts", specifier: "../shared/util", to: "packages/core/shared/util.ts" },
       { from: "packages/runtime/main.ts", specifier: "@archcontext/core", to: null },
       { from: "packages/runtime/main.ts", specifier: "@archcontext/core/pressure-engine", to: null },
       { from: "packages/core/index.ts", specifier: "node:fs", to: null }

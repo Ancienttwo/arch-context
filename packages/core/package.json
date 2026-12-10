@@ -22,12 +22,7 @@
     "./refactor-decision": "./analysis/refactor-decision/src/index.ts",
     "./retrieval": "./context/retrieval/src/index.ts",
     "./review-engine": "./analysis/review-engine/src/index.ts",
-    "./state-machine-engine": "./analysis/state-machine-engine/src/index.ts",
-    "./domain": "./domain/src/index.ts",
-    "./changeset": "./changeset/src/index.ts",
-    "./analysis": "./analysis/src/index.ts",
-    "./projection": "./projection/src/index.ts",
-    "./context": "./context/src/index.ts"
+    "./state-machine-engine": "./analysis/state-machine-engine/src/index.ts"
   },
   "scripts": {
     "test": "bun test"
