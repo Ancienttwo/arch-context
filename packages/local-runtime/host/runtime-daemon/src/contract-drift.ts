@@ -239,9 +239,11 @@ export function readIncrementalContractDrift(
   root: string,
   options: ReadIncrementalContractDriftOptions = {}
 ): ContractDriftPacketV1 | undefined {
-  const explicitPaths = [...new Set(options.changedPaths ?? [])]
-    .filter((filePath) => isRepoRelativePosixPath(filePath))
-    .sort();
+  const changedPaths = options.changedPaths ?? [];
+  if (changedPaths.some((filePath) => !isRepoRelativePosixPath(filePath))) {
+    throw new FailureError("AC_SCHEMA_INVALID", "changed-path-invalid");
+  }
+  const explicitPaths = [...new Set(changedPaths)].sort();
   const canUseWarmPacketCache =
     explicitPaths.length > 0 &&
     options.baseRef === undefined &&
@@ -323,6 +325,8 @@ export function readIncrementalContractDrift(
   let comparisonScope: DriftComparisonScope = "head-to-worktree";
   let diffText = "";
   let headUnborn = headCommitSha === "unborn";
+  // Set only when diffText is not relative to HEAD and cannot tell whether the worktree is dirty.
+  let trackedChangesSinceHead: boolean | undefined;
 
   if (options.baseRef !== undefined) {
     if (!isGitRevisionArgument(options.baseRef)) {
@@ -345,9 +349,19 @@ export function readIncrementalContractDrift(
       if (headAttempt.ok) diffText = headAttempt.diffText;
       else headUnborn = readHeadSha(root) === "unborn";
     }
-  } else {
-    comparisonScope = "head-to-worktree";
-    if (!headUnborn) {
+  } else if (!headUnborn) {
+    // Default scope (PRD Module 3): merge-base with main/master -> worktree whenever a merge-base
+    // exists, so drift committed earlier on the branch stays visible while the worktree is dirty.
+    const mergeBase = tryDefaultMergeBase(root, headCommitSha);
+    const baseAttempt = mergeBase !== undefined && mergeBase !== headCommitSha
+      ? tryGitDiffU3(root, mergeBase, [])
+      : undefined;
+    if (mergeBase !== undefined && baseAttempt?.ok) {
+      diffText = baseAttempt.stdout;
+      baseSha = mergeBase;
+      comparisonScope = "base-to-worktree";
+      trackedChangesSinceHead = hasTrackedChangesSinceHead(root);
+    } else {
       diffText = tryGitDiffU3(root, "HEAD", []).stdout;
     }
   }
@@ -363,31 +377,8 @@ export function readIncrementalContractDrift(
         : []
   );
 
-  // If explicit baseRef was absent, worktree is completely clean, and branch diverged from main/master merge-base,
-  // compare merge-base..HEAD as base-to-worktree (PRD Module 3 default).
-  if (
-    options.baseRef === undefined &&
-    explicitPaths.length === 0 &&
-    !headUnborn &&
-    parsedHunks.length === 0 &&
-    untrackedSet.size === 0
-  ) {
-    const mergeBase = tryDefaultMergeBase(root, headCommitSha);
-    if (mergeBase && mergeBase !== headCommitSha) {
-      const baseAttempt = tryGitDiffU3(root, mergeBase, []);
-      if (baseAttempt.ok) {
-        diffText = baseAttempt.stdout;
-        baseSha = mergeBase;
-        comparisonScope = "base-to-worktree";
-        for (const entry of parseUnifiedDiffHunks(diffText)) {
-          hunksByPath.set(entry.path, entry.hunks);
-        }
-      }
-    }
-  }
-
   const hasWorkingTreeDirty =
-    parsedHunks.length > 0 ||
+    (trackedChangesSinceHead ?? parsedHunks.length > 0) ||
     untrackedSet.size > 0 ||
     headUnborn;
   const headSha = hasWorkingTreeDirty ? "working-tree" : headCommitSha;
@@ -731,6 +722,19 @@ function tryGitDiffU3(root: string, ref: string, paths: readonly string[]): { ok
     return { ok: true, stdout };
   } catch {
     return { ok: false, stdout: "" };
+  }
+}
+
+function hasTrackedChangesSinceHead(root: string): boolean {
+  try {
+    execFileSync("git", ["diff", "--quiet", "--no-ext-diff", "HEAD", "--"], {
+      cwd: root,
+      env: localGitEnv(),
+      stdio: ["ignore", "ignore", "ignore"]
+    });
+    return false;
+  } catch {
+    return true;
   }
 }
 

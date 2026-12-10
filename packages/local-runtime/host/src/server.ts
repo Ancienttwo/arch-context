@@ -1,7 +1,7 @@
-import { randomUUID } from "node:crypto";
-import { appendFileSync, chmodSync, existsSync, rmSync } from "node:fs";
+import { randomBytes, randomUUID } from "node:crypto";
+import { appendFileSync, chmodSync, existsSync, lstatSync, renameSync, rmSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
-import { resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import {
   daemonControlPaths,
   defaultArchContextStateRoot
@@ -11,6 +11,7 @@ import {
   cleanupStaleConnectionAndSocket,
   ensurePrivateDaemonDir,
   isLockOwnedByToken,
+  ownStartIdentity,
   removeConnectionIfOwned,
   writeDaemonConnectionAtomic,
   type OwnedDaemonLock
@@ -20,12 +21,15 @@ import { canonicalHostPath, SharedHostPool } from "./pool";
 import {
   ARCHCONTEXT_DAEMON_IDLE_TIMEOUT_ENV,
   ARCHCONTEXT_DAEMON_MAX_OPEN_REPOS_ENV,
+  DEFAULT_HOST_DRAIN_TIMEOUT_MS,
   DEFAULT_HOST_IDLE_TIMEOUT_MS,
   DEFAULT_MAX_OPEN_REPOS,
   HOST_PRODUCTION_COMPOSITION_REPORT,
   HOST_PROTOCOL_VERSION,
   assertValidHostScope,
   createCodedError,
+  hostPolicyDigestMatches,
+  hostPolicyEnvDigest,
   serializeErrorPayload,
   serializeRpcMessage,
   type DaemonConnectionMetadata,
@@ -40,6 +44,8 @@ import {
 export interface SingletonHostServerOptions {
   stateRoot?: string;
   idleTimeoutMs?: number;
+  /** Longest wait for in-flight requests when draining; defaults to DEFAULT_HOST_DRAIN_TIMEOUT_MS. */
+  drainTimeoutMs?: number;
   maxOpenRepos?: number;
   maxOpenWorkspaces?: number;
   bootToken?: string;
@@ -83,6 +89,7 @@ export class SingletonHostServer {
   readonly stateRoot: string;
   readonly paths: DaemonControlPaths;
   readonly idleTimeoutMs: number;
+  readonly drainTimeoutMs: number;
   readonly pool: SharedHostPool;
   readonly stateTransitions: HostLifecycleState[] = ["Hibernated"];
 
@@ -91,6 +98,16 @@ export class SingletonHostServer {
   private readonly preloadWasmOnStart: boolean;
   private readonly onDrainComplete?: SingletonHostServerOptions["onDrainComplete"];
   private readonly daemonToken = randomUUID();
+  /** This process's policy environment, the only one it serves (see HOST_POLICY_ENV_KEYS). */
+  private readonly policyDigest = hostPolicyEnvDigest(this.daemonToken, process.env);
+  /**
+   * The name this host listens on. POSIX uses the per-user path from daemonControlPaths. A Windows
+   * pipe lives in a namespace that every local user shares, so the host appends an unguessable
+   * suffix and publishes the full name only through its private connection file.
+   */
+  readonly socketPath: string;
+  private boundSocket: { dev: number; ino: number } | undefined;
+  private readonly inFlightWaiters = new Set<() => void>();
   private startedAt = "";
   private startedAtMs = 0;
   private lock: OwnedDaemonLock | undefined;
@@ -106,10 +123,14 @@ export class SingletonHostServer {
   constructor(options: SingletonHostServerOptions = {}) {
     this.stateRoot = resolve(options.stateRoot ?? defaultArchContextStateRoot().path);
     this.paths = daemonControlPaths(this.stateRoot);
+    this.socketPath = process.platform === "win32"
+      ? `${this.paths.daemonSocketPath}-${randomBytes(16).toString("hex")}`
+      : this.paths.daemonSocketPath;
     this.idleTimeoutMs = Math.max(
       25,
       options.idleTimeoutMs ?? parsePositiveIntEnv(process.env[ARCHCONTEXT_DAEMON_IDLE_TIMEOUT_ENV], DEFAULT_HOST_IDLE_TIMEOUT_MS)
     );
+    this.drainTimeoutMs = Math.max(0, options.drainTimeoutMs ?? DEFAULT_HOST_DRAIN_TIMEOUT_MS);
     const maxOpenRepos = options.maxOpenRepos
       ?? parsePositiveIntEnv(process.env[ARCHCONTEXT_DAEMON_MAX_OPEN_REPOS_ENV], DEFAULT_MAX_OPEN_REPOS);
     this.pool = new SharedHostPool({
@@ -130,7 +151,8 @@ export class SingletonHostServer {
     return {
       schemaVersion: "archcontext.daemon-connection/v1",
       pid: process.pid,
-      socketPath: this.paths.daemonSocketPath,
+      startIdentity: ownStartIdentity(),
+      socketPath: this.socketPath,
       stateRoot: this.stateRoot,
       startedAt: this.startedAt,
       state: this.state,
@@ -156,29 +178,12 @@ export class SingletonHostServer {
       cleanupStaleConnectionAndSocket(this.paths);
       const server = createServer((socket) => this.handleConnection(socket));
       this.server = server;
-
-      await new Promise<void>((resolveListen, rejectListen) => {
-        const onError = (err: Error) => {
-          server.removeListener("listening", onListening);
-          rejectListen(err);
-        };
-        const onListening = () => {
-          server.removeListener("error", onError);
-          resolveListen();
-        };
-        server.once("error", onError);
-        server.once("listening", onListening);
-        server.listen(this.paths.daemonSocketPath);
-      });
-
-      if (process.platform !== "win32") {
-        try { chmodSync(this.paths.daemonSocketPath, 0o600); } catch {}
-      }
+      await this.listenOwnedSocket(server);
 
       this.transition("Ready");
       const metadata = this.getConnectionMetadata();
       writeDaemonConnectionAtomic(this.paths.daemonConnectionPath, metadata);
-      this.log(`ready pid=${process.pid} socket=${this.paths.daemonSocketPath} idleMs=${this.idleTimeoutMs}`);
+      this.log(`ready pid=${process.pid} socket=${this.socketPath} idleMs=${this.idleTimeoutMs}`);
 
       if (this.preloadWasmOnStart) {
         this.wasmPreloadTimer = setTimeout(() => {
@@ -194,10 +199,44 @@ export class SingletonHostServer {
       this.startLockWatchTimer();
       return metadata;
     } catch (error) {
+      const server = this.server;
+      this.server = undefined;
+      server?.close();
       await this.cleanupResources();
       this.transition("Hibernated");
       throw error;
     }
+  }
+
+  /**
+   * POSIX: bind a private temporary name in the socket directory, restrict it to the owner, then
+   * rename it onto the published path. The runtime unlinks a listening socket's bind path when it
+   * closes; binding a temporary name keeps that unlink off the published path, which this host
+   * removes only while it still owns the lock. The rename fails when another user owns the
+   * published name in a shared directory, so start fails closed.
+   */
+  private async listenOwnedSocket(server: Server): Promise<void> {
+    const bindPath = process.platform === "win32"
+      ? this.socketPath
+      : join(dirname(this.socketPath), `.${randomBytes(4).toString("hex")}.tmp`);
+    await new Promise<void>((resolveListen, rejectListen) => {
+      const onError = (err: Error) => {
+        server.removeListener("listening", onListening);
+        rejectListen(err);
+      };
+      const onListening = () => {
+        server.removeListener("error", onError);
+        resolveListen();
+      };
+      server.once("error", onError);
+      server.once("listening", onListening);
+      server.listen(bindPath);
+    });
+    if (process.platform === "win32") return;
+    chmodSync(bindPath, 0o600);
+    renameSync(bindPath, this.socketPath);
+    const stat = lstatSync(this.socketPath);
+    this.boundSocket = { dev: stat.dev, ino: stat.ino };
   }
 
   async drainAndStop(reason: "idle" | "shutdown" | "lock-lost" | "signal" = "shutdown"): Promise<void> {
@@ -208,25 +247,25 @@ export class SingletonHostServer {
       this.log(`draining reason=${reason} activeRequests=${this.activeRequests}`);
       this.clearTimers();
 
-      // Update connection file briefly or remove it immediately so new clients spawn cleanly.
+      // Remove the connection file first so new clients wait for the lock instead of this host.
       removeConnectionIfOwned(this.paths.daemonConnectionPath, this.daemonToken);
 
+      // Stop accepting connections. Open connections stay so in-flight requests can answer; new
+      // requests on them get a not-dispatched refusal.
       const server = this.server;
       this.server = undefined;
+      const serverClosed = server
+        ? new Promise<void>((resolveClose) => server.close(() => resolveClose()))
+        : Promise.resolve();
+      if (!(await this.waitForInFlightRequests(this.drainTimeoutMs))) {
+        this.log(`drain timeout activeRequests=${this.activeRequests}`);
+      }
       for (const socket of this.sockets) {
         try { socket.end(); } catch {}
       }
-      if (server) {
-        await new Promise<void>((resolveClose) => {
-          const timer = setTimeout(resolveClose, 250);
-          server.close(() => {
-            clearTimeout(timer);
-            resolveClose();
-          });
-          for (const socket of this.sockets) {
-            try { socket.destroy(); } catch {}
-          }
-        });
+      await Promise.race([serverClosed, new Promise<void>((resolveWait) => setTimeout(resolveWait, 250))]);
+      for (const socket of this.sockets) {
+        try { socket.destroy(); } catch {}
       }
 
       await this.cleanupResources();
@@ -237,15 +276,40 @@ export class SingletonHostServer {
     return this.drainPromise;
   }
 
+  private waitForInFlightRequests(timeoutMs: number): Promise<boolean> {
+    if (this.activeRequests === 0) return Promise.resolve(true);
+    return new Promise((resolveWait) => {
+      const settled = () => {
+        clearTimeout(timer);
+        this.inFlightWaiters.delete(settled);
+        resolveWait(true);
+      };
+      const timer = setTimeout(() => {
+        this.inFlightWaiters.delete(settled);
+        resolveWait(false);
+      }, timeoutMs);
+      this.inFlightWaiters.add(settled);
+    });
+  }
+
   private async cleanupResources(): Promise<void> {
     this.clearTimers();
     removeConnectionIfOwned(this.paths.daemonConnectionPath, this.daemonToken);
-    if (process.platform !== "win32" && existsSync(this.paths.daemonSocketPath)) {
-      try { rmSync(this.paths.daemonSocketPath, { force: true }); } catch {}
-    }
+    this.unlinkOwnedSocket();
     await this.pool.closeAll();
     this.lock?.release();
     this.lock = undefined;
+  }
+
+  /** Unlink the published socket only while this host holds the lock and the path is its socket. */
+  private unlinkOwnedSocket(): void {
+    const bound = this.boundSocket;
+    this.boundSocket = undefined;
+    if (!bound || !this.lock || !isLockOwnedByToken(this.paths.daemonLockPath, this.lock.token)) return;
+    try {
+      const stat = lstatSync(this.socketPath);
+      if (stat.dev === bound.dev && stat.ino === bound.ino) rmSync(this.socketPath, { force: true });
+    } catch {}
   }
 
   private transition(next: HostLifecycleState): void {
@@ -357,12 +421,8 @@ export class SingletonHostServer {
       this.writeResponse(socket, {
         id: requestId,
         ok: false,
-        error: {
-          code: "AC_RUNTIME_UNAVAILABLE",
-          message: "archctxd is draining",
-          reasonCode: "runtime-not-running",
-          retryable: true
-        }
+        notDispatched: true,
+        error: serializeErrorPayload(createCodedError("AC_PRECONDITION_FAILED", "runtime-not-running", "archctxd is draining", true))
       });
       return;
     }
@@ -381,6 +441,9 @@ export class SingletonHostServer {
       this.writeResponse(socket, { id: requestId, ok: false, error: serializeErrorPayload(error) });
     } finally {
       this.activeRequests -= 1;
+      if (this.activeRequests === 0) {
+        for (const settled of [...this.inFlightWaiters]) settled();
+      }
       this.resetIdleTimer();
     }
   }
@@ -399,7 +462,7 @@ export class SingletonHostServer {
         pid: process.pid,
         state: this.state,
         startedAt: this.startedAt,
-        socketPath: this.paths.daemonSocketPath,
+        socketPath: this.socketPath,
         stateRoot: this.stateRoot,
         protocolVersion: HOST_PROTOCOL_VERSION,
         idleTimeoutMs: this.idleTimeoutMs,
@@ -423,7 +486,7 @@ export class SingletonHostServer {
         uptimeMs: Math.max(0, Date.now() - this.startedAtMs),
         rssBytes: mem.rss,
         heapUsedBytes: mem.heapUsed,
-        socketPath: this.paths.daemonSocketPath,
+        socketPath: this.socketPath,
         stateRoot: this.stateRoot,
         idleTimeoutMs: this.idleTimeoutMs,
         maxOpenRepos: this.pool.maxOpenRepos,
@@ -454,8 +517,16 @@ export class SingletonHostServer {
       };
     }
 
-    // All repo/worktree operations require explicit (repositoryAnchor, workspaceRoot).
+    // All repo/worktree operations require explicit (repositoryAnchor, workspaceRoot) and run only
+    // under this host's policy environment.
     assertValidHostScope(req.scope);
+    if (!hostPolicyDigestMatches(this.policyDigest, req.policyDigest)) {
+      throw createCodedError(
+        "AC_PRECONDITION_FAILED",
+        "runtime-policy-env-mismatch",
+        "archctxd runs with a different policy environment than this command."
+      );
+    }
     const scope = req.scope;
     await this.pool.evictMissingWorktrees();
     if (!existsSync(scope.workspaceRoot) || !existsSync(scope.repositoryAnchor)) {
@@ -578,6 +649,9 @@ export class SingletonHostServer {
     }
 
     if (req.method.startsWith("daemon.")) {
+      if (typeof req.localStorePath !== "string" || !isAbsolute(req.localStorePath)) {
+        throw createCodedError("AC_SCHEMA_INVALID", "rpc-input-invalid", "Runtime RPC input invalid.");
+      }
       const daemonMethod = req.method.slice("daemon.".length);
       return this.dispatchDaemonMethod(daemonMethod, scope, req.localStorePath, params);
     }
@@ -588,12 +662,11 @@ export class SingletonHostServer {
   private async dispatchDaemonMethod(
     method: string,
     scope: HostRequestScope,
-    localStorePath: string | undefined,
+    localStorePath: string,
     params: Record<string, unknown>
   ): Promise<unknown> {
     await this.pool.ensureWasmPreloaded();
-    return this.pool.withWorkspaceDaemon(scope, localStorePath, async (daemon, workspaceRoot) => {
-      const targetRoot = typeof params.root === "string" && params.root.trim() !== "" ? params.root : workspaceRoot;
+    return this.pool.withWorkspaceDaemon(scope, localStorePath, async (daemon, targetRoot) => {
       switch (method) {
         case "init":
           return daemon.init(targetRoot, params.productName as string | undefined, params.options as any);
@@ -683,7 +756,7 @@ export class SingletonHostServer {
                   pid: process.pid,
                   state: this.state,
                   mode: "singleton-daemon",
-                  socketPath: this.paths.daemonSocketPath,
+                  socketPath: this.socketPath,
                   openRepoCount: snap.openRepoCount,
                   totalWorktrees: snap.activeWorktrees.length,
                   rssBytes: process.memoryUsage().rss

@@ -381,7 +381,7 @@ ${recording.ok ? "PASS: release, source manifests, help surface, docs, and npm r
 
 ## Boundary
 
-This readback proves release/source consistency only. It does not promote \`ledger-authoritative\`, enable hard enforcement, or replace production GA external readback.
+This readback proves release/source consistency only. It does not change authority (\`.archcontext/\` YAML stays the sole declarative authority), enable hard enforcement, or replace production GA external readback.
 `;
 }
 

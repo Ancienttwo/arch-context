@@ -157,14 +157,14 @@ function shouldUseSingletonHost(deps: CliRuntimeDeps): boolean {
 }
 
 export async function runDebtCommand(args: string[], cwd: string, deps: CliRuntimeDeps = {}): Promise<JsonEnvelope> {
-  const { values, strayPositional } = collectMultiValueFlags(args, ["--changed", "--changed-path"], ["--base"]);
+  const { values, strayPositional } = collectMultiValueFlags(args, ["--changed-path"], ["--base"]);
   if (strayPositional !== undefined) {
     return cliArgumentFailure("debt", `debt does not accept ${strayPositional}; use --help`);
   }
   const base = readFlag(args, "--base");
   const complete = args.includes("--complete");
   const delta = args.includes("--delta");
-  const changedPaths = [...new Set([...(values.get("--changed") ?? []), ...(values.get("--changed-path") ?? [])])].sort();
+  const changedPaths = [...new Set(values.get("--changed-path") ?? [])].sort();
   if (delta) {
     if (complete) return cliArgumentFailure("debt", "--delta cannot be combined with --complete");
     if (readRepeatedFlag(args, "--base").length > 1) return cliArgumentFailure("debt", "Provide only one --base revision");

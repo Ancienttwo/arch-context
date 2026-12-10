@@ -10,3 +10,7 @@ Those cloud, attestation, runner, and SaaS billing surfaces were retired under
 `web-tree-sitter` + `blob_sha256` architecture (`docs/spec.md`). These snapshots are retained here
 only as historical audit records and no longer represent active product requirements or runtime
 surfaces.
+
+`architecture-ledger-rollout.md` is the retired runbook for the 4-stage SQLite Hybrid Ledger promotion
+state machine (`yaml -> dual -> ledger-shadow -> ledger-authoritative`). `docs/spec.md` records that
+retirement; `.archcontext/` YAML is the sole declarative authority.

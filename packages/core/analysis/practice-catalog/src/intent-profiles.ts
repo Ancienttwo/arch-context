@@ -121,11 +121,15 @@ export interface CompiledIntentCatalog {
 export class IntentCatalogLoadError extends FailureError {
   constructor(
     code: "AC_SCHEMA_INVALID" | "AC_POLICY_VIOLATION",
-    reasonCode: "UNKNOWN_INTENT_PROFILE" | "intent-profile-unknown" | "intent-profile-invalid" | "intent-override-forbidden",
+    reasonCode: "UNKNOWN_INTENT_PROFILE" | "intent-profile-invalid" | "intent-override-forbidden",
     details: Record<string, Json> = {}
   ) {
     super(code, reasonCode, details);
     this.name = "IntentCatalogLoadError";
+    const validProfiles = details.validProfiles;
+    if (reasonCode === "UNKNOWN_INTENT_PROFILE" && Array.isArray(validProfiles)) {
+      this.message = `${this.message} Valid profiles: ${validProfiles.join(", ")}.`;
+    }
   }
 }
 

@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   chmodSync,
@@ -28,6 +29,8 @@ export type DaemonLockRecord =
       kind: "bootstrap";
       pid: number;
       spawnerPid: number;
+      /** `processStartIdentity(spawnerPid)` when the lock was taken. */
+      startIdentity: string;
       token: string;
       stateRoot: string;
       socketPath: string;
@@ -36,6 +39,8 @@ export type DaemonLockRecord =
   | {
       kind: "daemon";
       pid: number;
+      /** `processStartIdentity(pid)` when the lock was taken. */
+      startIdentity: string;
       token: string;
       stateRoot: string;
       socketPath: string;
@@ -60,6 +65,59 @@ export function isProcessAlive(pid: number): boolean {
   }
 }
 
+let linuxBootId: string | undefined;
+
+/**
+ * An opaque value that names one process instance: the PID plus its start time (and boot ID on
+ * Linux). A PID that the OS reuses after a crash or reboot gets a different value. Returns
+ * undefined when no process has this PID. Throws when the platform probe cannot run, so a lock
+ * owner is never judged without evidence.
+ */
+export function processStartIdentity(pid: number, platform: NodeJS.Platform = process.platform): string | undefined {
+  if (!Number.isInteger(pid) || pid <= 0) return undefined;
+  if (platform === "linux") {
+    let stat: string;
+    try {
+      stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    }
+    // Field 22 (starttime); fields after the last ")" start at field 3.
+    const startTicks = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+    if (!startTicks || !/^\d+$/.test(startTicks)) throw new Error(`archctxd cannot read the start time of process ${pid}`);
+    linuxBootId ??= readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+    return `linux:${linuxBootId}:${startTicks}`;
+  }
+  const probe = platform === "win32"
+    ? spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().Ticks`], { encoding: "utf8", windowsHide: true, timeout: 10_000 })
+    : spawnSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", env: { LC_ALL: "C" }, timeout: 10_000 });
+  if (probe.error) throw new Error(`archctxd cannot probe the start time of process ${pid}: ${probe.error.message}`);
+  const startTime = probe.stdout.trim().replace(/\s+/g, " ");
+  if (probe.status !== 0 || startTime === "") return undefined;
+  return `${platform === "win32" ? "win32" : "ps"}:${startTime}`;
+}
+
+/** True only while the process recorded as (pid, startIdentity) still runs; a reused PID is not live. */
+export function isRecordedProcessLive(pid: number, startIdentity: string): boolean {
+  if (!isProcessAlive(pid)) return false;
+  return processStartIdentity(pid) === startIdentity;
+}
+
+let ownIdentity: string | undefined;
+
+/** This process's own start identity, probed once. */
+export function ownStartIdentity(): string {
+  ownIdentity ??= processStartIdentity(process.pid);
+  if (ownIdentity === undefined) throw new Error("archctxd cannot read its own process start time");
+  return ownIdentity;
+}
+
+/** The daemon that published this connection record still runs (same PID and start identity). */
+export function isConnectionRecordLive(record: Pick<DaemonConnectionMetadata, "pid" | "startIdentity">): boolean {
+  return isRecordedProcessLive(record.pid, record.startIdentity);
+}
+
 export function readDaemonConnectionFile(connectionPath: string): DaemonConnectionMetadata | undefined {
   try {
     const stat = lstatSync(connectionPath);
@@ -71,6 +129,7 @@ export function readDaemonConnectionFile(connectionPath: string): DaemonConnecti
       || typeof parsed.socketPath !== "string"
       || typeof parsed.stateRoot !== "string"
       || typeof parsed.token !== "string"
+      || typeof parsed.startIdentity !== "string"
     ) {
       return undefined;
     }
@@ -114,7 +173,7 @@ export function readDaemonLockRecord(lockPath: string): DaemonLockRecord | undef
     const stat = lstatSync(lockPath);
     if (!stat.isFile()) return undefined;
     const parsed = JSON.parse(readFileSync(lockPath, "utf8")) as Partial<DaemonLockRecord>;
-    if (typeof parsed.token !== "string" || typeof parsed.pid !== "number") return undefined;
+    if (typeof parsed.token !== "string" || typeof parsed.pid !== "number" || typeof parsed.startIdentity !== "string") return undefined;
     if (parsed.kind === "bootstrap" || parsed.kind === "daemon") {
       return parsed as DaemonLockRecord;
     }
@@ -168,14 +227,14 @@ function inspectLockState(
   const record = readDaemonLockRecord(paths.daemonLockPath);
   if (record) {
     if (record.kind === "daemon") {
-      return isProcessAlive(record.pid) ? { status: "live", record } : { status: "stale" };
+      return isRecordedProcessLive(record.pid, record.startIdentity) ? { status: "live", record } : { status: "stale" };
     }
     // Bootstrap lock: alive if the spawner is alive OR a live daemon already published archctxd.json.
-    if (isProcessAlive(record.spawnerPid)) {
+    if (isRecordedProcessLive(record.spawnerPid, record.startIdentity)) {
       return { status: "live", record };
     }
     const conn = readDaemonConnectionFile(paths.daemonConnectionPath);
-    if (conn && isProcessAlive(conn.pid)) {
+    if (conn && isConnectionRecordLive(conn)) {
       return { status: "live", record };
     }
     return { status: "stale" };
@@ -246,6 +305,7 @@ export function tryAcquireBootstrapLock(
     kind: "bootstrap",
     pid: process.pid,
     spawnerPid: process.pid,
+    startIdentity: ownStartIdentity(),
     token,
     stateRoot,
     socketPath: paths.daemonSocketPath,
@@ -291,6 +351,7 @@ export function claimDaemonLock(
   const daemonRecord: DaemonLockRecord = {
     kind: "daemon",
     pid: process.pid,
+    startIdentity: ownStartIdentity(),
     token: daemonToken,
     stateRoot,
     socketPath: paths.daemonSocketPath,
@@ -354,7 +415,7 @@ export function cleanupStaleConnectionAndSocket(
   platform: NodeJS.Platform = process.platform
 ): void {
   const existing = readDaemonConnectionFile(paths.daemonConnectionPath);
-  if (existing && existing.pid !== process.pid && isProcessAlive(existing.pid) && existing.state !== "Draining") {
+  if (existing && existing.pid !== process.pid && isConnectionRecordLive(existing) && existing.state !== "Draining") {
     return;
   }
   try { rmSync(paths.daemonConnectionPath, { force: true }); } catch {}

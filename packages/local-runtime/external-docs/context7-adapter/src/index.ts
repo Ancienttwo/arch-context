@@ -132,6 +132,7 @@ export class Context7ProviderError extends Error {
 export const DEFAULT_CONTEXT7_API_BASE = "https://context7.com/api";
 /** Runtime switches the daemon reads to enable Context7 egress; also read by `doctor`. */
 export const CONTEXT7_ENABLED_ENV = "ARCHCONTEXT_CONTEXT7_ENABLED";
+export const CONTEXT7_API_KEY_ENV = "CONTEXT7_API_KEY";
 export const CONTEXT7_MODE_ENV = "ARCHCONTEXT_CONTEXT7_MODE";
 const DEFAULT_TIMEOUT_MS = 5_000;
 const DEFAULT_MAX_BYTES = 24_576;
@@ -189,7 +190,7 @@ export class Context7ExternalDocumentationAdapter implements ExternalDocumentati
 
   constructor(options: Context7AdapterOptions = {}) {
     this.transport = options.transport ?? new HttpContext7Transport();
-    this.apiKey = options.apiKey ?? process.env.CONTEXT7_API_KEY;
+    this.apiKey = options.apiKey ?? process.env[CONTEXT7_API_KEY_ENV];
     this.enabled = options.enabled ?? false;
     this.mode = options.mode ?? "manual";
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;

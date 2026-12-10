@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const workspaceRoot = process.cwd();
 const root = mkdtempSync(join(tmpdir(), "archctx-platform-ipc-"));
 const stateRoot = mkdtempSync(join(tmpdir(), "archctx-platform-ipc-state-"));
 const archctxCommand = resolveInstalledArchctxCommand();
+const bunCommand = process.platform === "win32" ? "bun.exe" : "bun";
 
 try {
   gitInit();
@@ -28,7 +30,7 @@ try {
   const daemonConnectionCreated = existsSync(paths.data.daemonConnectionPath);
   const daemonLockCreated = existsSync(paths.data.daemonLockPath);
 
-  stopTestDaemonAndWait(paths.data.daemonConnectionPath);
+  shutdownSingletonHost({ required: true });
 
   const readback = {
     schemaVersion: "archcontext.platform-ipc-permission-readback/v2",
@@ -94,7 +96,7 @@ try {
 
   process.stdout.write(`${JSON.stringify(readback, null, 2)}\n`);
 } finally {
-  stopTestDaemonAndWait(join(stateRoot, "daemon", "archctxd.json"));
+  shutdownSingletonHost({ required: false });
   rmSync(root, { recursive: true, force: true });
   rmSync(stateRoot, { recursive: true, force: true });
 }
@@ -126,8 +128,7 @@ function runArchctx(...args) {
 }
 
 function bunVersion() {
-  const bun = process.platform === "win32" ? "bun.exe" : "bun";
-  const result = spawnSync(bun, ["--version"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  const result = spawnSync(bunCommand, ["--version"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   return result.stdout.trim();
 }
 
@@ -174,20 +175,12 @@ function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
-function stopTestDaemonAndWait(connectionPath) {
-  try {
-    if (!existsSync(connectionPath)) return;
-    const meta = JSON.parse(readFileSync(connectionPath, "utf8"));
-    if (typeof meta?.pid !== "number" || meta.pid <= 0) return;
-    try { process.kill(meta.pid, "SIGTERM"); } catch { return; }
-    const deadline = Date.now() + 3_000;
-    while (Date.now() < deadline) {
-      try {
-        process.kill(meta.pid, 0);
-      } catch (err) {
-        if (err && err.code !== "EPERM") break;
-      }
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15);
-    }
-  } catch {}
+// process.kill() on Windows terminates the target without running its signal
+// handlers, so a signal cannot drain archctxd there. The host.shutdown RPC is
+// the one graceful stop path on every platform.
+function shutdownSingletonHost({ required }) {
+  const hostModule = pathToFileURL(join(workspaceRoot, "packages", "local-runtime", "host", "src", "index.ts")).href;
+  const script = `const { shutdownSingletonHost } = await import(${JSON.stringify(hostModule)}); await shutdownSingletonHost(${JSON.stringify(stateRoot)});`;
+  const result = spawnSync(bunCommand, ["-e", script], { cwd: workspaceRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  if (required) assert(result.status === 0, `archctxd host.shutdown failed: ${result.stderr || result.stdout}`);
 }
