@@ -70,21 +70,6 @@
       "@archcontext/core/state-machine-engine": [
         "./packages/core/analysis/state-machine-engine/src/index.ts"
       ],
-      "@archcontext/core/domain": [
-        "./packages/core/domain/src/index.ts"
-      ],
-      "@archcontext/core/changeset": [
-        "./packages/core/changeset/src/index.ts"
-      ],
-      "@archcontext/core/analysis": [
-        "./packages/core/analysis/src/index.ts"
-      ],
-      "@archcontext/core/projection": [
-        "./packages/core/projection/src/index.ts"
-      ],
-      "@archcontext/core/context": [
-        "./packages/core/context/src/index.ts"
-      ],
       "@archcontext/local-runtime": [
         "./packages/local-runtime/src/index.ts"
       ],
@@ -138,15 +123,6 @@
       ],
       "@archcontext/local-runtime/host": [
         "./packages/local-runtime/host/src/index.ts"
-      ],
-      "@archcontext/local-runtime/code-facts": [
-        "./packages/local-runtime/code-facts/src/index.ts"
-      ],
-      "@archcontext/local-runtime/storage": [
-        "./packages/local-runtime/storage/src/index.ts"
-      ],
-      "@archcontext/local-runtime/external-docs": [
-        "./packages/local-runtime/external-docs/src/index.ts"
       ],
       "@archcontext/local-runtime/test/builtin-code-facts-factories": [
         "./packages/local-runtime/code-facts/builtin-code-facts/test/factories.ts"

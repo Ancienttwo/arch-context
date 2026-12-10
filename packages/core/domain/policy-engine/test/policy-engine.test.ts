@@ -110,7 +110,7 @@ describe("@archcontext/core/policy-engine", () => {
 
     test("widens only for the agent-context operation, and only for the derived path set", () => {
       const root = mkdtempSync(join(tmpdir(), "archctx-policy-agent-context-"));
-      const target = "packages/core/domain/policy-engine/CLAUDE.md";
+      const target = "packages/core/policy-engine/CLAUDE.md";
       try {
         // No scope at all, and the default operation, stay on the base allowlist.
         expect(() => assertAllowedArchContextPath(root, target)).toThrow("Path is outside ArchContext write allowlist");
@@ -119,7 +119,7 @@ describe("@archcontext/core/policy-engine", () => {
         // Scoped, and inside the derived set: allowed.
         expect(() => assertAllowedArchContextPath(root, target, scoped(target))).not.toThrow();
         // Scoped, but outside the derived set: still denied.
-        expect(() => assertAllowedArchContextPath(root, "packages/core/changeset/changeset-engine/CLAUDE.md", scoped(target)))
+        expect(() => assertAllowedArchContextPath(root, "packages/core/changeset-engine/CLAUDE.md", scoped(target)))
           .toThrow("Path is outside ArchContext write allowlist");
         // The base allowlist is untouched by a scope.
         expect(evaluateChangeSetPaths(root, ["src/app.ts"], scoped(target))[0].id).toBe("path-denied:src/app.ts");
@@ -136,9 +136,9 @@ describe("@archcontext/core/policy-engine", () => {
         expect(() => assertAllowedArchContextPath(root, "AGENTS.md", scoped("AGENTS.md"))).not.toThrow();
         expect(() => assertAllowedArchContextPath(root, "AGENTS.md")).toThrow("allowlist");
         // A scoped set that names a non-contract file in an allowed directory is still denied.
-        expect(() => assertAllowedArchContextPath(root, "packages/core/domain/policy-engine/NOTES.md", scoped("packages/core/domain/policy-engine/NOTES.md")))
+        expect(() => assertAllowedArchContextPath(root, "packages/core/policy-engine/NOTES.md", scoped("packages/core/policy-engine/NOTES.md")))
           .toThrow("Path is outside ArchContext write allowlist");
-        expect(() => assertAllowedArchContextPath(root, "packages/core/domain/policy-engine/CLAUDE.md.bak", scoped("packages/core/domain/policy-engine/CLAUDE.md.bak")))
+        expect(() => assertAllowedArchContextPath(root, "packages/core/policy-engine/CLAUDE.md.bak", scoped("packages/core/policy-engine/CLAUDE.md.bak")))
           .toThrow("Path is outside ArchContext write allowlist");
       } finally {
         rmSync(root, { recursive: true, force: true });
@@ -148,10 +148,10 @@ describe("@archcontext/core/policy-engine", () => {
     test("a scoped path still fails the symlink escape check", () => {
       const root = mkdtempSync(join(tmpdir(), "archctx-policy-agent-context-symlink-"));
       const outside = mkdtempSync(join(tmpdir(), "archctx-policy-agent-context-outside-"));
-      const target = "packages/core/domain/policy-engine/CLAUDE.md";
+      const target = "packages/core/policy-engine/CLAUDE.md";
       try {
         mkdirSync(join(root, "packages/core"), { recursive: true });
-        symlinkSync(outside, join(root, "packages/core/domain/policy-engine"), "dir");
+        symlinkSync(outside, join(root, "packages/core/policy-engine"), "dir");
         expect(() => assertAllowedArchContextPath(root, target, scoped(target)))
           .toThrow("Path escapes repository through symlink");
         expect(() => assertAllowedArchContextPath(root, "../escape/CLAUDE.md", scoped("../escape/CLAUDE.md")))

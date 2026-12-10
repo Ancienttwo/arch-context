@@ -136,7 +136,7 @@ describe("module import graph and strongly connected components", () => {
       inboundModuleEdges: 0
     });
     // packages/runtime/main.ts reaches packages/core/index.ts and
-    // packages/core/analysis/pressure-engine/src/index.ts through the two workspace specifiers.
+    // packages/core/pressure-engine/src/index.ts through the two workspace specifiers.
     expect(runtime.dependencyGraph!.outboundModuleEdges).toBe(2);
     expect(runtime.dependencyGraph!.fanOut).toBe(2);
     expect(snapshot.repositorySummary.crossModuleEdgeCount).toBe(graphPairCount(snapshot));

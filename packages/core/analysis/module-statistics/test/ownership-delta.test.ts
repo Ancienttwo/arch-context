@@ -51,8 +51,8 @@ describe("ownership delta of a planned model (#301)", () => {
     expect(delta.changedNodeIds).toEqual(["component.pressure"]);
     // `module.core` still claims the pressure files, so they change owner rather than become unowned.
     expect(delta.ownerChanged.files.map((file) => file.path)).toEqual([
-      "packages/core/analysis/pressure-engine/engine.ts",
-      "packages/core/analysis/pressure-engine/src/index.ts"
+      "packages/core/pressure-engine/engine.ts",
+      "packages/core/pressure-engine/src/index.ts"
     ]);
     const withoutRuntime = MODEL.nodes.filter((node) => node.id !== "module.runtime");
     const runtimeDelta = ownershipDelta(MODEL.nodes, withoutRuntime, PATHS);

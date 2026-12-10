@@ -21,10 +21,7 @@
     "./egress": "./host/runtime-daemon/src/egress.ts",
     "./runtime-daemon": "./host/runtime-daemon/src/index.ts",
     "./architecture-debt": "./host/runtime-daemon/src/architecture-debt.ts",
-    "./host": "./host/src/index.ts",
-    "./code-facts": "./code-facts/src/index.ts",
-    "./storage": "./storage/src/index.ts",
-    "./external-docs": "./external-docs/src/index.ts"
+    "./host": "./host/src/index.ts"
   },
   "dependencies": {
     "@archcontext/contracts": "workspace:*",

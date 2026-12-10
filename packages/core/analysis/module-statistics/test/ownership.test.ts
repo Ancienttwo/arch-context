@@ -9,15 +9,15 @@ describe("tracked file ownership under the PRD ancestor rule", () => {
   test("the deepest node on one parent chain owns the file, not the ancestor that also matches", () => {
     const ownership = resolveOwnership(MODEL.nodes, PATHS);
 
-    // `packages/core/**` and `packages/core/analysis/pressure-engine/**` both match, and the component is a
+    // `packages/core/**` and `packages/core/pressure-engine/**` both match, and the component is a
     // descendant of the module, so the component owns it outright: no ambiguity, no double count.
-    expect(ownership.byPath.get("packages/core/analysis/pressure-engine/engine.ts")).toEqual({
+    expect(ownership.byPath.get("packages/core/pressure-engine/engine.ts")).toEqual({
       owners: ["component.pressure"],
       ambiguous: false
     });
     expect(ownership.filesByNode.get("component.pressure")).toEqual([
-      "packages/core/analysis/pressure-engine/engine.ts",
-      "packages/core/analysis/pressure-engine/src/index.ts"
+      "packages/core/pressure-engine/engine.ts",
+      "packages/core/pressure-engine/src/index.ts"
     ]);
     // The module keeps only what no descendant took: `engine.ts` is gone, the contested
     // `shared/util.ts` stays because no descendant of `module.core` claims it.
