@@ -29,11 +29,11 @@ import { CodeFactsBlobStore, defaultCodeFactsStorePath } from "../../code-facts-
 import {
   CODEGRAPH_IMPORT_NODE_READ_LIMIT,
   RUNTIME_BUILTIN_CALL_NAMES,
-  type CapabilityCodeGraphProjectionInputs,
-  type CodeGraphCallee,
-  type CodeGraphIndexedDeclaration,
-  type CodeGraphSymbolDeclaration,
-  type CodeGraphSymbolReaderResult,
+  type CapabilityProjectionInputs,
+  type BuiltinCallee,
+  type BuiltinIndexedDeclaration,
+  type BuiltinSymbolDeclaration,
+  type BuiltinSymbolReaderResult,
   type FileSymbolStructureFactV1,
   type IndexedFileFactV1,
   type ProjectionImportPopulationV1,
@@ -1316,13 +1316,13 @@ function collectContainedDeclarationIds(
 }
 
 /**
- * Opens a zero-copy read-only `CodeGraphSymbolReader` backed by `code-facts.sqlite` and preloaded
- * `web-tree-sitter` grammars (`selector-index.ts` #298).
+ * Opens a zero-copy read-only `BuiltinSymbolReader` backed by `code-facts.sqlite` and preloaded
+ * `web-tree-sitter` grammars (`#298`).
  */
 export function openBuiltinSymbolReader(
   workspaceRoot: string,
   options: { databasePath?: string } = {}
-): CodeGraphSymbolReaderResult {
+): BuiltinSymbolReaderResult {
   const dbPath = options.databasePath ?? defaultCodeFactsStorePath(workspaceRoot);
   let store: CodeFactsBlobStore | undefined;
   try {
@@ -1392,14 +1392,14 @@ export function openBuiltinSymbolReader(
     store.close();
   }
 
-  const toSymbolDecl = (d: Pick<ExtractedDeclarationFactV1, "name" | "qualifiedName" | "startLine" | "endLine">): CodeGraphSymbolDeclaration => ({
+  const toSymbolDecl = (d: Pick<ExtractedDeclarationFactV1, "name" | "qualifiedName" | "startLine" | "endLine">): BuiltinSymbolDeclaration => ({
     name: d.name,
     qualifiedName: d.qualifiedName,
     startLine: d.startLine,
     endLine: d.endLine
   });
 
-  const toIndexedDecl = (d: ResolvedDeclarationNodeV1): CodeGraphIndexedDeclaration => ({
+  const toIndexedDecl = (d: ResolvedDeclarationNodeV1): BuiltinIndexedDeclaration => ({
     id: d.id,
     kind: d.kind,
     path: d.path,
@@ -1439,11 +1439,11 @@ export function openBuiltinSymbolReader(
         return (graph.declarationsByPath.get(path) ?? []).map(toIndexedDecl);
       },
       callees: (ids) => {
-        const out = new Map<string, CodeGraphCallee[]>();
+        const out = new Map<string, BuiltinCallee[]>();
         for (const id of ids) {
           const edges = graph.outgoingSymbolEdges.get(id) ?? [];
           if (edges.length === 0) continue;
-          const byTarget = new Map<string, CodeGraphCallee>();
+          const byTarget = new Map<string, BuiltinCallee>();
           for (const edge of edges) {
             const target = graph.declarationsById.get(edge.toId);
             if (!target) continue;
@@ -1480,7 +1480,7 @@ export function openBuiltinSymbolReader(
 }
 
 /**
- * Built-in counterpart to `loadCapabilityCodeGraphProjectionInputs` (`selector-index.ts`).
+ * Resolves built-in import graphs and selector call-site evidence for capability projections.
  */
 export function loadBuiltinCapabilityProjectionInputs(
   root: string,
@@ -1492,7 +1492,7 @@ export function loadBuiltinCapabilityProjectionInputs(
     importGraphs?: boolean;
     databasePath?: string;
   } = {}
-): CapabilityCodeGraphProjectionInputs {
+): CapabilityProjectionInputs {
   let visibleFiles: readonly string[] | undefined = options.sourceFiles;
   const sourceFiles = () => (visibleFiles ??= listGitVisibleFiles(root));
   const declaresFootprint =

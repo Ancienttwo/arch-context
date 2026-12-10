@@ -9,9 +9,9 @@ import { createHash } from "node:crypto";
 import { canonicalRepositoryRoot, computeWorktreeDigest, repositoryFingerprint } from "@archcontext/core/architecture-domain";
 import { architectureDocumentationProjectionWorktreeDigest, loadNativeModelFromArchContext } from "@archcontext/core/projection-engine";
 import { listGitVisibleFiles } from "@archcontext/local-runtime/git-adapter";
-import { CodeGraphAdapter } from "@archcontext/local-runtime/codegraph-adapter";
-import { indexCodeGraphFixture } from "../../../local-runtime/codegraph-adapter/test/real-index";
-import { MockCodeGraphProvider, declareOptionalCodeFacts } from "@archcontext/local-runtime/test/codegraph-factories";
+import { ProviderCodeFactsAdapter } from "@archcontext/local-runtime/builtin-code-facts";
+import { indexCodeFactsFixture } from "../../../local-runtime/builtin-code-facts/test/real-index";
+import { MockCodeFactsProvider, declareOptionalCodeFacts } from "@archcontext/local-runtime/test/builtin-code-facts-factories";
 import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-factories";
 import { createStartedDaemon, type ArchctxDaemon, type RuntimeDaemonClient } from "@archcontext/local-runtime/runtime-daemon";
 import { SqliteLocalStore, runtimeStatePaths } from "@archcontext/local-runtime/local-store-sqlite";
@@ -44,8 +44,8 @@ function runTestCli(command: string, args: string[], root: string, stateRoot = t
   const previousStateDir = process.env.ARCHCONTEXT_STATE_DIR;
   process.env.ARCHCONTEXT_STATE_DIR = stateRoot;
   return runCli(command, args, root, {
-    codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-    codeGraphProviderFactory: () => new MockCodeGraphProvider()
+    codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+    codeFactsProviderFactory: () => new MockCodeFactsProvider()
   }).finally(() => {
     if (previousStateDir === undefined) delete process.env.ARCHCONTEXT_STATE_DIR;
     else process.env.ARCHCONTEXT_STATE_DIR = previousStateDir;
@@ -165,8 +165,8 @@ test("CLI projection run consumes ProjectionRequestV1 and returns a receipt-vali
   initializeArchContextModel(root, "Projection App");
   declareOptionalCodeFacts(root);
   const daemon = await createStartedDaemon({
-    codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-    codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+    codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+    codeFactsProviderFactory: () => new MockCodeFactsProvider(),
     localStore: new TestLocalStore()
   });
   const cli = (command: string, args: string[]) => runCli(command, args, root, { runtimeClient: daemon });
@@ -244,8 +244,8 @@ test("CLI check, complete and projection freshness report the same stale targets
   initializeArchContextModel(root, "Projection Freshness App");
   declareOptionalCodeFacts(root);
   const daemon = await createStartedDaemon({
-    codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-    codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+    codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+    codeFactsProviderFactory: () => new MockCodeFactsProvider(),
     localStore: new TestLocalStore()
   });
   const cli = (command: string, args: string[]) => runCli(command, args, root, { runtimeClient: daemon });
@@ -339,8 +339,8 @@ test("CLI projection check under repo-harness/v1 is fresh after apply when a mem
   initializeArchContextModel(root, "Projection Member Freshness App");
   declareOptionalCodeFacts(root);
   const daemon = await createStartedDaemon({
-    codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-    codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+    codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+    codeFactsProviderFactory: () => new MockCodeFactsProvider(),
     localStore: new TestLocalStore()
   });
   const cli = (command: string, args: string[]) => runCli(command, args, root, { runtimeClient: daemon });
@@ -409,8 +409,8 @@ test("repo-harness/v1 plans capability documents, the architecture history and t
   initializeArchContextModel(root, "Projection Targets App");
   declareOptionalCodeFacts(root);
   const daemon = await createStartedDaemon({
-    codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-    codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+    codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+    codeFactsProviderFactory: () => new MockCodeFactsProvider(),
     localStore: new TestLocalStore()
   });
   const cli = (command: string, args: string[]) => runCli(command, args, root, { runtimeClient: daemon });
@@ -435,8 +435,8 @@ test("repo-harness/v1 plans the topology pair beside capability documents when t
   initializeArchContextModel(root, "Projection Topology App");
   declareOptionalCodeFacts(root);
   const daemon = await createStartedDaemon({
-    codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-    codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+    codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+    codeFactsProviderFactory: () => new MockCodeFactsProvider(),
     localStore: new TestLocalStore()
   });
   const cli = (command: string, args: string[]) => runCli(command, args, root, { runtimeClient: daemon });
@@ -472,8 +472,8 @@ test("repo-harness/v1 apply removes the intact whole-model files an earlier defa
   initializeArchContextModel(root, "Projection Migration App");
   declareOptionalCodeFacts(root);
   const daemon = await createStartedDaemon({
-    codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-    codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+    codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+    codeFactsProviderFactory: () => new MockCodeFactsProvider(),
     localStore: new TestLocalStore()
   });
   const cli = (command: string, args: string[]) => runCli(command, args, root, { runtimeClient: daemon });
@@ -517,8 +517,8 @@ test("repo-harness/v1 apply keeps and reports a hand-modified whole-model file (
   initializeArchContextModel(root, "Projection Edited Global App");
   declareOptionalCodeFacts(root);
   const daemon = await createStartedDaemon({
-    codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-    codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+    codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+    codeFactsProviderFactory: () => new MockCodeFactsProvider(),
     localStore: new TestLocalStore()
   });
   const cli = (command: string, args: string[]) => runCli(command, args, root, { runtimeClient: daemon });
@@ -558,8 +558,8 @@ test("a 0.13.0 default tree with a renderer floor re-baselines: a placeholder-on
   initializeArchContextModel(root, "Retired Changelog App");
   declareOptionalCodeFacts(root);
   const daemon = await createStartedDaemon({
-    codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-    codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+    codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+    codeFactsProviderFactory: () => new MockCodeFactsProvider(),
     localStore: new TestLocalStore()
   });
   const cli = (command: string, args: string[]) => runCli(command, args, root, { runtimeClient: daemon });
@@ -648,8 +648,8 @@ test("a 0.7.x tree re-baselines once its v5-marked whole-file outputs are remove
   initializeArchContextModel(root, "Docs Rebaseline App");
   declareOptionalCodeFacts(root);
   const daemon = await createStartedDaemon({
-    codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-    codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+    codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+    codeFactsProviderFactory: () => new MockCodeFactsProvider(),
     localStore: new TestLocalStore()
   });
   const cli = (command: string, args: string[]) => runCli(command, args, root, { runtimeClient: daemon });
@@ -783,8 +783,8 @@ test("CLI docs commands without --profile keep the profile of the committed mani
   initializeArchContextModel(root, "Docs Committed Profile App");
   declareOptionalCodeFacts(root);
   const daemon = await createStartedDaemon({
-    codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-    codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+    codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+    codeFactsProviderFactory: () => new MockCodeFactsProvider(),
     localStore: new TestLocalStore()
   });
   const cli = (command: string, args: string[]) => runCli(command, args, root, { runtimeClient: daemon });
@@ -848,8 +848,8 @@ test("CLI projection check never starts a runtime, writes runtime state or needs
     seedProjectionProtocolFixture(root);
     // Setup only: one daemon-backed projection is committed, then that daemon is gone.
     const daemon = await createStartedDaemon({
-      codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-      codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+      codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+      codeFactsProviderFactory: () => new MockCodeFactsProvider(),
       localStore: new TestLocalStore()
     });
     try {
@@ -1017,8 +1017,8 @@ test("CLI projection freshness answers check's freshness without a runtime or re
 
     // Setup only: one daemon-backed projection is committed, then that daemon is gone.
     const daemon = await createStartedDaemon({
-      codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-      codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+      codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+      codeFactsProviderFactory: () => new MockCodeFactsProvider(),
       localStore: new TestLocalStore()
     });
     try {
@@ -1224,7 +1224,7 @@ test("CLI flows check reports each selector proof status from a real index witho
     git(root, "init");
     git(root, "add", "-A");
     git(root, "-c", "user.name=ArchContext Test", "-c", "user.email=archcontext@example.test", "commit", "-q", "-m", "flows check fixture");
-    indexCodeGraphFixture(root, { ...process.env, ARCHCONTEXT_STATE_DIR: checkStateRoot });
+    indexCodeFactsFixture(root, { ...process.env, ARCHCONTEXT_STATE_DIR: checkStateRoot });
     // Like a projection, the check runs `codegraph sync`, which owns `.codegraph/`. Every other
     // path must stay untouched.
     const worktreeStatus = () => gitOut(root, "status", "--porcelain", "--ignored", "--", ".", ":(exclude).codegraph");
@@ -2045,8 +2045,8 @@ describe("archctx CLI", () => {
     const root = gitTempRoot("archctx-cli-docs-");
     initializeArchContextModel(root, "Docs App");
     const daemon = await createStartedDaemon({
-      codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-      codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+      codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+      codeFactsProviderFactory: () => new MockCodeFactsProvider(),
       localStore: new TestLocalStore()
     });
     const cli = (args: string[]) => runCli("docs", args, root, { runtimeClient: daemon });
@@ -2127,8 +2127,8 @@ describe("archctx CLI", () => {
     const root = mkdtempSync(join(tmpdir(), "archctx-cli-non-git-"));
     writeFileSync(join(root, "README.md"), "# tmp\n", "utf8");
     const daemon = await createStartedDaemon({
-      codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-      codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+      codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+      codeFactsProviderFactory: () => new MockCodeFactsProvider(),
       localStore: new TestLocalStore()
     });
     try {
@@ -2271,12 +2271,12 @@ describe("archctx CLI", () => {
       }));
     }
     commitProjectionFixture(root, "child-owned feature cycle");
-    indexCodeGraphFixture(root, testStateEnv(root));
+    indexCodeFactsFixture(root, testStateEnv(root));
     const previousStateDir = process.env.ARCHCONTEXT_STATE_DIR;
     process.env.ARCHCONTEXT_STATE_DIR = testStateRoot(root);
     const daemon = await createStartedDaemon({
-      codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-      codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+      codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+      codeFactsProviderFactory: () => new MockCodeFactsProvider(),
       localStore: new TestLocalStore()
     });
     try {
@@ -2877,8 +2877,8 @@ describe("archctx CLI", () => {
       mkdirSync(dirname(join(root, modulePath)), { recursive: true });
       writeFileSync(join(root, modulePath), original, "utf8");
       if (options.codeGraphReady) {
-        indexCodeGraphFixture(root, testStateEnv(root));
-        indexCodeGraphFixture(root);
+        indexCodeFactsFixture(root, testStateEnv(root));
+        indexCodeFactsFixture(root);
       }
 
       const ordinary = await runTestCli("docs", ["apply", "--profile", "repo-harness/v1", "--approved"], root);
@@ -3202,8 +3202,8 @@ describe("archctx CLI", () => {
         }),
         "utf8"
       );
-      indexCodeGraphFixture(root, testStateEnv(root));
-      indexCodeGraphFixture(root);
+      indexCodeFactsFixture(root, testStateEnv(root));
+      indexCodeFactsFixture(root);
       const baseline = await runTestCli("docs", ["apply", "--profile", "repo-harness/v1", "--approved"], root);
       expect(baseline.ok, JSON.stringify(baseline)).toBe(true);
       const nodePath = join(root, ".archcontext/model/nodes/capability.runtime-harness.hook-adapters.yaml");
@@ -3265,8 +3265,8 @@ describe("archctx CLI", () => {
       };
       const daemon = await createStartedDaemon({
         localStorePath: testRuntimePaths(root).localStorePath,
-        codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-        codeGraphProviderFactory: () => new MockCodeGraphProvider()
+        codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+        codeFactsProviderFactory: () => new MockCodeFactsProvider()
       });
       try {
         const adopted = await runCli("projection", ["run", "--request-json", JSON.stringify(request)], root, { runtimeClient: daemon });
@@ -3296,8 +3296,8 @@ describe("archctx CLI", () => {
     const { root, protocolRequest, acceptedChange } = await runAdoptedHookAdaptersScenario({ codeGraphReady: true });
     const daemon = await createStartedDaemon({
       localStorePath: testRuntimePaths(root).localStorePath,
-      codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-      codeGraphProviderFactory: () => new MockCodeGraphProvider()
+      codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+      codeFactsProviderFactory: () => new MockCodeFactsProvider()
     });
     const originalWrite = process.stderr.write.bind(process.stderr);
     let stderrOutput = "";
@@ -3339,8 +3339,8 @@ describe("archctx CLI", () => {
     const { root, protocolRequest, acceptedChange, signalPlan } = await runAdoptedHookAdaptersScenario({ codeGraphReady: true });
     const daemon = await createStartedDaemon({
       localStorePath: testRuntimePaths(root).localStorePath,
-      codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-      codeGraphProviderFactory: () => new MockCodeGraphProvider()
+      codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+      codeFactsProviderFactory: () => new MockCodeFactsProvider()
     });
     try {
       let injected = false;
@@ -3378,8 +3378,8 @@ describe("archctx CLI", () => {
     const { root, protocolRequest, acceptedChange } = await runAdoptedHookAdaptersScenario({ codeGraphReady: true });
     const daemon = await createStartedDaemon({
       localStorePath: testRuntimePaths(root).localStorePath,
-      codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-      codeGraphProviderFactory: () => new MockCodeGraphProvider()
+      codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+      codeFactsProviderFactory: () => new MockCodeFactsProvider()
     });
     const manifestPath = join(root, "docs/architecture/.projection-manifest.json");
     const manifestBefore = readFileSync(manifestPath, "utf8");

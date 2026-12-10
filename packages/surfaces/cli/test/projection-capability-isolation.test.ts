@@ -6,9 +6,9 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { canonicalRepositoryRoot, repositoryFingerprint } from "@archcontext/core/architecture-domain";
 import { listGitVisibleFiles } from "@archcontext/local-runtime/git-adapter";
 import { architectureDocumentationProjectionWorktreeDigest, loadNativeModelFromArchContext } from "@archcontext/core/projection-engine";
-import { CodeGraphAdapter } from "@archcontext/local-runtime/codegraph-adapter";
-import { indexCodeGraphFixture } from "../../../local-runtime/codegraph-adapter/test/real-index";
-import { MockCodeGraphProvider } from "@archcontext/local-runtime/test/codegraph-factories";
+import { ProviderCodeFactsAdapter } from "@archcontext/local-runtime/builtin-code-facts";
+import { indexCodeFactsFixture } from "../../../local-runtime/builtin-code-facts/test/real-index";
+import { MockCodeFactsProvider } from "@archcontext/local-runtime/test/builtin-code-facts-factories";
 import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-factories";
 import { createStartedDaemon } from "@archcontext/local-runtime/runtime-daemon";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
@@ -111,7 +111,7 @@ function seedFixture(root: string): void {
   git(root, "init", "-q");
   git(root, "config", "core.autocrlf", "false");
   commitAll(root, "capability isolation fixture");
-  indexCodeGraphFixture(root);
+  indexCodeFactsFixture(root);
 }
 
 function expectedSnapshot(root: string): ProjectionRequestV1["expected"] {
@@ -211,8 +211,8 @@ const baselineFixture = preparedFixture("archctx-isolation-baseline-", async (ro
   const prevState = process.env.ARCHCONTEXT_STATE_DIR;
   process.env.ARCHCONTEXT_STATE_DIR = baselineState;
   const daemon = await createStartedDaemon({
-    codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-    codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+    codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+    codeFactsProviderFactory: () => new MockCodeFactsProvider(),
     localStore: new TestLocalStore()
   });
   try {
@@ -232,8 +232,8 @@ async function withIsolationFixture(prefix: string, crlf: boolean, scenario: (fi
   const root = mkdtempSync(join(tmpdir(), prefix));
   const stateRoot = join(dirname(root), `.archctx-state-${basename(root)}`);
   const daemon = await createStartedDaemon({
-    codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-    codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+    codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+    codeFactsProviderFactory: () => new MockCodeFactsProvider(),
     localStore: new TestLocalStore()
   });
   const cli = (command: string, args: string[]) => runCli(command, args, root, { runtimeClient: daemon });
@@ -257,7 +257,7 @@ async function withIsolationFixture(prefix: string, crlf: boolean, scenario: (fi
       for (const [path, body] of Object.entries(docsSnapshot(root))) writeFileSync(join(root, path), body.replaceAll("\n", "\r\n"), "utf8");
     }
     commitAll(root, "project architecture documentation");
-    indexCodeGraphFixture(root);
+    indexCodeFactsFixture(root);
     await scenario({ root, daemon, cli, request, run });
   } finally {
     if (previousStateDir === undefined) delete process.env.ARCHCONTEXT_STATE_DIR;

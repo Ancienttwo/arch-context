@@ -1613,10 +1613,17 @@ describe("JSON schema contracts", () => {
     })).toBe(architectureSnapshotDigest(snapshot));
   });
 
-  test("architecture ledger schemas reject unsupported versions", () => {
+  test("architecture ledger schemas reject unsupported versions and retired hybrid ledger modes", () => {
     const schema = readJson("schemas/runtime/architecture-event.schema.json");
     const fixture = readJson("packages/contracts/fixtures/valid/architecture-event.json") as Record<string, Json>;
     expect(validateJsonSchema(schema as any, { ...fixture, schemaVersion: "archcontext.architecture-event/v2" }).valid).toBe(false);
+
+    const snapshotSchema = readJson("schemas/runtime/architecture-snapshot.schema.json");
+    const snapshot = readJson("packages/contracts/fixtures/valid/architecture-snapshot.json") as Record<string, Json>;
+    expect(validateJsonSchema(snapshotSchema as any, snapshot).valid).toBe(true);
+    for (const retiredMode of ["dual", "dual-compare", "ledger-shadow", "ledger", "ledger-authoritative"]) {
+      expect(validateJsonSchema(snapshotSchema as any, { ...snapshot, sourceMode: retiredMode }).valid).toBe(false);
+    }
   });
 
   test("architecture event schema requires explicit V2 evidence lifecycle operations", () => {

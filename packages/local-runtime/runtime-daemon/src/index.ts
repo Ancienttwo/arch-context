@@ -42,8 +42,8 @@ import {
   resolveCodeFactsProviderId,
   resolveEffectiveRepositoryProvider,
   runBuiltinIndexSeed,
-  type CodeGraphIndexSeedOptions,
-  type CodeGraphProvider
+  type BuiltinIndexSeedOptions,
+  type CodeFactsProvider
 } from "@archcontext/local-runtime/builtin-code-facts";
 import { Context7ExternalDocumentationAdapter } from "@archcontext/local-runtime/context7-adapter";
 import { CONTEXT7_ENABLED_ENV, CONTEXT7_MODE_ENV } from "@archcontext/local-runtime/context7-adapter";
@@ -136,7 +136,6 @@ export {
 export { runConstraintCheckCommand } from "./constraints-check";
 export { runFlowSelectorCheckCommand } from "./flow-selector-check";
 export { runStateMachineCheckCommand } from "./state-machine-check";
-export { runBuiltinIndexSeed as runCodeGraphIndexSeed } from "@archcontext/local-runtime/builtin-code-facts";
 export {
   inspectBuiltinRepositoryCodeFacts,
   preloadCodeFactsGrammars,
@@ -162,7 +161,7 @@ export interface RepositorySession {
 
 export interface RuntimeDeps {
   codeFacts?: CodeFactsPort;
-  codeGraphProviderFactory?: (repository: RepositoryRegistration) => CodeGraphProvider;
+  codeFactsProviderFactory?: (repository: RepositoryRegistration) => CodeFactsProvider;
   modelStore?: ModelStorePort;
   localStore?: RuntimeLocalStore;
   changeSetEngine?: ChangeSetEngine;
@@ -185,7 +184,7 @@ export interface RuntimeCompositionReport {
   productionSafe: boolean;
   adapters: {
     codeFacts: "builtin" | "injected";
-    codeGraphProviderFactory: "builtin" | "injected";
+    codeFactsProviderFactory: "builtin" | "injected";
     modelStore: "yaml" | "injected";
     localStore: "sqlite" | "injected";
     changeSetEngine: "default" | "injected";
@@ -206,7 +205,7 @@ interface RuntimeConstructionOptions {
  */
 export class ArchctxDaemon implements LocalRuntimeClient {
   private readonly codeFacts: CodeFactsPort;
-  private readonly codeGraphProviderFactory?: (repository: RepositoryRegistration) => CodeGraphProvider;
+  private readonly codeFactsProviderFactory?: (repository: RepositoryRegistration) => CodeFactsProvider;
   private readonly modelStore: ModelStorePort;
   private readonly localStore: RuntimeLocalStore;
   private readonly changeSetEngine: ChangeSetEngine;
@@ -230,7 +229,7 @@ export class ArchctxDaemon implements LocalRuntimeClient {
     try {
       if (options.compositionMode === "production") assertProductionRuntimeDeps(deps);
       this.codeFacts = deps.codeFacts ?? new BuiltinCodeFactsAdapter();
-      this.codeGraphProviderFactory = deps.codeGraphProviderFactory;
+      this.codeFactsProviderFactory = deps.codeFactsProviderFactory;
       this.modelStore = deps.modelStore ?? new YamlModelStore();
       this.localStore = deps.localStore ?? new SqliteLocalStore(deps.localStorePath ?? defaultLocalStorePath());
       this.changeSetEngine = deps.changeSetEngine ?? new ChangeSetEngine({
@@ -272,7 +271,7 @@ export class ArchctxDaemon implements LocalRuntimeClient {
         localStore: this.localStore,
         sessions: this.sessions,
         openSession: (root) => this.openSession(root),
-        ...(this.codeGraphProviderFactory ? { codeGraphProviderFactory: this.codeGraphProviderFactory } : {}),
+        ...(this.codeFactsProviderFactory ? { codeFactsProviderFactory: this.codeFactsProviderFactory } : {}),
         readModelStore: this.modelStore
       });
       this.recommendationsService = new RecommendationsService({
@@ -323,8 +322,7 @@ export class ArchctxDaemon implements LocalRuntimeClient {
         codeFacts: this.codeFacts,
         readModelStore: this.modelStore,
         localStore: this.localStore,
-        externalDocumentationService: this.externalDocumentationService,
-        runtimeArchitectureLedgerContextPort: () => undefined
+        externalDocumentationService: this.externalDocumentationService
       });
       this.composition = runtimeCompositionReport(deps, options.compositionMode ?? "embedded");
     } catch (error) { throw publicOperationFailure(error); }
@@ -484,7 +482,7 @@ export class ArchctxDaemon implements LocalRuntimeClient {
     } as unknown as Json);
   }
 
-  async indexSeed(root: string, options: CodeGraphIndexSeedOptions = {}): Promise<JsonEnvelope> {
+  async indexSeed(root: string, options: BuiltinIndexSeedOptions = {}): Promise<JsonEnvelope> {
     try {
       const result: IndexSeedResultV1 = await runBuiltinIndexSeed(root, options);
       return okEnvelope("index.seed", result as unknown as Json);
@@ -916,7 +914,7 @@ function runtimeCompositionReport(deps: RuntimeDeps, mode: RuntimeCompositionMod
     productionSafe: blocked.length === 0,
     adapters: {
       codeFacts: deps.codeFacts ? "injected" : "builtin",
-      codeGraphProviderFactory: deps.codeGraphProviderFactory ? "injected" : "builtin",
+      codeFactsProviderFactory: deps.codeFactsProviderFactory ? "injected" : "builtin",
       modelStore: deps.modelStore ? "injected" : "yaml",
       localStore: deps.localStore ? "injected" : "sqlite",
       changeSetEngine: deps.changeSetEngine ? "injected" : "default",
@@ -928,7 +926,7 @@ function runtimeCompositionReport(deps: RuntimeDeps, mode: RuntimeCompositionMod
 }
 
 function blockedProductionInjections(deps: RuntimeDeps): string[] {
-  return ["codeFacts", "codeGraphProviderFactory", "modelStore", "localStore", "changeSetEngine", "externalDocumentation", "clock"].filter((key) => key in deps);
+  return ["codeFacts", "codeFactsProviderFactory", "modelStore", "localStore", "changeSetEngine", "externalDocumentation", "clock"].filter((key) => key in deps);
 }
 
 function completeTaskProjectionDrift(root: string): { projectionDrift?: CompleteTaskProjectionDriftInput; projectionFreshness?: CompleteTaskProjectionFreshnessInput } {

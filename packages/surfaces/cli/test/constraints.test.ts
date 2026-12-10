@@ -9,7 +9,7 @@ import { stableYaml } from "@archcontext/contracts";
 import { defaultCodeFactsStorePath } from "@archcontext/local-runtime/code-facts-store";
 import { runtimeStatePaths } from "@archcontext/local-runtime/local-store-sqlite";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
-import { indexCodeGraphFixture } from "../../../local-runtime/codegraph-adapter/test/real-index";
+import { indexCodeFactsFixture } from "../../../local-runtime/builtin-code-facts/test/real-index";
 
 const cli = resolve(import.meta.dir, "../bin/archctx");
 const root = mkdtempSync(join(tmpdir(), "archctx-constraints-cli-"));
@@ -60,7 +60,7 @@ beforeAll(() => {
   write("src/core/a.ts", 'import { b } from "../effects/b";\nexport const a = b;\n');
   write("src/effects/b.ts", "export const b = 1;\n");
   git("init", "-q"); git("add", "-A"); git("commit", "-qm", "fixture");
-  indexCodeGraphFixture(root, env);
+  indexCodeFactsFixture(root, env);
 }, 60_000);
 afterAll(() => {
   for (const directory of [root, state]) rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

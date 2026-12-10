@@ -35,9 +35,9 @@ import {
   type ArchitectureLedgerScope
 } from "@archcontext/core/architecture-ledger";
 import { planRecommendationRun, recommendationRunLedgerPayload } from "@archcontext/core/recommendation-engine";
-import { CodeGraphAdapter } from "@archcontext/local-runtime/codegraph-adapter";
+import { ProviderCodeFactsAdapter } from "@archcontext/local-runtime/builtin-code-facts";
 import { runtimeStatePaths } from "@archcontext/local-runtime/local-store-sqlite";
-import { MockCodeGraphProvider } from "@archcontext/local-runtime/test/codegraph-factories";
+import { MockCodeFactsProvider } from "@archcontext/local-runtime/test/builtin-code-facts-factories";
 import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-factories";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
 import { assessRefactor } from "../../../core/refactor-assessment/src/index";
@@ -94,8 +94,8 @@ function gitOut(root: string, ...args: string[]): string {
 
 function startDaemon(store: TestLocalStore, now = "2026-09-03T13:30:00.000Z") {
   return createStartedDaemon({
-    codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-    codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+    codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+    codeFactsProviderFactory: () => new MockCodeFactsProvider(),
     localStore: store,
     clock: () => now
   });
@@ -566,7 +566,7 @@ describe("daemon refactorVerify", () => {
       // The fixture repository carries no CodeGraph index, so the honest verdict is that this
       // measurement decides nothing — never `resolved`. A daemon-level `resolved` is unreachable
       // from a test: `runRefactorScan` reads its code facts from the on-disk `.codegraph` index and
-      // the real `codegraph` binary, not from the injectable `codeGraphProviderFactory`, so the
+      // the real `codegraph` binary, not from the injectable `codeFactsProviderFactory`, so the
       // complete-coverage path stays covered by the planner-level S4 test above.
       expect(data.disposition).toBe("stale");
       expect(data.resolveCommand).toBeNull();

@@ -6,8 +6,8 @@ import { type RmDirOptions, rmSync as nodeRmSync, mkdtempSync, writeFileSync, re
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createStartedDaemon } from "../src/index";
-import { CodeGraphAdapter } from "@archcontext/local-runtime/codegraph-adapter";
-import { MockCodeGraphProvider } from "@archcontext/local-runtime/test/codegraph-factories";
+import { ProviderCodeFactsAdapter } from "@archcontext/local-runtime/builtin-code-facts";
+import { MockCodeFactsProvider } from "@archcontext/local-runtime/test/builtin-code-facts-factories";
 import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-factories";
 
 export function rmSync(path: string, options?: RmDirOptions): void {
@@ -64,8 +64,8 @@ export function readText(path: string): string {
 
 export function createStartedTestDaemon(deps: Parameters<typeof createStartedDaemon>[0] = {}) {
   return createStartedDaemon({
-    codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-    codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+    codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+    codeFactsProviderFactory: () => new MockCodeFactsProvider(),
     localStore: new TestLocalStore(),
     ...deps
   });

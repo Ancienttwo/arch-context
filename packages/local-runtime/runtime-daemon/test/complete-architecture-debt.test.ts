@@ -9,7 +9,7 @@ import { publishedSchemaIssues } from "../../../contracts/test/published-schemas
 import { createStartedTestDaemon, tempRepo, removeTempRepo } from "./runtime-test-fixtures";
 import { readArchitectureDebt } from "../src/architecture-debt";
 import { runStateMachineCheckCommand } from "../src/state-machine-check";
-import { indexCodeGraphFixture, syncCodeGraphFixture } from "../../codegraph-adapter/test/real-index";
+import { indexCodeFactsFixture, syncCodeFactsFixture } from "../../builtin-code-facts/test/real-index";
 
 function write(root: string, path: string, value: string) {
   mkdirSync(dirname(join(root, path)), { recursive: true });
@@ -118,7 +118,7 @@ test("state machine debt: complete reports rules, and anchors go stale until the
     // Without an index a changed path cannot rule out a callee, so the symbol anchor is a coverage gap.
     expect(readArchitectureDebt(root, { changedPaths: ["src/main.ts"] }).coverageReasonCodes).toContain("state-machines:index-missing");
 
-    indexCodeGraphFixture(root);
+    indexCodeFactsFixture(root);
     try {
       const check = runStateMachineCheckCommand(root);
       const anchors = (check.data as any).machines[0].anchors;
@@ -146,26 +146,26 @@ test("state machine debt: complete reports rules, and anchors go stale until the
       expect((runStateMachineCheckCommand(root).data as any).machines[0].anchors[1]).toMatchObject({ status: "unchecked", reason: "index-stale" });
 
       write(root, "src/job.ts", JOB.replace("port.send(1)", "port.send(2)"));
-      syncCodeGraphFixture(root);
+      syncCodeFactsFixture(root);
       expect(stale(["src/job.ts"]).filter(entry => entry[3] !== null)).toEqual([["anchor-changed", ["src/job.ts"], "finish", "Store.finish"]]);
 
       // A callee edit in another file selects the anchor through that path; the item keeps the anchor's path.
       write(root, "src/job.ts", JOB);
       write(root, "src/rules.ts", RULES.replace("value * 2", "value * 3"));
-      syncCodeGraphFixture(root);
+      syncCodeFactsFixture(root);
       expect(stale(["src/rules.ts"])).toEqual([["anchor-changed", ["src/job.ts"], "finish", "Store.finish"]]);
 
       // A sibling declared on the anchor's last line is not part of its body, so its callee is not the anchor's.
       write(root, "src/rules.ts", `${RULES}export function spare(): number {\n  return 0;\n}\n`);
       write(root, "src/job.ts", JOB.replace("scale,", "scale, spare,").replace("port.send(1);\n  }", "port.send(1);\n  } other(): number { return spare(); }"));
-      syncCodeGraphFixture(root);
+      syncCodeFactsFixture(root);
       expect((runStateMachineCheckCommand(root).data as any).machines[0].anchors[1].callees.map((callee: any) => callee.qualifiedName)).toEqual(["decide", "measure", "scale"]);
 
       // A deleted callee file still selects the anchor, which the index cannot measure until a sync.
       rmSync(join(root, "src/rules.ts"));
       expect(readArchitectureDebt(root, { changedPaths: ["src/rules.ts"] }).coverageReasonCodes).toContain("state-machines:index-stale");
       // After the sync the index holds no edge into the deleted file, and the path still selects the anchor.
-      syncCodeGraphFixture(root);
+      syncCodeFactsFixture(root);
       expect(stale(["src/rules.ts"])).toEqual([["anchor-changed", ["src/job.ts"], "finish", "Store.finish"]]);
       // A symbol anchor whose own file is gone as well is selected and reported as missing.
       rmSync(join(root, "src/job.ts"));
@@ -190,12 +190,12 @@ test("invalid models keep the schema gate and never publish a fabricated clean d
 });
 
 test("D6-A embedded unknown provider failure is safe and never saves a successful review", async () => {
-  const { CodeGraphAdapter } = await import("@archcontext/local-runtime/codegraph-adapter");
-  const { MockCodeGraphProvider } = await import("@archcontext/local-runtime/test/codegraph-factories");
+  const { ProviderCodeFactsAdapter } = await import("@archcontext/local-runtime/builtin-code-facts");
+  const { MockCodeFactsProvider } = await import("@archcontext/local-runtime/test/builtin-code-facts-factories");
   const { failureIssues } = await import("@archcontext/contracts");
   const root = tempRepo();
   const store = new TestLocalStore();
-  const facts = new CodeGraphAdapter(new MockCodeGraphProvider());
+  const facts = new ProviderCodeFactsAdapter(new MockCodeFactsProvider());
   const daemon = await createStartedTestDaemon({ codeFacts: facts, localStore: store });
   const sentinel = "/private/provider/root Authorization=provider-secret source-body";
   try {

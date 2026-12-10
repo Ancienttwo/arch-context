@@ -33,7 +33,6 @@
       "@archcontext/local-runtime/builtin-code-facts": ["./packages/local-runtime/builtin-code-facts/src/index.ts"],
       "@archcontext/local-runtime/code-facts-extractor": ["./packages/local-runtime/code-facts-extractor/src/index.ts"],
       "@archcontext/local-runtime/code-facts-store": ["./packages/local-runtime/code-facts-store/src/index.ts"],
-      "@archcontext/local-runtime/codegraph-adapter": ["./packages/local-runtime/codegraph-adapter/src/index.ts"],
       "@archcontext/local-runtime/context7-adapter": ["./packages/local-runtime/context7-adapter/src/index.ts"],
       "@archcontext/local-runtime/egress": ["./packages/local-runtime/runtime-daemon/src/egress.ts"],
       "@archcontext/local-runtime/egress-admission": ["./packages/local-runtime/egress-admission/src/index.ts"],
@@ -46,7 +45,7 @@
       "@archcontext/local-runtime/descriptor-write": ["./packages/local-runtime/descriptor-write/src/index.ts"],
       "@archcontext/local-runtime/runtime-state-paths": ["./packages/local-runtime/runtime-state-paths/src/index.ts"],
       "@archcontext/local-runtime/search-tokenizer": ["./packages/local-runtime/search-tokenizer/src/index.ts"],
-      "@archcontext/local-runtime/test/codegraph-factories": ["./packages/local-runtime/codegraph-adapter/test/factories.ts"],
+      "@archcontext/local-runtime/test/builtin-code-facts-factories": ["./packages/local-runtime/builtin-code-facts/test/factories.ts"],
       "@archcontext/local-runtime/test/local-store-factories": ["./packages/local-runtime/local-store-sqlite/test/factories.ts"],
       "@archcontext/surfaces": ["./packages/surfaces/src/index.ts"],
       "@archcontext/surfaces/cli": ["./packages/surfaces/cli/src/main.ts"]

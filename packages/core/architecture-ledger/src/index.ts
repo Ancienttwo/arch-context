@@ -1,13 +1,9 @@
 import { Buffer } from "node:buffer";
 import {
   architectureEventHash,
-  architectureSnapshotDigest,
   digestJson,
-  refactorRecommendationStatusView,
   type ArchitectureEventV1,
-  type ArchitectureLedgerMode,
   type ArchitectureRepositoryIdentityV1,
-  type ArchitectureSnapshotV2,
   type ArchitectureWorktreeIdentityV1,
   type EvidenceBindingV1,
   type EvidenceLifecycleOperationV1,
@@ -17,15 +13,10 @@ import {
   type Json,
   type RecommendationRunV1,
   type RecommendationV2,
-  type RecommendationV3,
-  type RefactorDecisionStatus,
-  type AgentJobV1
+  type RecommendationV3
 } from "@archcontext/contracts";
-import type { ChangeSetDraft } from "@archcontext/core/changeset-engine";
-import { canonicalArchitectureYaml, parseJsonOrStableYaml } from "@archcontext/core/architecture-domain";
+import { parseJsonOrStableYaml } from "@archcontext/core/architecture-domain";
 
-export type ArchitectureLedgerWriter = "runtime-daemon";
-export const ARCHITECTURE_LEDGER_GIT_CURSOR_ID = "source.git.current";
 export const ARCHITECTURE_EVIDENCE_LIFECYCLE_PAYLOAD_VERSION = "archcontext.architecture-evidence-lifecycle/v2" as const;
 
 export interface ArchitectureLedgerScope {
@@ -71,27 +62,6 @@ export type ArchitectureLedgerOperation =
   | { op: "upsert_constraint"; constraint: ArchitectureLedgerConstraintRecord }
   | { op: "delete_constraint"; constraintId: string };
 
-export interface ArchitectureAuditRunV1 {
-  schemaVersion: "archcontext.architecture-audit-run/v1";
-  runId: string;
-  jobId: string;
-  reportId: string;
-  status: "pending" | "issuing" | "issued" | "failed";
-  repoNameWithOwner: string;
-  repoVisibility: "public" | "private" | "internal";
-  baseSha: string;
-  issueDraftDigests: string[];
-  issuedIssues?: { draftId: string; draftDigest?: string; number: number; url: string; issuedAt: string }[];
-  inputDigest: string;
-  outputDigest: string;
-  createdAt: string;
-  auditRunDigest: string;
-}
-
-/**
- * A recommendation as carried by an architecture event. The `RecommendationV2` arm exists only
- * for events written before `ledger migrate --recommendation-v3`; it is removed at `0.6.0`.
- */
 export type RecommendationLedgerRecordV1 = RecommendationV2 | RecommendationV3;
 
 export interface ArchitectureLedgerEventPayload {
@@ -104,58 +74,10 @@ export interface ArchitectureLedgerEventPayload {
   evidenceOperations?: EvidenceLifecycleOperationV1[];
   recommendationRuns?: RecommendationRunV1[];
   recommendations?: RecommendationLedgerRecordV1[];
-  agentJobs?: AgentJobV1[];
-  auditRuns?: ArchitectureAuditRunV1[];
   projectionState?: Record<string, Json>;
   sourceCursors?: Record<string, Json>[];
   waivers?: Record<string, Json>[];
   feedback?: Record<string, Json>[];
-  /** Approval of committed YAML ChangeSets; this does not materialize ledger graph operations. */
-  acceptedCommittedChange?: AcceptedCommittedChangePayloadV1 | AcceptedCommittedChangePayloadV2;
-}
-
-/** Recorded single-journal node-rename acceptances; no longer issued, still valid in the ledger. */
-export interface AcceptedCommittedChangePayloadV1 {
-  schemaVersion: "archcontext.accepted-committed-change/v1";
-  journalId: string;
-  changeSetId: string;
-  fileSetDigest: string;
-  modelDigest: string;
-  reasonCodes: string[];
-  affectedNodeIds: string[];
-  authority: "yaml";
-}
-
-export interface AcceptedCommittedChangeJournalV2 {
-  journalId: string;
-  changeSetId: string;
-  committedAt: string;
-  /** NativeModel digests journaled around this ChangeSet's writes. */
-  before: string;
-  after: string;
-}
-
-/**
- * Operator acceptance of an ordered journal chain from the projection manifest's baseline model
- * digest to the current model digest. The node sets are labels only: the chain carries soundness.
- */
-export interface AcceptedCommittedChangePayloadV2 {
-  schemaVersion: "archcontext.accepted-committed-change/v2";
-  journals: AcceptedCommittedChangeJournalV2[];
-  fileSetDigest: string;
-  baselineModelDigest: string;
-  modelDigest: string;
-  reasonCodes: string[];
-  affectedNodeIds: string[];
-  directlyEditedNodeIds: string[];
-  affectedAncestorNodeIds: string[];
-  carriedNodeIds: string[];
-  projectionWorktreeDigest: string;
-  /** Whether the baseline manifest matched the HEAD commit or the latest journaled write, and which one. */
-  baselineAnchor: "head" | "journal";
-  baselineAnchorRef: string;
-  acceptancePlanId: string;
-  authority: "yaml";
 }
 
 export interface ArchitectureLedgerGraphState {
@@ -169,14 +91,6 @@ export interface ArchitectureLedgerModelFile {
   body: string;
   digest?: string;
   schemaVersion?: string;
-}
-
-export interface ArchitectureLedgerProjectionFile {
-  path: string;
-  body: string;
-  digest: string;
-  targetKind: "entity" | "relation" | "constraint";
-  targetId: string;
 }
 
 export interface ArchitectureLedgerYamlImportRecord {
@@ -198,42 +112,16 @@ export interface ArchitectureLedgerYamlUnsupportedFile {
   message: string;
 }
 
-export interface ArchitectureLedgerDriftReport {
-  schemaVersion: "archcontext.architecture-ledger-drift/v1";
-  ok: boolean;
-  semanticDrift: boolean;
-  sourceGraphDigest: string;
-  projectedGraphDigest: string;
-  projectionDigest: string;
-  reasonCodes: string[];
-  unsupportedFiles: ArchitectureLedgerYamlUnsupportedFile[];
-  ignoredFiles: ArchitectureLedgerYamlIgnoredFile[];
-  projectionDiffs?: ArchitectureLedgerProjectionDiff[];
-}
-
-export interface ArchitectureLedgerProjectionDiff {
-  path: string;
-  reasonCode: "projection-file-missing" | "projection-file-digest-mismatch" | "projection-file-extra";
-  expectedDigest?: string;
-  actualDigest?: string;
-  targetKind?: ArchitectureLedgerProjectionFile["targetKind"];
-  targetId?: string;
-}
-
 export interface ArchitectureLedgerYamlImportPlan {
   schemaVersion: "archcontext.architecture-ledger-yaml-import-plan/v1";
-  sourceMode: "yaml";
   dryRun: true;
   event: ArchitectureEventV1;
   state: ArchitectureLedgerGraphState;
   graphDigest: string;
   sourceDigest: string;
-  projectionDigest: string;
   imported: ArchitectureLedgerYamlImportRecord[];
   ignoredFiles: ArchitectureLedgerYamlIgnoredFile[];
   unsupportedFiles: ArchitectureLedgerYamlUnsupportedFile[];
-  projectedFiles: ArchitectureLedgerProjectionFile[];
-  drift: ArchitectureLedgerDriftReport;
 }
 
 export interface ArchitectureLedgerYamlImportInput extends ArchitectureLedgerScope {
@@ -243,66 +131,8 @@ export interface ArchitectureLedgerYamlImportInput extends ArchitectureLedgerSco
   command?: string;
 }
 
-export interface ArchitectureLedgerChangeSetApplyInput extends ArchitectureLedgerScope {
-  draft: ChangeSetDraft;
-  files: ArchitectureLedgerModelFile[];
-  previousEvidenceState: EvidenceStateAtCursorV1;
-  createdAt: string;
-  writeMode: "dual" | "ledger-with-projection";
-  command?: string;
-}
-
-export interface ArchitectureLedgerGitDriftInput {
-  state: ArchitectureLedgerGraphState;
-  files: ArchitectureLedgerModelFile[];
-  createdAt: string;
-  command?: string;
-}
-
-export interface ArchitectureLedgerYamlRebuildInput extends ArchitectureLedgerYamlImportInput {
-  previousState: ArchitectureLedgerGraphState;
-}
-
-export interface ArchitectureLedgerGitCursor {
-  schemaVersion: "archcontext.git-cursor/v1";
-  cursorId: typeof ARCHITECTURE_LEDGER_GIT_CURSOR_ID;
-  source: "git";
-  branch: string;
-  headSha: string;
-  worktreeDigest: string;
-  sourceDigest: string;
-  graphDigest: string;
-  projectionDigest: string;
-  fileCount: number;
-  importedCount: number;
-  ignoredFileCount: number;
-  unsupportedFileCount: number;
-  cursorDigest: string;
-}
-
-export interface ArchitectureLedgerCursorRefreshPlan {
-  schemaVersion: "archcontext.architecture-ledger-cursor-refresh-plan/v1";
-  event: ArchitectureEventV1;
-  cursor: ArchitectureLedgerGitCursor;
-  graphDigest: string;
-}
-
-export interface ArchitectureLedgerExternalProjectionProposalPlan {
-  schemaVersion: "archcontext.architecture-ledger-external-projection-proposal-plan/v1";
-  event: ArchitectureEventV1;
-  cursor: ArchitectureLedgerGitCursor;
-  proposedGraphDigest: string;
-  baseGraphDigest: string;
-  sourceDigest: string;
-  projectionDigest: string;
-  imported: ArchitectureLedgerYamlImportRecord[];
-  ignoredFiles: ArchitectureLedgerYamlIgnoredFile[];
-  unsupportedFiles: ArchitectureLedgerYamlUnsupportedFile[];
-  drift: ArchitectureLedgerDriftReport;
-}
-
 export interface ArchitectureLedgerAppendInput {
-  writer: ArchitectureLedgerWriter;
+  writer: "runtime-daemon";
   events: ArchitectureEventV1[];
   faultAfterEvents?: number;
 }
@@ -314,58 +144,6 @@ export interface ArchitectureLedgerAppendResult {
   entityCount: number;
   relationCount: number;
   constraintCount: number;
-}
-
-export interface ArchitectureLedgerSnapshotInput extends ArchitectureLedgerScope {
-  snapshotId?: string;
-  sourceMode: ArchitectureLedgerMode;
-  projectionDigest: string;
-  inputDigests: ArchitectureSnapshotV2["inputDigests"];
-  createdAt: string;
-}
-
-export interface ArchitectureLedgerReplayInput extends ArchitectureLedgerScope {
-  untilEventId?: string;
-  snapshotId?: string;
-  mode?: "anchored" | "genesis";
-}
-
-export interface ArchitectureLedgerReplayResult {
-  events: ArchitectureEventV1[];
-  state: ArchitectureLedgerGraphState;
-  evidenceState: EvidenceStateAtCursorV1;
-  graphDigest: string;
-  cursor: {
-    eventCount: number;
-    lastEventSequence: number;
-    lastEventId?: string;
-    lastEventHash?: string;
-  };
-  replay: {
-    mode: "anchored" | "genesis";
-    anchorSnapshotId?: string;
-    anchorEventSequence: number;
-    tailEventCount: number;
-  };
-}
-
-export interface ArchitectureLedgerReplayVerification {
-  ok: boolean;
-  materializedDigest: string;
-  replayedDigest: string;
-  materializedEvidenceDigest: string;
-  replayedEvidenceDigest: string;
-  anchoredTailEventCount: number;
-  eventCount: number;
-  mismatches: string[];
-}
-
-export interface ArchitectureLedgerIntegrityResult {
-  ok: boolean;
-  graphDigest: string;
-  eventCount: number;
-  snapshotCount: number;
-  failures: string[];
 }
 
 export type ArchitectureBookSubjectKind = "entity" | "relation" | "constraint";
@@ -458,14 +236,6 @@ export interface ArchitectureBookQueryResult {
   reasonCodes: string[];
 }
 
-export interface ArchitectureBookShowResult {
-  schemaVersion: "archcontext.architecture-book-show/v1";
-  id: string;
-  found: boolean;
-  subject?: ArchitectureBookSubjectRecord;
-  reasonCode?: "subject-not-found";
-}
-
 export interface ArchitectureBookNeighborsResult {
   schemaVersion: "archcontext.architecture-book-neighbors/v1";
   id: string;
@@ -474,29 +244,6 @@ export interface ArchitectureBookNeighborsResult {
   nodes: (ArchitectureBookSubjectRecord & { distance: number })[];
   relations: (ArchitectureBookSubjectRecord & { distance: number })[];
   constraints: (ArchitectureBookSubjectRecord & { distance: number })[];
-  budget: ArchitectureBookBudgetReadback;
-  reasonCodes: string[];
-}
-
-export interface ArchitectureBookTimelineEntry {
-  eventId: string;
-  eventType: string;
-  timestamp: string;
-  source: ArchitectureEventV1["source"];
-  headSha: string;
-  summary?: string;
-  title?: string;
-  operationCount: number;
-  affectedSubjects: string[];
-  resultingDigest: string;
-}
-
-export interface ArchitectureBookTimelineResult {
-  schemaVersion: "archcontext.architecture-book-timeline/v1";
-  subjectId?: string;
-  sinceEventId?: string;
-  sinceFound: boolean;
-  events: ArchitectureBookTimelineEntry[];
   budget: ArchitectureBookBudgetReadback;
   reasonCodes: string[];
 }
@@ -526,42 +273,6 @@ export interface ArchitectureBookDiffResult {
   };
   budget: ArchitectureBookBudgetReadback;
   reasonCodes: string[];
-}
-
-export interface ArchitectureBookEvidenceResult {
-  schemaVersion: "archcontext.architecture-book-evidence/v1";
-  id: string;
-  evidenceItems: EvidenceItemV2[];
-  evidenceBindings: EvidenceBindingV1[];
-  budget: ArchitectureBookBudgetReadback;
-  reasonCodes: string[];
-}
-
-export interface ArchitectureBookRecommendationsResult {
-  schemaVersion: "archcontext.architecture-book-recommendations/v1";
-  openOnly: boolean;
-  recommendations: RecommendationLedgerRecordV1[];
-  /**
-   * The returned refactor recommendations whose human status is audit only (ADR-0046): recorded in
-   * this ledger, but the checkout carries no Git decision for it, so it is history and not the
-   * current status of its subject. Empty when `openOnly`, which never returns them.
-   */
-  ledgerAuditRecommendationIds: string[];
-  explanations?: ArchitectureBookSelectionExplanation[];
-  budget: ArchitectureBookBudgetReadback;
-  reasonCodes: string[];
-}
-
-const ACTIVE_BOOK_RECOMMENDATION_STATUSES = new Set<RecommendationV2["status"]>(["open", "acknowledged", "deferred"]);
-
-export function normalizeArchitectureLedgerEvent(event: ArchitectureEventV1, previousEventHash: string | null): ArchitectureEventV1 {
-  const normalized = {
-    ...event,
-    previousEventHash,
-    eventHash: undefined
-  };
-  const eventHash = architectureEventHash(normalized as ArchitectureEventV1);
-  return { ...event, previousEventHash, eventHash };
 }
 
 export function architectureLedgerStateDigest(state: ArchitectureLedgerGraphState): string {
@@ -607,13 +318,6 @@ export function architectureLedgerBookSubjects(state: ArchitectureLedgerGraphSta
     }))
   ];
   return subjects.sort(compareBookSubjects);
-}
-
-export function showArchitectureLedgerBookSubject(state: ArchitectureLedgerGraphState, id: string): ArchitectureBookShowResult {
-  const subject = architectureLedgerBookSubjects(state).find((candidate) => candidate.id === id);
-  return subject
-    ? { schemaVersion: "archcontext.architecture-book-show/v1", id, found: true, subject }
-    : { schemaVersion: "archcontext.architecture-book-show/v1", id, found: false, reasonCode: "subject-not-found" };
 }
 
 export function queryArchitectureLedgerBook(input: ArchitectureBookBudgetInput & {
@@ -742,50 +446,6 @@ export function queryArchitectureLedgerBookNeighbors(input: ArchitectureBookBudg
   };
 }
 
-export function queryArchitectureLedgerBookTimeline(input: ArchitectureBookBudgetInput & {
-  events: ArchitectureEventV1[];
-  subjectId?: string;
-  sinceEventId?: string;
-}): ArchitectureBookTimelineResult {
-  let sinceFound = input.sinceEventId === undefined;
-  const entries: ArchitectureBookTimelineEntry[] = [];
-  for (const event of input.events) {
-    if (!sinceFound) {
-      sinceFound = event.eventId === input.sinceEventId;
-      continue;
-    }
-    const payload = architectureLedgerPayload(event);
-    const operations = payload.operations ?? [];
-    const affectedSubjects = uniqueSorted(operations.flatMap(affectedSubjectsForOperation));
-    if (input.subjectId && !affectedSubjects.includes(input.subjectId)) continue;
-    entries.push({
-      eventId: event.eventId,
-      eventType: event.eventType,
-      timestamp: event.timestamp,
-      source: event.source,
-      headSha: event.headSha,
-      ...(payload.summary ? { summary: payload.summary } : {}),
-      ...(payload.title ? { title: payload.title } : {}),
-      operationCount: operations.length,
-      affectedSubjects,
-      resultingDigest: event.resultingDigest
-    });
-  }
-  const limited = applyArchitectureBookBudget(entries.sort((left, right) => left.timestamp.localeCompare(right.timestamp) || left.eventId.localeCompare(right.eventId)), input);
-  return {
-    schemaVersion: "archcontext.architecture-book-timeline/v1",
-    ...(input.subjectId ? { subjectId: input.subjectId } : {}),
-    ...(input.sinceEventId ? { sinceEventId: input.sinceEventId } : {}),
-    sinceFound,
-    events: limited.items,
-    budget: limited.budget,
-    reasonCodes: [
-      ...(sinceFound ? [] : ["since-ref-not-found"]),
-      ...limited.budget.reasonCodes
-    ]
-  };
-}
-
 export function diffArchitectureLedgerBookStates(input: ArchitectureBookBudgetInput & {
   previousState: ArchitectureLedgerGraphState;
   nextState: ArchitectureLedgerGraphState;
@@ -832,118 +492,24 @@ export function diffArchitectureLedgerBookStates(input: ArchitectureBookBudgetIn
   };
 }
 
-export function queryArchitectureLedgerBookEvidence(input: ArchitectureBookBudgetInput & {
-  events: ArchitectureEventV1[];
-  id: string;
-}): ArchitectureBookEvidenceResult {
-  const evidenceState = replayArchitectureLedgerEvidenceState(input.events);
-  const evidenceItems = evidenceState.evidenceItems
-    .filter((item) => item.evidenceId === input.id || item.subject === input.id || item.selector.id === input.id);
-  const evidenceBindings = evidenceState.evidenceBindings
-    .filter((binding) => binding.bindingId === input.id || binding.evidenceId === input.id || binding.target.id === input.id);
-  const tagged = [
-    ...evidenceItems.map((item) => ({ itemType: "evidenceItem" as const, value: item })),
-    ...evidenceBindings.map((binding) => ({ itemType: "evidenceBinding" as const, value: binding }))
-  ].sort((left, right) => `${left.itemType}:${evidenceRecordId(left.value)}`.localeCompare(`${right.itemType}:${evidenceRecordId(right.value)}`));
-  const limited = applyArchitectureBookBudget(tagged, input);
-  return {
-    schemaVersion: "archcontext.architecture-book-evidence/v1",
-    id: input.id,
-    evidenceItems: limited.items.filter((item) => item.itemType === "evidenceItem").map((item) => item.value as EvidenceItemV2),
-    evidenceBindings: limited.items.filter((item) => item.itemType === "evidenceBinding").map((item) => item.value as EvidenceBindingV1),
-    budget: limited.budget,
-    reasonCodes: limited.budget.reasonCodes
-  };
-}
-
-export function queryArchitectureLedgerBookRecommendations(input: ArchitectureBookBudgetInput & {
-  events: ArchitectureEventV1[];
-  openOnly?: boolean;
-  /**
-   * The Git decision of every decided refactor recommendation in the checkout, by id (ADR-0046).
-   * A refactor record's status is read through it; practice records keep their ledger status. A
-   * refactor record whose recorded human status has no Git file is audit only and never active.
-   */
-  refactorDecisionStatuses: ReadonlyMap<string, RefactorDecisionStatus>;
-}): ArchitectureBookRecommendationsResult {
-  const entries = latestBookRecommendations(input.events)
-    .map((recommendation) => bookRecommendationStatus(recommendation, input.refactorDecisionStatuses))
-    .filter((entry) => !input.openOnly || (entry.authority !== "ledger-audit" && ACTIVE_BOOK_RECOMMENDATION_STATUSES.has(entry.recommendation.status)));
-  const ledgerAudit = new Set(entries.filter((entry) => entry.authority === "ledger-audit").map((entry) => entry.recommendation.recommendationId));
-  const recommendations = entries
-    .map((entry) => entry.recommendation)
-    .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || left.recommendationId.localeCompare(right.recommendationId));
-  const limited = applyArchitectureBookBudget(recommendations, input);
-  return {
-    schemaVersion: "archcontext.architecture-book-recommendations/v1",
-    openOnly: input.openOnly ?? false,
-    recommendations: limited.items,
-    ledgerAuditRecommendationIds: limited.items
-      .map((recommendation) => recommendation.recommendationId)
-      .filter((recommendationId) => ledgerAudit.has(recommendationId)),
-    ...(input.explain ? { explanations: limited.items.map((recommendation) => explainBookRecommendation(recommendation, input.openOnly ?? false)) } : {}),
-    budget: limited.budget,
-    reasonCodes: limited.budget.reasonCodes
-  };
-}
-
-function bookRecommendationStatus(
-  recommendation: RecommendationLedgerRecordV1,
-  decisions: ReadonlyMap<string, RefactorDecisionStatus>
-): { recommendation: RecommendationLedgerRecordV1; authority: "git-decision" | "ledger" | "ledger-audit" } {
-  if (!("category" in recommendation) || recommendation.category === "practice") return { recommendation, authority: "ledger" };
-  const view = refactorRecommendationStatusView(recommendation.status, decisions.get(recommendation.recommendationId));
-  return {
-    recommendation: view.status === recommendation.status ? recommendation : { ...recommendation, status: view.status },
-    authority: view.authority
-  };
-}
-
-function latestBookRecommendations(events: readonly ArchitectureEventV1[]): RecommendationLedgerRecordV1[] {
-  const latest = new Map<string, { recommendation: RecommendationLedgerRecordV1; index: number }>();
-  let index = 0;
-  for (const event of events) {
-    for (const recommendation of architectureLedgerPayload(event).recommendations ?? []) {
-      const current = latest.get(recommendation.recommendationId);
-      if (
-        !current
-        || recommendation.updatedAt.localeCompare(current.recommendation.updatedAt) > 0
-        || (recommendation.updatedAt === current.recommendation.updatedAt && index > current.index)
-      ) {
-        latest.set(recommendation.recommendationId, { recommendation, index });
-      }
-      index += 1;
-    }
-  }
-  return [...latest.values()].map((entry) => entry.recommendation);
-}
-
+/**
+ * Compiles Git-tracked `.archcontext/` YAML files into an in-memory architecture graph and
+ * evidence snapshot with YAML remaining the sole declarative authority.
+ */
 export function planYamlToArchitectureLedgerImport(input: ArchitectureLedgerYamlImportInput): ArchitectureLedgerYamlImportPlan {
   const sourceDigest = architectureLedgerModelFilesDigest(input.files);
   const collected = collectYamlModelFacts(input.files, input.createdAt, {
-    producer: "architecture-ledger-yaml-import",
-    command: input.command ?? "archctx ledger migrate --from-yaml --dry-run",
+    producer: "architecture-yaml-authority",
+    command: input.command ?? "archctx explorer projection",
     inputDigest: sourceDigest
   });
   const state = stateFromOperations(collected.operations);
   const graphDigest = architectureLedgerStateDigest(state);
-  const projectedFiles = projectArchitectureLedgerStateToYamlFiles(state);
-  const projectionDigest = architectureLedgerProjectionDigest(projectedFiles);
-  const gitCursor = architectureLedgerGitCursor({
-    ...input,
-    sourceDigest,
-    graphDigest,
-    projectionDigest,
-    fileCount: input.files.length,
-    importedCount: collected.imported.length,
-    ignoredFileCount: collected.ignoredFiles.length,
-    unsupportedFileCount: collected.unsupportedFiles.length
-  });
   const evidenceOperations = compileEvidenceLifecycleOperations(input.previousEvidenceState, {
     evidenceItems: collected.evidenceItems,
     evidenceBindings: collected.evidenceBindings
   });
-  const event = normalizeArchitectureLedgerEvent({
+  const baseEvent: ArchitectureEventV1 = {
     schemaVersion: "archcontext.architecture-event/v1",
     eventId: `architecture_event.yaml_import.${digestSuffix(sourceDigest)}`,
     eventType: "architecture.yaml.import",
@@ -955,425 +521,168 @@ export function planYamlToArchitectureLedgerImport(input: ArchitectureLedgerYaml
     baseDigest: architectureLedgerStateDigest(emptyArchitectureLedgerState()),
     resultingDigest: graphDigest,
     headSha: input.worktree.headSha,
-    actor: { kind: "migration", id: "archctx-ledger-yaml-import" },
+    actor: { kind: "migration", id: "archctx-yaml-authority" },
     source: "yaml_import",
     timestamp: input.createdAt,
-    idempotencyKey: `architecture-ledger-yaml-import:${sourceDigest}`,
+    idempotencyKey: `architecture-yaml-import:${sourceDigest}`,
     provenance: {
-      producer: "architecture-ledger-yaml-import",
-      command: input.command ?? "archctx ledger migrate --from-yaml --dry-run",
+      producer: "architecture-yaml-authority",
+      command: input.command ?? "archctx explorer projection",
       inputDigest: sourceDigest
     },
     payload: {
-      summary: "Dry-run import of Git-tracked ArchContext YAML into the architecture ledger.",
-      title: "YAML architecture ledger import",
+      summary: "Compile Git-tracked ArchContext YAML into read-only graph and evidence state.",
+      title: "YAML architecture compilation",
       operations: collected.operations,
       ...(evidenceOperations.length > 0 ? { evidenceOperations } : {}),
-      sourceCursors: [...collected.sourceCursors, gitCursor]
-    } as unknown as Json
-  }, null);
-  const drift = architectureLedgerYamlDriftReport({
-    state,
-    projectedFiles,
-    unsupportedFiles: collected.unsupportedFiles,
-    ignoredFiles: collected.ignoredFiles
-  });
+      sourceCursors: collected.sourceCursors
+    } as unknown as Json,
+    previousEventHash: null
+  };
+  const event: ArchitectureEventV1 = {
+    ...baseEvent,
+    eventHash: architectureEventHash(baseEvent)
+  };
   return {
     schemaVersion: "archcontext.architecture-ledger-yaml-import-plan/v1",
-    sourceMode: "yaml",
     dryRun: true,
-    event: { ...event, resultingDigest: graphDigest },
+    event,
     state,
     graphDigest,
     sourceDigest,
-    projectionDigest,
     imported: collected.imported,
     ignoredFiles: collected.ignoredFiles,
-    unsupportedFiles: collected.unsupportedFiles,
-    projectedFiles,
-    drift
+    unsupportedFiles: collected.unsupportedFiles
   };
 }
 
-export function planChangeSetApplyToArchitectureLedgerEvent(input: ArchitectureLedgerChangeSetApplyInput): ArchitectureLedgerYamlImportPlan {
-  const command = input.command ?? "archctx apply";
-  const importPlan = planYamlToArchitectureLedgerImport({
-    repository: input.repository,
-    worktree: input.worktree,
-    files: input.files,
-    previousEvidenceState: input.previousEvidenceState,
-    createdAt: input.createdAt,
-    command
-  });
-  const inputDigest = digestJson({
-    changeSetId: input.draft.id,
-    writeMode: input.writeMode,
-    sourceDigest: importPlan.sourceDigest,
-    graphDigest: importPlan.graphDigest
-  } as unknown as Json);
-  const payload = architectureLedgerPayload(importPlan.event);
-  const event = normalizeArchitectureLedgerEvent({
-    ...importPlan.event,
-    eventId: `architecture_event.changeset_apply.${digestSuffix(inputDigest)}`,
-    eventType: "architecture.changeset.apply",
-    source: "apply_update",
-    actor: { kind: "daemon", id: "archctxd" },
-    timestamp: input.createdAt,
-    idempotencyKey: `architecture-ledger-changeset-apply:${input.draft.id}:${input.writeMode}:${importPlan.sourceDigest}`,
-    provenance: {
-      producer: "architecture-ledger-runtime-dual-write",
-      command,
-      inputDigest
-    },
-    payload: {
-      ...payload,
-      summary: `ChangeSet ${input.draft.id} applied through ${input.writeMode} architecture ledger mode.`,
-      title: `ChangeSet ${input.draft.id} architecture ledger apply`,
-      changeSet: changeSetLedgerSummary(input.draft),
-      projectionState: {
-        projectionId: `projection.changeset.${digestSuffix(inputDigest)}`,
-        path: ".archcontext",
-        projectionDigest: importPlan.projectionDigest,
-        sourceDigest: importPlan.sourceDigest,
-        changeSetId: input.draft.id,
-        writeMode: input.writeMode
+export function architectureLedgerModelFilesDigest(files: ArchitectureLedgerModelFile[]): string {
+  return digestJson([...files].sort((left, right) => left.path.localeCompare(right.path)).map((file) => ({
+    path: file.path,
+    digest: modelFileDigest(file),
+    schemaVersion: file.schemaVersion
+  })) as unknown as Json);
+}
+
+export function architectureLedgerPayload(event: ArchitectureEventV1): ArchitectureLedgerEventPayload {
+  assertRecord(event.payload, `event payload for ${event.eventId}`);
+  const payload = event.payload as unknown as ArchitectureLedgerEventPayload;
+  if (payload.operations !== undefined && !Array.isArray(payload.operations)) {
+    throw new Error(`architecture-ledger-invalid-payload: operations must be an array for ${event.eventId}`);
+  }
+  if (payload.evidenceOperations !== undefined && !Array.isArray(payload.evidenceOperations)) {
+    throw new Error(`architecture-ledger-invalid-payload: evidenceOperations must be an array for ${event.eventId}`);
+  }
+  if (payload.evidenceOperations && (payload.evidenceItems || payload.evidenceBindings)) {
+    throw new Error(`architecture-ledger-invalid-payload: evidence lifecycle and legacy evidence cannot be mixed for ${event.eventId}`);
+  }
+  if (event.payloadVersion === ARCHITECTURE_EVIDENCE_LIFECYCLE_PAYLOAD_VERSION && (payload.evidenceItems || payload.evidenceBindings)) {
+    throw new Error(`architecture-ledger-invalid-payload: lifecycle V2 forbids legacy evidence arrays for ${event.eventId}`);
+  }
+  if (payload.evidenceOperations && event.payloadVersion !== ARCHITECTURE_EVIDENCE_LIFECYCLE_PAYLOAD_VERSION) {
+    throw new Error(`architecture-ledger-invalid-payload: evidence lifecycle requires ${ARCHITECTURE_EVIDENCE_LIFECYCLE_PAYLOAD_VERSION} for ${event.eventId}`);
+  }
+  return payload;
+}
+
+export function validateArchitectureLedgerEvent(event: ArchitectureEventV1): void {
+  if (event.repository.repositoryId.length === 0 || event.repository.storageRepositoryId.length === 0) {
+    throw new Error(`architecture-ledger-invalid-event: repository identity required for ${event.eventId}`);
+  }
+  if (event.worktree.workspaceId.length === 0 || event.worktree.storageWorkspaceId.length === 0 || event.worktree.headSha.length === 0) {
+    throw new Error(`architecture-ledger-invalid-event: worktree identity required for ${event.eventId}`);
+  }
+  assertArchitectureLedgerPersistenceSafe(event.payload, `event.payload for ${event.eventId}`);
+  if (event.extensions) assertArchitectureLedgerPersistenceSafe(event.extensions as unknown as Json, `event.extensions for ${event.eventId}`);
+  assertArchitectureLedgerPersistenceSafe(event.provenance as unknown as Json, `event.provenance for ${event.eventId}`);
+  const payload = architectureLedgerPayload(event);
+  for (const operation of payload.operations ?? []) validateArchitectureLedgerOperation(operation, event.eventId);
+  for (const operation of payload.evidenceOperations ?? []) validateEvidenceLifecycleOperation(operation, event.eventId);
+}
+
+export const ARCHITECTURE_LEDGER_MAX_PERSISTED_JSON_BYTES = 262_144;
+const ARCHITECTURE_LEDGER_MAX_PERSISTED_STRING_BYTES = 8_192;
+const ARCHITECTURE_LEDGER_MAX_PERSISTED_DEPTH = 32;
+export const ARCHITECTURE_LEDGER_FORBIDDEN_RAW_KEYS: ReadonlySet<string> = new Set([
+  "body",
+  "diff",
+  "patch",
+  "rawsource",
+  "sourcebody",
+  "sourcecode",
+  "rawdiff",
+  "diffbody",
+  "rawpatch",
+  "patchbody",
+  "prompt",
+  "promptbody",
+  "completion",
+  "completionbody",
+  "codegraphoutput",
+  "fullcodegraphoutput",
+  "webhookbody",
+  "rawwebhook",
+  "secret",
+  "secrets",
+  "credential",
+  "credentials",
+  "privatekey",
+  "accesstoken",
+  "refreshtoken"
+]);
+const ARCHITECTURE_LEDGER_SAFE_SENSITIVE_KEY_SUFFIX = /(?:digest|id|ids|count|counts|ref|refs|path|paths|persisted)$/;
+const ARCHITECTURE_LEDGER_FORBIDDEN_STRING_PATTERNS = [
+  /diff --git /,
+  /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/m,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+  /\bgh[pousr]_[A-Za-z0-9]{20,}\b/,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/,
+  /\bsk-[A-Za-z0-9_-]{20,}\b/,
+  /\bAKIA[A-Z0-9]{16}\b/,
+  /\bBearer\s+[A-Za-z0-9._~+/=-]{12,}\b/i,
+  /\b(?:api[_-]?key|secret|token|password|private[_-]?key)\s*[:=]\s*["']?[^\s"',;]{8,}/i
+];
+
+/** The size `assertArchitectureLedgerPersistenceSafe` holds against its persisted-JSON ceiling. */
+export function architectureLedgerPersistedJsonBytes(value: Json): number {
+  return Buffer.byteLength(JSON.stringify(value), "utf8");
+}
+
+export function assertArchitectureLedgerPersistenceSafe(value: Json, label = "architecture-ledger-value"): void {
+  if (architectureLedgerPersistedJsonBytes(value) > ARCHITECTURE_LEDGER_MAX_PERSISTED_JSON_BYTES) {
+    throw new Error(`architecture-ledger-privacy-denied: persisted JSON exceeds size limit at ${label}`);
+  }
+  visit(value, label, 0);
+
+  function visit(current: Json, path: string, depth: number): void {
+    if (depth > ARCHITECTURE_LEDGER_MAX_PERSISTED_DEPTH) {
+      throw new Error(`architecture-ledger-privacy-denied: persisted JSON exceeds depth limit at ${path}`);
+    }
+    if (typeof current === "string") {
+      if (Buffer.byteLength(current, "utf8") > ARCHITECTURE_LEDGER_MAX_PERSISTED_STRING_BYTES) {
+        throw new Error(`architecture-ledger-privacy-denied: persisted string exceeds size limit at ${path}`);
       }
-    } as unknown as Json
-  }, null);
-  return { ...importPlan, event };
-}
-
-export function planAuditRunToArchitectureLedgerEvent(input: ArchitectureLedgerScope & {
-  jobId: string;
-  reportId: string;
-  status: ArchitectureAuditRunV1["status"];
-  repoNameWithOwner: string;
-  repoVisibility: ArchitectureAuditRunV1["repoVisibility"];
-  issueDraftDigests: string[];
-  issuedIssues?: ArchitectureAuditRunV1["issuedIssues"];
-  inputDigest: string;
-  outputDigest: string;
-  createdAt: string;
-  runId?: string;
-  command?: string;
-  /**
-   * Defaults to "architecture.agent_audit.run_pending" (the original AL0/ADR-0041 event type,
-   * used for both "pending" and "failed" transitions so those two statuses stay byte-identical
-   * to the pre-approve-flow event shape). ADR-0042's approve flow passes
-   * "architecture.agent_audit.run_issuing" / "...run_issued" explicitly for the "issuing"/"issued"
-   * transitions so the event stream stays self-describing without disturbing the pending/failed
-   * default.
-   */
-  eventType?: string;
-  /**
-   * Digest-only record (never the raw token) that a public/internal-repository confirmation
-   * token was supplied for this transition; folded into the event's provenance.inputDigest so the
-   * confirmation is cryptographically bound to the append without ever persisting the token
-   * itself. Omitted entirely for private repositories and for the pending/failed statuses, so
-   * their provenance.inputDigest stays byte-identical to the pre-approve-flow shape.
-   */
-  confirmPublicTokenDigest?: string;
-}): { event: ArchitectureEventV1 } {
-  const issueDraftDigests = [...input.issueDraftDigests].sort();
-  const runInputDigest = digestJson({
-    jobId: input.jobId,
-    reportId: input.reportId,
-    inputDigest: input.inputDigest,
-    outputDigest: input.outputDigest,
-    issueDraftDigests
-  } as unknown as Json);
-  const runId = input.runId ?? `audit_run.${digestSuffix(runInputDigest)}`;
-  const auditRunInput = {
-    schemaVersion: "archcontext.architecture-audit-run/v1" as const,
-    runId,
-    jobId: input.jobId,
-    reportId: input.reportId,
-    status: input.status,
-    repoNameWithOwner: input.repoNameWithOwner,
-    repoVisibility: input.repoVisibility,
-    baseSha: input.worktree.headSha,
-    issueDraftDigests,
-    ...(input.issuedIssues ? { issuedIssues: input.issuedIssues } : {}),
-    inputDigest: input.inputDigest,
-    outputDigest: input.outputDigest,
-    createdAt: input.createdAt
-  };
-  const auditRun: ArchitectureAuditRunV1 = {
-    ...auditRunInput,
-    auditRunDigest: digestJson(auditRunInput as unknown as Json)
-  };
-  const eventInputDigest = digestJson({
-    runId: auditRun.runId,
-    auditRunDigest: auditRun.auditRunDigest,
-    ...(input.confirmPublicTokenDigest ? { confirmPublicTokenDigest: input.confirmPublicTokenDigest } : {})
-  } as unknown as Json);
-  // pending/failed keep the exact original idempotencyKey shape (one key per runId, matching
-  // ADR-0041's terminal-or-still-investigating semantics); issuing/issued are content-addressed
-  // per transition so a status/issuedIssues change never collides with the prior transition's key,
-  // while replaying the identical transition content is still a safe idempotent duplicate.
-  const idempotencyKey = input.status === "pending" || input.status === "failed"
-    ? `architecture-ledger-agent-audit:${auditRun.runId}`
-    : `architecture-ledger-agent-audit:${auditRun.runId}:${input.status}:${digestSuffix(auditRun.auditRunDigest)}`;
-  const event = normalizeArchitectureLedgerEvent({
-    schemaVersion: "archcontext.architecture-event/v1",
-    eventId: `architecture_event.agent_audit.${digestSuffix(eventInputDigest)}`,
-    eventType: input.eventType ?? "architecture.agent_audit.run_pending",
-    payloadVersion: "archcontext.architecture-audit-run/v1",
-    repository: input.repository,
-    worktree: input.worktree,
-    baseDigest: input.inputDigest,
-    resultingDigest: auditRun.auditRunDigest,
-    headSha: input.worktree.headSha,
-    actor: { kind: "daemon", id: "archctxd" },
-    source: "agent_audit",
-    timestamp: input.createdAt,
-    idempotencyKey,
-    provenance: {
-      producer: "architecture-ledger-agent-audit",
-      command: input.command ?? "archctxd agent-audit",
-      inputDigest: eventInputDigest
-    },
-    payload: {
-      summary: `Pending architecture audit run ${auditRun.runId} for ${input.repoNameWithOwner}.`,
-      title: `Architecture audit run ${auditRun.runId}`,
-      auditRuns: [auditRun]
-    } as unknown as Json
-  }, null);
-  return { event };
-}
-
-export function compareArchitectureLedgerStateToYaml(input: ArchitectureLedgerGitDriftInput): ArchitectureLedgerDriftReport {
-  const projectedFiles = projectArchitectureLedgerStateToYamlFiles(input.state);
-  const collected = collectYamlModelFacts(input.files, input.createdAt, {
-    producer: "architecture-ledger-git-drift",
-    command: input.command ?? "archctx ledger drift --json",
-    inputDigest: architectureLedgerModelFilesDigest(input.files)
-  });
-  const gitState = stateFromOperations(collected.operations);
-  const sourceGraphDigest = architectureLedgerStateDigest(input.state);
-  const projectedGraphDigest = architectureLedgerStateDigest(gitState);
-  const projectionDiffs = architectureLedgerProjectionDiffs(projectedFiles, input.files);
-  const reasonCodes = [...new Set([
-    ...(sourceGraphDigest === projectedGraphDigest ? [] : ["semantic-drift"]),
-    ...(collected.unsupportedFiles.length === 0 ? [] : ["unsupported-yaml-file"]),
-    ...projectionDiffs.map((diff) => diff.reasonCode)
-  ])].sort();
-  return {
-    schemaVersion: "archcontext.architecture-ledger-drift/v1",
-    ok: reasonCodes.length === 0,
-    semanticDrift: sourceGraphDigest !== projectedGraphDigest,
-    sourceGraphDigest,
-    projectedGraphDigest,
-    projectionDigest: architectureLedgerProjectionDigest(projectedFiles),
-    reasonCodes,
-    unsupportedFiles: collected.unsupportedFiles,
-    ignoredFiles: collected.ignoredFiles,
-    projectionDiffs
-  };
-}
-
-export function planYamlToArchitectureLedgerRebuild(input: ArchitectureLedgerYamlRebuildInput): ArchitectureLedgerYamlImportPlan {
-  const plan = planYamlToArchitectureLedgerImport(input);
-  const previousGraphDigest = architectureLedgerStateDigest(input.previousState);
-  const deleteOperations = architectureLedgerDeletionOperations(input.previousState, plan.state);
-  const payload = architectureLedgerPayload(plan.event);
-  const event = normalizeArchitectureLedgerEvent({
-    ...plan.event,
-    eventId: `architecture_event.yaml_rebuild.${digestSuffix(digestJson({
-      sourceDigest: plan.sourceDigest,
-      previousGraphDigest
-    } as unknown as Json))}`,
-    eventType: "architecture.yaml.rebuild",
-    baseDigest: previousGraphDigest,
-    resultingDigest: plan.graphDigest,
-    idempotencyKey: `architecture-ledger-yaml-rebuild:${plan.sourceDigest}:${previousGraphDigest}`,
-    provenance: {
-      producer: "architecture-ledger-yaml-rebuild",
-      command: input.command ?? "archctx ledger rebuild --from-git",
-      inputDigest: digestJson({
-        sourceDigest: plan.sourceDigest,
-        previousGraphDigest
-      } as unknown as Json)
-    },
-    payload: {
-      ...payload,
-      summary: "Rebuild architecture ledger current state from Git-tracked ArchContext YAML.",
-      title: "YAML architecture ledger rebuild",
-      operations: [...deleteOperations, ...(payload.operations ?? [])]
-    } as unknown as Json
-  }, null);
-  return { ...plan, event };
-}
-
-export function architectureLedgerGitCursor(input: ArchitectureLedgerScope & {
-  sourceDigest: string;
-  graphDigest: string;
-  projectionDigest: string;
-  fileCount: number;
-  importedCount: number;
-  ignoredFileCount: number;
-  unsupportedFileCount: number;
-}): ArchitectureLedgerGitCursor {
-  const cursor: Omit<ArchitectureLedgerGitCursor, "cursorDigest"> = {
-    schemaVersion: "archcontext.git-cursor/v1" as const,
-    cursorId: ARCHITECTURE_LEDGER_GIT_CURSOR_ID,
-    source: "git" as const,
-    branch: input.worktree.branch,
-    headSha: input.worktree.headSha,
-    worktreeDigest: input.worktree.worktreeDigest,
-    sourceDigest: input.sourceDigest,
-    graphDigest: input.graphDigest,
-    projectionDigest: input.projectionDigest,
-    fileCount: input.fileCount,
-    importedCount: input.importedCount,
-    ignoredFileCount: input.ignoredFileCount,
-    unsupportedFileCount: input.unsupportedFileCount
-  };
-  return {
-    ...cursor,
-    cursorDigest: digestJson(cursor as unknown as Json)
-  };
-}
-
-export function architectureLedgerGitCursorFromPlan(input: ArchitectureLedgerScope & {
-  plan: ArchitectureLedgerYamlImportPlan;
-}): ArchitectureLedgerGitCursor {
-  return architectureLedgerGitCursor({
-    ...input,
-    sourceDigest: input.plan.sourceDigest,
-    graphDigest: input.plan.graphDigest,
-    projectionDigest: input.plan.projectionDigest,
-    fileCount: input.plan.imported.length + input.plan.ignoredFiles.length + input.plan.unsupportedFiles.length,
-    importedCount: input.plan.imported.length,
-    ignoredFileCount: input.plan.ignoredFiles.length,
-    unsupportedFileCount: input.plan.unsupportedFiles.length
-  });
-}
-
-export function planGitCursorRefreshToArchitectureLedgerEvent(input: ArchitectureLedgerScope & {
-  cursor: ArchitectureLedgerGitCursor;
-  graphDigest: string;
-  createdAt: string;
-  command?: string;
-}): ArchitectureLedgerCursorRefreshPlan {
-  const inputDigest = digestJson({
-    cursorDigest: input.cursor.cursorDigest,
-    graphDigest: input.graphDigest
-  } as unknown as Json);
-  const event = normalizeArchitectureLedgerEvent({
-    schemaVersion: "archcontext.architecture-event/v1",
-    eventId: `architecture_event.git_cursor.${digestSuffix(inputDigest)}`,
-    eventType: "architecture.git.cursor.refresh",
-    payloadVersion: "archcontext.architecture-ledger-git-cursor/v1",
-    repository: input.repository,
-    worktree: input.worktree,
-    baseDigest: input.graphDigest,
-    resultingDigest: input.graphDigest,
-    headSha: input.worktree.headSha,
-    actor: { kind: "daemon", id: "archctxd" },
-    source: "projection_reconcile",
-    timestamp: input.createdAt,
-    idempotencyKey: `architecture-ledger-git-cursor:${input.cursor.cursorDigest}:${input.graphDigest}`,
-    provenance: {
-      producer: "architecture-ledger-git-cursor-refresh",
-      command: input.command ?? "archctx ledger rebuild --from-git",
-      inputDigest
-    },
-    payload: {
-      summary: "Refresh the architecture ledger Git cursor without changing semantic architecture state.",
-      title: "Architecture ledger Git cursor refresh",
-      sourceCursors: [input.cursor],
-      projectionState: {
-        projectionId: "projection.git.current",
-        path: ".archcontext",
-        projectionDigest: input.cursor.projectionDigest,
-        sourceDigest: input.cursor.sourceDigest,
-        graphDigest: input.graphDigest,
-        status: "current"
+      if (ARCHITECTURE_LEDGER_FORBIDDEN_STRING_PATTERNS.some((pattern) => pattern.test(current))) {
+        throw new Error(`architecture-ledger-privacy-denied: forbidden raw or secret-shaped content at ${path}`);
       }
-    } as unknown as Json
-  }, null);
-  return {
-    schemaVersion: "archcontext.architecture-ledger-cursor-refresh-plan/v1",
-    event,
-    cursor: input.cursor,
-    graphDigest: input.graphDigest
-  };
-}
-
-export function planExternalProjectionChangeToArchitectureLedgerEvent(input: ArchitectureLedgerYamlRebuildInput): ArchitectureLedgerExternalProjectionProposalPlan {
-  const plan = planYamlToArchitectureLedgerImport(input);
-  const baseGraphDigest = architectureLedgerStateDigest(input.previousState);
-  const cursor = architectureLedgerGitCursorFromPlan({ ...input, plan });
-  const inputDigest = digestJson({
-    sourceDigest: plan.sourceDigest,
-    baseGraphDigest,
-    proposedGraphDigest: plan.graphDigest,
-    cursorDigest: cursor.cursorDigest
-  } as unknown as Json);
-  const event = normalizeArchitectureLedgerEvent({
-    schemaVersion: "archcontext.architecture-event/v1",
-    eventId: `architecture_event.external_projection.${digestSuffix(inputDigest)}`,
-    eventType: "architecture.projection.external_change.proposed",
-    payloadVersion: "archcontext.architecture-ledger-external-projection/v1",
-    repository: input.repository,
-    worktree: input.worktree,
-    baseDigest: baseGraphDigest,
-    resultingDigest: baseGraphDigest,
-    headSha: input.worktree.headSha,
-    actor: { kind: "daemon", id: "archctxd" },
-    source: "projection_reconcile",
-    timestamp: input.createdAt,
-    idempotencyKey: `architecture-ledger-external-projection:${plan.sourceDigest}:${baseGraphDigest}:${plan.graphDigest}`,
-    provenance: {
-      producer: "architecture-ledger-external-projection-proposal",
-      command: input.command ?? "archctx ledger rebuild --from-git",
-      inputDigest
-    },
-    payload: {
-      summary: "Git-tracked architecture projection changed outside an ArchContext ChangeSet; explicit reconcile is required before ledger state changes.",
-      title: "External architecture projection change proposed",
-      sourceCursors: [cursor],
-      projectionState: {
-        projectionId: `projection.external.${digestSuffix(inputDigest)}`,
-        path: ".archcontext",
-        projectionDigest: plan.projectionDigest,
-        sourceDigest: plan.sourceDigest,
-        baseGraphDigest,
-        proposedGraphDigest: plan.graphDigest,
-        status: "external-change-proposed",
-        reconcileRequired: true
-      },
-      proposedExternalProjectionChange: {
-        schemaVersion: "archcontext.external-projection-change/v1",
-        baseGraphDigest,
-        proposedGraphDigest: plan.graphDigest,
-        sourceDigest: plan.sourceDigest,
-        projectionDigest: plan.projectionDigest,
-        reasonCodes: plan.drift.reasonCodes,
-        imported: plan.imported,
-        ignoredFiles: plan.ignoredFiles,
-        unsupportedFiles: plan.unsupportedFiles,
-        reconcile: {
-          required: true,
-          command: "archctx ledger rebuild --from-git --accept-external-projection --expected-worktree-digest <current>"
-        }
+      return;
+    }
+    if (current === null || typeof current !== "object") return;
+    if (Array.isArray(current)) {
+      current.forEach((item, index) => visit(item, `${path}[${index}]`, depth + 1));
+      return;
+    }
+    for (const [key, child] of Object.entries(current)) {
+      const normalizedKey = key.replace(/[-_]/g, "").toLowerCase();
+      if (
+        ARCHITECTURE_LEDGER_FORBIDDEN_RAW_KEYS.has(normalizedKey)
+        && !ARCHITECTURE_LEDGER_SAFE_SENSITIVE_KEY_SUFFIX.test(normalizedKey)
+      ) {
+        throw new Error(`architecture-ledger-privacy-denied: forbidden persisted field at ${path}.${key}`);
       }
-    } as unknown as Json
-  }, null);
-  return {
-    schemaVersion: "archcontext.architecture-ledger-external-projection-proposal-plan/v1",
-    event,
-    cursor,
-    proposedGraphDigest: plan.graphDigest,
-    baseGraphDigest,
-    sourceDigest: plan.sourceDigest,
-    projectionDigest: plan.projectionDigest,
-    imported: plan.imported,
-    ignoredFiles: plan.ignoredFiles,
-    unsupportedFiles: plan.unsupportedFiles,
-    drift: plan.drift
-  };
+      visit(child, `${path}.${key}`, depth + 1);
+    }
+  }
 }
 
 function stateFromOperations(operations: ArchitectureLedgerOperation[]): ArchitectureLedgerGraphState {
@@ -1393,12 +702,12 @@ function stateFromOperations(operations: ArchitectureLedgerOperation[]): Archite
     baseDigest: digestJson([] as unknown as Json),
     resultingDigest: digestJson(operations as unknown as Json),
     headSha: "synthetic",
-    actor: { kind: "system", id: "archctx-ledger-synthetic-state" },
+    actor: { kind: "system", id: "archctx-yaml-synthetic-state" },
     source: "projection_reconcile",
     timestamp: "1970-01-01T00:00:00.000Z",
-    idempotencyKey: "architecture-ledger-synthetic-state",
+    idempotencyKey: "architecture-yaml-synthetic-state",
     provenance: {
-      producer: "architecture-ledger-synthetic-state",
+      producer: "architecture-yaml-synthetic-state",
       command: "stateFromOperations",
       inputDigest: digestJson(operations as unknown as Json)
     },
@@ -1502,32 +811,6 @@ function explainBookSubject(subject: ArchitectureBookScoredSubject, tokens: stri
     reasonCodes: uniqueSorted(reasonCodes),
     signals,
     ...(ftsMatches.length > 0 ? { fallbackMatches: ftsMatches.slice(0, 3).sort(compareBookFtsMatches) } : {})
-  };
-}
-
-function explainBookRecommendation(recommendation: RecommendationLedgerRecordV1, openOnly: boolean): ArchitectureBookSelectionExplanation {
-  const reasonCodes = [
-    ...(openOnly ? ["open-recommendation-filter"] : []),
-    `status-${recommendation.status}`,
-    `confidence-${recommendation.confidence}`,
-    `risk-${recommendation.risk}`,
-    `enforcement-${recommendation.enforcement}`,
-    ...(recommendation.evidenceBindingIds.length > 0 ? ["has-evidence-bindings"] : []),
-    ...(recommendation.explanation.length > 0 ? ["has-recommendation-explanation"] : [])
-  ];
-  const signals: ArchitectureBookSelectionSignal[] = [
-    { source: "recency", score: 1, reasonCode: "recommendation-updated-at", detail: recommendation.updatedAt }
-  ];
-  if (recommendation.evidenceBindingIds.length > 0) {
-    signals.push({ source: "evidence", score: recommendation.evidenceBindingIds.length, reasonCode: "recommendation-evidence-binding-count" });
-  }
-  return {
-    schemaVersion: "archcontext.architecture-book-selection-explanation/v1",
-    targetKind: "recommendation",
-    targetId: recommendation.recommendationId,
-    matchedTokens: [],
-    reasonCodes: uniqueSorted(reasonCodes),
-    signals
   };
 }
 
@@ -1726,10 +1009,6 @@ function bookSubjectKey(subject: Pick<ArchitectureBookSubjectRecord, "kind" | "i
   return `${subject.kind}:${subject.id}`;
 }
 
-function evidenceRecordId(record: EvidenceItemV2 | EvidenceBindingV1): string {
-  return "bindingId" in record ? record.bindingId : record.evidenceId;
-}
-
 function bookEvidenceLinksBySubject(events: ArchitectureEventV1[]): Map<string, { evidenceIds: string[]; evidenceBindingIds: string[] }> {
   const bySubject = new Map<string, { evidenceIds: Set<string>; evidenceBindingIds: Set<string> }>();
   const record = (subjectId: string | undefined, link: { evidenceId?: string; evidenceBindingId?: string }) => {
@@ -1754,127 +1033,6 @@ function bookEvidenceLinksBySubject(events: ArchitectureEventV1[]): Map<string, 
       evidenceBindingIds: [...links.evidenceBindingIds].sort()
     }
   ]));
-}
-
-export function projectArchitectureLedgerStateToYamlFiles(state: ArchitectureLedgerGraphState): ArchitectureLedgerProjectionFile[] {
-  const canonical = canonicalArchitectureLedgerState(state);
-  const files: ArchitectureLedgerProjectionFile[] = [
-    ...canonical.entities.map((entity) => {
-      const declared = declaredProjectionRecord(entity.metadata, ["archcontext.node/v2"], `entity ${entity.entityId}`);
-      const summary = entity.summary;
-      if (!summary) throw new Error(`architecture-ledger-projection-invalid: entity ${entity.entityId} requires summary`);
-      const body = canonicalArchitectureYaml({
-        ...declared,
-        schemaVersion: "archcontext.node/v2",
-        id: entity.entityId,
-        kind: entity.kind,
-        name: entity.canonicalName,
-        status: entity.status,
-        summary
-      } as unknown as Json);
-      return projectionFile(`.archcontext/model/nodes/${pathSegment(entity.entityId)}.yaml`, body, "entity", entity.entityId);
-    }),
-    ...canonical.relations.map((relation) => {
-      const declared = declaredProjectionRecord(
-        relation.metadata,
-        ["archcontext.relation/v1", "archcontext.cross-repo-relation/v1"],
-        `relation ${relation.relationId}`
-      );
-      const schemaVersion = requireStringField(declared, "schemaVersion", `relation ${relation.relationId}`);
-      const body = schemaVersion === "archcontext.cross-repo-relation/v1"
-        ? canonicalArchitectureYaml({ ...declared, id: relation.relationId, kind: relation.kind } as unknown as Json)
-        : canonicalArchitectureYaml({
-          ...declared,
-          schemaVersion: "archcontext.relation/v1",
-          id: relation.relationId,
-          kind: relation.kind,
-          source: relation.sourceEntityId,
-          target: relation.targetEntityId
-        } as unknown as Json);
-      return projectionFile(`.archcontext/model/relations/${pathSegment(relation.relationId)}.yaml`, body, "relation", relation.relationId);
-    }),
-    ...canonical.constraints.map((constraint) => {
-      const declared = declaredProjectionRecord(constraint.metadata, ["archcontext.constraint/v1"], `constraint ${constraint.constraintId}`);
-      const body = canonicalArchitectureYaml({
-        ...declared,
-        schemaVersion: "archcontext.constraint/v1",
-        id: constraint.constraintId,
-        ...(constraint.severity ? { severity: constraint.severity } : {})
-      } as unknown as Json);
-      return projectionFile(`.archcontext/model/constraints/${pathSegment(constraint.constraintId)}.yaml`, body, "constraint", constraint.constraintId);
-    })
-  ];
-  return files.sort((left, right) => left.path.localeCompare(right.path));
-}
-
-export function architectureLedgerProjectionDigest(files: ArchitectureLedgerProjectionFile[]): string {
-  return digestJson(files.map((file) => ({ path: file.path, digest: file.digest })) as unknown as Json);
-}
-
-export function architectureLedgerModelFilesDigest(files: ArchitectureLedgerModelFile[]): string {
-  return digestJson([...files].sort((left, right) => left.path.localeCompare(right.path)).map((file) => ({
-    path: file.path,
-    digest: modelFileDigest(file),
-    schemaVersion: file.schemaVersion
-  })) as unknown as Json);
-}
-
-function architectureLedgerYamlDriftReport(input: {
-  state: ArchitectureLedgerGraphState;
-  projectedFiles: ArchitectureLedgerProjectionFile[];
-  unsupportedFiles: ArchitectureLedgerYamlUnsupportedFile[];
-  ignoredFiles: ArchitectureLedgerYamlIgnoredFile[];
-}): ArchitectureLedgerDriftReport {
-  const projected = collectYamlModelFacts(input.projectedFiles, "1970-01-01T00:00:00.000Z", {
-    producer: "architecture-ledger-yaml-projection",
-    command: "archctx ledger project --to-git --dry-run",
-    inputDigest: architectureLedgerProjectionDigest(input.projectedFiles)
-  });
-  const projectedEvent = normalizeArchitectureLedgerEvent({
-    schemaVersion: "archcontext.architecture-event/v1",
-    eventId: `architecture_event.yaml_projection.${digestSuffix(architectureLedgerProjectionDigest(input.projectedFiles))}`,
-    eventType: "architecture.yaml.projection",
-    payloadVersion: "archcontext.architecture-ledger-yaml-import/v1",
-    repository: { repositoryId: "repo.projection-drift", storageRepositoryId: "repo.projection-drift" },
-    worktree: {
-      workspaceId: "workspace.projection-drift",
-      storageWorkspaceId: "workspace.projection-drift",
-      branch: "projection",
-      headSha: "projection",
-      worktreeDigest: architectureLedgerProjectionDigest(input.projectedFiles)
-    },
-    baseDigest: architectureLedgerProjectionDigest(input.projectedFiles),
-    resultingDigest: digestJson(projected.operations as unknown as Json),
-    headSha: "projection",
-    actor: { kind: "system", id: "archctx-ledger-projection-drift" },
-    source: "projection_reconcile",
-    timestamp: "1970-01-01T00:00:00.000Z",
-    idempotencyKey: `architecture-ledger-yaml-projection:${architectureLedgerProjectionDigest(input.projectedFiles)}`,
-    provenance: {
-      producer: "architecture-ledger-yaml-projection",
-      command: "archctx ledger drift --json",
-      inputDigest: architectureLedgerProjectionDigest(input.projectedFiles)
-    },
-    payload: { operations: projected.operations } as unknown as Json
-  }, null);
-  const projectedState = replayArchitectureLedgerEvents([projectedEvent]);
-  const sourceGraphDigest = architectureLedgerStateDigest(input.state);
-  const projectedGraphDigest = architectureLedgerStateDigest(projectedState);
-  const reasonCodes = [
-    ...(sourceGraphDigest === projectedGraphDigest ? [] : ["semantic-drift"]),
-    ...(input.unsupportedFiles.length === 0 ? [] : ["unsupported-yaml-file"])
-  ];
-  return {
-    schemaVersion: "archcontext.architecture-ledger-drift/v1",
-    ok: reasonCodes.length === 0,
-    semanticDrift: sourceGraphDigest !== projectedGraphDigest,
-    sourceGraphDigest,
-    projectedGraphDigest,
-    projectionDigest: architectureLedgerProjectionDigest(input.projectedFiles),
-    reasonCodes,
-    unsupportedFiles: input.unsupportedFiles,
-    ignoredFiles: input.ignoredFiles
-  };
 }
 
 function collectYamlModelFacts(files: ArchitectureLedgerModelFile[], createdAt: string, provenance: ArchitectureEventV1["provenance"]): {
@@ -1960,7 +1118,7 @@ function collectYamlModelFacts(files: ArchitectureLedgerModelFile[], createdAt: 
         path: file.path,
         schemaVersion,
         reasonCode: "unsupported-schema",
-        message: `${file.path}: unsupported architecture ledger YAML schema ${schemaVersion || "(missing schemaVersion)"}`
+        message: `${file.path}: unsupported architecture YAML schema ${schemaVersion || "(missing schemaVersion)"}`
       });
       continue;
     }
@@ -2106,89 +1264,8 @@ function yamlEvidenceBinding(
   };
 }
 
-function projectionFile(path: string, body: string, targetKind: ArchitectureLedgerProjectionFile["targetKind"], targetId: string): ArchitectureLedgerProjectionFile {
-  return {
-    path,
-    body,
-    digest: digestJson({ path, body } as unknown as Json),
-    targetKind,
-    targetId
-  };
-}
-
 function modelFileDigest(file: ArchitectureLedgerModelFile): string {
   return file.digest ?? digestJson({ path: file.path, body: file.body } as unknown as Json);
-}
-
-function architectureLedgerProjectionDiffs(
-  projectedFiles: ArchitectureLedgerProjectionFile[],
-  files: ArchitectureLedgerModelFile[]
-): ArchitectureLedgerProjectionDiff[] {
-  const projected = new Map(projectedFiles.map((file) => [file.path, file]));
-  const actual = new Map(files.map((file) => [file.path, file]));
-  const diffs: ArchitectureLedgerProjectionDiff[] = [];
-  for (const file of projectedFiles) {
-    const actualFile = actual.get(file.path);
-    if (!actualFile) {
-      diffs.push({
-        path: file.path,
-        reasonCode: "projection-file-missing",
-        expectedDigest: file.digest,
-        targetKind: file.targetKind,
-        targetId: file.targetId
-      });
-      continue;
-    }
-    const actualDigest = modelFileDigest(actualFile);
-    if (actualDigest !== file.digest) {
-      diffs.push({
-        path: file.path,
-        reasonCode: "projection-file-digest-mismatch",
-        expectedDigest: file.digest,
-        actualDigest,
-        targetKind: file.targetKind,
-        targetId: file.targetId
-      });
-    }
-  }
-  for (const file of files) {
-    if (!isArchitectureModelProjectionPath(file.path) || projected.has(file.path)) continue;
-    diffs.push({
-      path: file.path,
-      reasonCode: "projection-file-extra",
-      actualDigest: modelFileDigest(file)
-    });
-  }
-  return diffs.sort((left, right) => left.path.localeCompare(right.path) || left.reasonCode.localeCompare(right.reasonCode));
-}
-
-function architectureLedgerDeletionOperations(
-  previousState: ArchitectureLedgerGraphState,
-  nextState: ArchitectureLedgerGraphState
-): ArchitectureLedgerOperation[] {
-  const nextEntities = new Set(nextState.entities.map((entity) => entity.entityId));
-  const nextRelations = new Set(nextState.relations.map((relation) => relation.relationId));
-  const nextConstraints = new Set(nextState.constraints.map((constraint) => constraint.constraintId));
-  return [
-    ...previousState.constraints
-      .filter((constraint) => !nextConstraints.has(constraint.constraintId))
-      .map((constraint) => ({ op: "delete_constraint" as const, constraintId: constraint.constraintId }))
-      .sort((left, right) => operationKey(left).localeCompare(operationKey(right))),
-    ...previousState.relations
-      .filter((relation) => !nextRelations.has(relation.relationId))
-      .map((relation) => ({ op: "delete_relation" as const, relationId: relation.relationId }))
-      .sort((left, right) => operationKey(left).localeCompare(operationKey(right))),
-    ...previousState.entities
-      .filter((entity) => !nextEntities.has(entity.entityId))
-      .map((entity) => ({ op: "delete_entity" as const, entityId: entity.entityId }))
-      .sort((left, right) => operationKey(left).localeCompare(operationKey(right)))
-  ];
-}
-
-function isArchitectureModelProjectionPath(path: string): boolean {
-  return path.startsWith(".archcontext/model/nodes/") ||
-    path.startsWith(".archcontext/model/relations/") ||
-    path.startsWith(".archcontext/model/constraints/");
 }
 
 function operationKey(operation: ArchitectureLedgerOperation): string {
@@ -2224,20 +1301,6 @@ function isGeneratedProjectionFile(file: ArchitectureLedgerModelFile): boolean {
     file.path === ".archcontext/generated" ||
     file.path.startsWith(".archcontext/generated/") ||
     file.body.includes("Generated by ArchContext");
-}
-
-function declaredProjectionRecord(
-  metadata: Record<string, Json> | undefined,
-  allowedSchemaVersions: string[],
-  label: string
-): Record<string, Json> {
-  const declared = metadata?.declared;
-  if (!isRecord(declared)) throw new Error(`architecture-ledger-projection-invalid: ${label} has no declared YAML record`);
-  const schemaVersion = requireStringField(declared, "schemaVersion", label);
-  if (!allowedSchemaVersions.includes(schemaVersion)) {
-    throw new Error(`architecture-ledger-projection-invalid: ${label} has unsupported declared schema ${schemaVersion}`);
-  }
-  return declared;
 }
 
 function requiredRecordField(value: Record<string, Json>, key: string, path: string): Record<string, Json> {
@@ -2296,31 +1359,8 @@ function severityField(value: Json | undefined): "notice" | "warning" | "error" 
   return value === "notice" || value === "warning" || value === "error" || value === "critical" ? value : undefined;
 }
 
-function pathSegment(id: string): string {
-  return id.replace(/[^A-Za-z0-9._-]+/g, "_");
-}
-
 function digestSuffix(digest: string): string {
   return digest.replace(/^sha256:/, "").slice(0, 16);
-}
-
-function changeSetLedgerSummary(draft: ChangeSetDraft): Record<string, Json> {
-  return {
-    id: draft.id,
-    status: draft.status,
-    reason: draft.reason as unknown as Json,
-    base: draft.base as unknown as Json,
-    idempotencyKey: draft.idempotencyKey,
-    operationCount: draft.operations.length,
-    operations: draft.operations.map((operation) => ({
-      op: operation.op,
-      ...(operation.path ? { path: operation.path } : {}),
-      ...(operation.entityId ? { entityId: operation.entityId } : {}),
-      expectedHash: operation.expectedHash,
-      ...(operation.fields ? { fieldsDigest: digestJson(operation.fields as unknown as Json) } : {}),
-      ...(operation.body ? { bodyDigest: digestJson({ body: operation.body } as unknown as Json) } : {})
-    } as unknown as Json))
-  };
 }
 
 function isRecord(value: Json | undefined): value is Record<string, Json> {
@@ -2334,15 +1374,6 @@ export function emptyArchitectureLedgerState(): ArchitectureLedgerGraphState {
 export function replayArchitectureLedgerEvents(events: ArchitectureEventV1[]): ArchitectureLedgerGraphState {
   const state = mutableState(emptyArchitectureLedgerState());
   for (const event of events) applyArchitectureLedgerEvent(state, event);
-  return freezeState(state);
-}
-
-export function applyArchitectureLedgerGraphEvent(
-  previous: ArchitectureLedgerGraphState,
-  event: ArchitectureEventV1
-): ArchitectureLedgerGraphState {
-  const state = mutableState(previous);
-  applyArchitectureLedgerEvent(state, event);
   return freezeState(state);
 }
 
@@ -2400,15 +1431,6 @@ function compileEvidenceLifecycleOperations(
 export function replayArchitectureLedgerEvidenceState(events: ArchitectureEventV1[]): EvidenceStateAtCursorV1 {
   const state = mutableArchitectureLedgerEvidenceState();
   for (const event of events) applyArchitectureLedgerEvidenceEventToMutableState(state, event);
-  return freezeArchitectureLedgerEvidenceState(state);
-}
-
-export function applyArchitectureLedgerEvidenceEvent(
-  previous: EvidenceStateAtCursorV1,
-  event: ArchitectureEventV1
-): EvidenceStateAtCursorV1 {
-  const state = mutableArchitectureLedgerEvidenceState(previous);
-  applyArchitectureLedgerEvidenceEventToMutableState(state, event);
   return freezeArchitectureLedgerEvidenceState(state);
 }
 
@@ -2552,176 +1574,6 @@ function requireLiveEvidenceItem(items: Map<string, EvidenceItemV2>, evidenceId:
 
 function evidenceLifecycleError(reason: string, target: "item" | "binding", id: string, eventId: string): Error {
   return new Error(`architecture-ledger-evidence-lifecycle-${reason}: ${target}:${id} at ${eventId}`);
-}
-
-export function architectureLedgerSnapshotFromState(input: ArchitectureLedgerSnapshotInput & {
-  eventCount: number;
-  lastEventSequence: number;
-  lastEventId: string;
-  lastEventHash: string;
-  state: ArchitectureLedgerGraphState;
-  evidenceState: EvidenceStateAtCursorV1;
-}): ArchitectureSnapshotV2 {
-  const state = {
-    graph: canonicalArchitectureLedgerState(input.state) as unknown as Json,
-    evidence: input.evidenceState
-  };
-  const snapshot: ArchitectureSnapshotV2 = {
-    schemaVersion: "archcontext.architecture-snapshot/v2",
-    snapshotId: input.snapshotId ?? `architecture_snapshot.${digestJson({
-      repository: input.repository,
-      worktree: input.worktree,
-      lastEventId: input.lastEventId,
-      graphDigest: architectureLedgerStateDigest(input.state),
-      evidenceDigest: input.evidenceState.stateDigest
-    } as unknown as Json).slice("sha256:".length, "sha256:".length + 16)}`,
-    repository: input.repository,
-    worktree: input.worktree,
-    sourceMode: input.sourceMode,
-    eventCursor: {
-      eventCount: input.eventCount,
-      lastEventSequence: input.lastEventSequence,
-      lastEventId: input.lastEventId,
-      lastEventHash: input.lastEventHash
-    },
-    graphDigest: architectureLedgerStateDigest(input.state),
-    evidenceDigest: input.evidenceState.stateDigest,
-    stateDigest: digestJson(state as unknown as Json),
-    state,
-    projectionDigest: input.projectionDigest,
-    entityCount: input.state.entities.length,
-    relationCount: input.state.relations.length,
-    constraintCount: input.state.constraints.length,
-    inputDigests: input.inputDigests,
-    createdAt: input.createdAt
-  };
-  return {
-    ...snapshot,
-    extensions: {
-      digest: architectureSnapshotDigest(snapshot)
-    }
-  };
-}
-
-export function architectureLedgerPayload(event: ArchitectureEventV1): ArchitectureLedgerEventPayload {
-  assertRecord(event.payload, `event payload for ${event.eventId}`);
-  const payload = event.payload as unknown as ArchitectureLedgerEventPayload;
-  if (payload.operations !== undefined && !Array.isArray(payload.operations)) {
-    throw new Error(`architecture-ledger-invalid-payload: operations must be an array for ${event.eventId}`);
-  }
-  if (payload.evidenceOperations !== undefined && !Array.isArray(payload.evidenceOperations)) {
-    throw new Error(`architecture-ledger-invalid-payload: evidenceOperations must be an array for ${event.eventId}`);
-  }
-  if (payload.evidenceOperations && (payload.evidenceItems || payload.evidenceBindings)) {
-    throw new Error(`architecture-ledger-invalid-payload: evidence lifecycle and legacy evidence cannot be mixed for ${event.eventId}`);
-  }
-  if (event.payloadVersion === ARCHITECTURE_EVIDENCE_LIFECYCLE_PAYLOAD_VERSION && (payload.evidenceItems || payload.evidenceBindings)) {
-    throw new Error(`architecture-ledger-invalid-payload: lifecycle V2 forbids legacy evidence arrays for ${event.eventId}`);
-  }
-  if (payload.evidenceOperations && event.payloadVersion !== ARCHITECTURE_EVIDENCE_LIFECYCLE_PAYLOAD_VERSION) {
-    throw new Error(`architecture-ledger-invalid-payload: evidence lifecycle requires ${ARCHITECTURE_EVIDENCE_LIFECYCLE_PAYLOAD_VERSION} for ${event.eventId}`);
-  }
-  return payload;
-}
-
-export function validateArchitectureLedgerEvent(event: ArchitectureEventV1): void {
-  if (event.repository.repositoryId.length === 0 || event.repository.storageRepositoryId.length === 0) {
-    throw new Error(`architecture-ledger-invalid-event: repository identity required for ${event.eventId}`);
-  }
-  if (event.worktree.workspaceId.length === 0 || event.worktree.storageWorkspaceId.length === 0 || event.worktree.headSha.length === 0) {
-    throw new Error(`architecture-ledger-invalid-event: worktree identity required for ${event.eventId}`);
-  }
-  assertArchitectureLedgerPersistenceSafe(event.payload, `event.payload for ${event.eventId}`);
-  if (event.extensions) assertArchitectureLedgerPersistenceSafe(event.extensions as unknown as Json, `event.extensions for ${event.eventId}`);
-  assertArchitectureLedgerPersistenceSafe(event.provenance as unknown as Json, `event.provenance for ${event.eventId}`);
-  const payload = architectureLedgerPayload(event);
-  for (const operation of payload.operations ?? []) validateArchitectureLedgerOperation(operation, event.eventId);
-  for (const operation of payload.evidenceOperations ?? []) validateEvidenceLifecycleOperation(operation, event.eventId);
-}
-
-export const ARCHITECTURE_LEDGER_MAX_PERSISTED_JSON_BYTES = 262_144;
-const ARCHITECTURE_LEDGER_MAX_PERSISTED_STRING_BYTES = 8_192;
-const ARCHITECTURE_LEDGER_MAX_PERSISTED_DEPTH = 32;
-export const ARCHITECTURE_LEDGER_FORBIDDEN_RAW_KEYS: ReadonlySet<string> = new Set([
-  "body",
-  "diff",
-  "patch",
-  "rawsource",
-  "sourcebody",
-  "sourcecode",
-  "rawdiff",
-  "diffbody",
-  "rawpatch",
-  "patchbody",
-  "prompt",
-  "promptbody",
-  "completion",
-  "completionbody",
-  "codegraphoutput",
-  "fullcodegraphoutput",
-  "webhookbody",
-  "rawwebhook",
-  "secret",
-  "secrets",
-  "credential",
-  "credentials",
-  "privatekey",
-  "accesstoken",
-  "refreshtoken"
-]);
-const ARCHITECTURE_LEDGER_SAFE_SENSITIVE_KEY_SUFFIX = /(?:digest|id|ids|count|counts|ref|refs|path|paths|persisted)$/;
-const ARCHITECTURE_LEDGER_FORBIDDEN_STRING_PATTERNS = [
-  /diff --git /,
-  /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/m,
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
-  /\bgh[pousr]_[A-Za-z0-9]{20,}\b/,
-  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/,
-  /\bsk-[A-Za-z0-9_-]{20,}\b/,
-  /\bAKIA[A-Z0-9]{16}\b/,
-  /\bBearer\s+[A-Za-z0-9._~+/=-]{12,}\b/i,
-  /\b(?:api[_-]?key|secret|token|password|private[_-]?key)\s*[:=]\s*["']?[^\s"',;]{8,}/i
-];
-
-/** The size `assertArchitectureLedgerPersistenceSafe` holds against its persisted-JSON ceiling. */
-export function architectureLedgerPersistedJsonBytes(value: Json): number {
-  return Buffer.byteLength(JSON.stringify(value), "utf8");
-}
-
-export function assertArchitectureLedgerPersistenceSafe(value: Json, label = "architecture-ledger-value"): void {
-  if (architectureLedgerPersistedJsonBytes(value) > ARCHITECTURE_LEDGER_MAX_PERSISTED_JSON_BYTES) {
-    throw new Error(`architecture-ledger-privacy-denied: persisted JSON exceeds size limit at ${label}`);
-  }
-  visit(value, label, 0);
-
-  function visit(current: Json, path: string, depth: number): void {
-    if (depth > ARCHITECTURE_LEDGER_MAX_PERSISTED_DEPTH) {
-      throw new Error(`architecture-ledger-privacy-denied: persisted JSON exceeds depth limit at ${path}`);
-    }
-    if (typeof current === "string") {
-      if (Buffer.byteLength(current, "utf8") > ARCHITECTURE_LEDGER_MAX_PERSISTED_STRING_BYTES) {
-        throw new Error(`architecture-ledger-privacy-denied: persisted string exceeds size limit at ${path}`);
-      }
-      if (ARCHITECTURE_LEDGER_FORBIDDEN_STRING_PATTERNS.some((pattern) => pattern.test(current))) {
-        throw new Error(`architecture-ledger-privacy-denied: forbidden raw or secret-shaped content at ${path}`);
-      }
-      return;
-    }
-    if (current === null || typeof current !== "object") return;
-    if (Array.isArray(current)) {
-      current.forEach((item, index) => visit(item, `${path}[${index}]`, depth + 1));
-      return;
-    }
-    for (const [key, child] of Object.entries(current)) {
-      const normalizedKey = key.replace(/[-_]/g, "").toLowerCase();
-      if (
-        ARCHITECTURE_LEDGER_FORBIDDEN_RAW_KEYS.has(normalizedKey)
-        && !ARCHITECTURE_LEDGER_SAFE_SENSITIVE_KEY_SUFFIX.test(normalizedKey)
-      ) {
-        throw new Error(`architecture-ledger-privacy-denied: forbidden persisted field at ${path}.${key}`);
-      }
-      visit(child, `${path}.${key}`, depth + 1);
-    }
-  }
 }
 
 function validateArchitectureLedgerOperation(operation: ArchitectureLedgerOperation, eventId: string): void {

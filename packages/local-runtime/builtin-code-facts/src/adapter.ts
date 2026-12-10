@@ -568,7 +568,7 @@ export class BuiltinCodeFactsAdapter implements CodeFactsPort {
 }
 
 /**
- * Multi-repository coordinator for `BuiltinCodeFactsAdapter`, mirroring `MultiRepoCodeGraphAdapter`.
+ * Multi-repository coordinator for `BuiltinCodeFactsAdapter`, mirroring `MultiRepoProviderCodeFactsAdapter`.
  */
 export class MultiRepoBuiltinCodeFactsAdapter {
   readonly #adapters = new Map<string, BuiltinCodeFactsAdapter>();

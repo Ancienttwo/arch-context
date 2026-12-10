@@ -3,12 +3,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { StateMachineAnchor, StateMachineCodeSource, StateMachineV1 } from "@archcontext/contracts";
 import { matchingDeclarations, sourceContentDigest, splitSymbol } from "@archcontext/core/projection-engine";
-import { openBuiltinSymbolReader, type CodeGraphCallee, type CodeGraphIndexedDeclaration, type CodeGraphSymbolReaderResult } from "@archcontext/local-runtime/builtin-code-facts";
+import { openBuiltinSymbolReader, type BuiltinCallee, type BuiltinIndexedDeclaration, type BuiltinSymbolReaderResult } from "@archcontext/local-runtime/builtin-code-facts";
 
 export interface StateMachineAnchorScope {
   /** The Git-visible files of this invocation. */
   readonly files: ReadonlySet<string>;
-  readonly symbols?: CodeGraphSymbolReaderResult;
+  readonly symbols?: BuiltinSymbolReaderResult;
   /**
    * When present, only the anchors on these paths, or with a callee on them, are evaluated. A
    * symbol anchor whose callees cannot be read from the index is evaluated as `unchecked`. A path
@@ -39,13 +39,13 @@ const SIGNATURE_CONTAINER_KINDS: ReadonlySet<string> = new Set(["type_alias", "i
 /**
  * The status of every `code` source of a region or an event of each machine, aligned with
  * `machines`. A symbol anchor covers its declaration and its direct callees, all read from the
- * CodeGraph index, which is opened read-only at most once and never synced. Each file is read at
- * most once. Nothing here writes a digest.
+ * built-in code-facts index, which is opened read-only at most once and never synced. Each file is
+ * read at most once. Nothing here writes a digest.
  */
 export function stateMachineAnchors(root: string, machines: readonly StateMachineV1[], scope: StateMachineAnchorScope): StateMachineAnchor[][] {
   const anchors = machines.map(codeAnchors);
   const symbolAnchors = anchors.flat().filter((anchor) => anchor.source.symbol !== undefined && scope.files.has(anchor.source.path));
-  let opened: CodeGraphSymbolReaderResult | undefined;
+  let opened: BuiltinSymbolReaderResult | undefined;
   try {
     if (symbolAnchors.length > 0) {
       opened = scope.symbols ?? (
@@ -64,8 +64,8 @@ export function stateMachineAnchors(root: string, machines: readonly StateMachin
       }
       return file;
     };
-    const indexed = new Map<string, CodeGraphIndexedDeclaration[] | undefined>();
-    const indexedAt = (path: string): CodeGraphIndexedDeclaration[] | undefined => {
+    const indexed = new Map<string, BuiltinIndexedDeclaration[] | undefined>();
+    const indexedAt = (path: string): BuiltinIndexedDeclaration[] | undefined => {
       if (!indexed.has(path)) indexed.set(path, reader!.indexedDeclarations(path, fileAt(path).bytes));
       return indexed.get(path);
     };
@@ -73,8 +73,8 @@ export function stateMachineAnchors(root: string, machines: readonly StateMachin
     // Every symbol anchor resolves first, so that one batched edge read covers them all and a
     // changed path can select an anchor through its callees.
     const outcome = new Map<CodeAnchor, Pick<StateMachineAnchor, "status" | "reason">>();
-    const declarations = new Map<CodeAnchor, CodeGraphIndexedDeclaration>();
-    const held = new Map<CodeAnchor, CodeGraphIndexedDeclaration[]>();
+    const declarations = new Map<CodeAnchor, BuiltinIndexedDeclaration>();
+    const held = new Map<CodeAnchor, BuiltinIndexedDeclaration[]>();
     for (const anchor of reader === undefined ? [] : symbolAnchors) {
       const { path, symbol } = anchor.source;
       if (!reader!.supportsPath(path)) { outcome.set(anchor, { status: "anchor-language-unsupported" }); continue; }
@@ -95,7 +95,7 @@ export function stateMachineAnchors(root: string, machines: readonly StateMachin
       const ids = new Set([declaration.id, ...contained.get(declaration.id)!]);
       return [anchor, { ids, entries: held.get(anchor)!.filter((entry) => ids.has(entry.id)) }] as const;
     }));
-    const edges = reader === undefined || declarations.size === 0 ? new Map<string, CodeGraphCallee[]>()
+    const edges = reader === undefined || declarations.size === 0 ? new Map<string, BuiltinCallee[]>()
       : reader.callees([...new Set([...bodies.values()].flatMap((body) => body.entries.map((entry) => entry.id)))]);
     const indexedCallees = new Map([...bodies].map(([anchor, body]) => {
       const targets = new Map(body.entries.flatMap((entry) => edges.get(entry.id) ?? []).map((target) => [target.id, target]));
@@ -157,7 +157,7 @@ function codeAnchors(machine: StateMachineV1): CodeAnchor[] {
 }
 
 /** Identity only sets the order of the hashed texts: path, qualified name, kind, start line. */
-function digestOrder(left: CodeGraphIndexedDeclaration, right: CodeGraphIndexedDeclaration): number {
+function digestOrder(left: BuiltinIndexedDeclaration, right: BuiltinIndexedDeclaration): number {
   for (const key of ["path", "qualifiedName", "kind"] as const) {
     if (left[key] !== right[key]) return left[key] < right[key] ? -1 : 1;
   }

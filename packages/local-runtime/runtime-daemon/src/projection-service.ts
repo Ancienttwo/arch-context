@@ -37,7 +37,7 @@ export type ArchitectureDocsRenderOptions = {
 export interface ProjectionCheckReadInputs {
   model(): ReturnType<typeof loadNativeModelFromArchContext>;
   machines(): ReturnType<typeof loadStateMachinesFromArchContext>;
-  prepareCodeGraph(): ReturnType<typeof prepareBuiltinArchitectureDocumentationProjectionSnapshot>;
+  prepareCodeFacts(): ReturnType<typeof prepareBuiltinArchitectureDocumentationProjectionSnapshot>;
 }
 
 export function buildArchitectureDocsProjection(
@@ -76,7 +76,7 @@ function measureArchitectureDocsProjectionInputs(
   const loaded = loadArchitectureDocumentationInputs(root, profile, { rebaselineSupersededManifest, model: readInputs?.model(), includeInstructions });
   const sourceDigest = architectureDocumentationSourceDigest({ model: loaded.model, profile, decisions: loaded.decisions });
   const codeGraphInputs = readInputs
-    ? readInputs.prepareCodeGraph()
+    ? readInputs.prepareCodeFacts()
     : prepareBuiltinArchitectureDocumentationProjectionSnapshot(root, loaded.model, indexSynced ? { indexSynced: true } : {});
   assertProjectionCodeFactsAvailable(root, codeGraphInputs);
   return {

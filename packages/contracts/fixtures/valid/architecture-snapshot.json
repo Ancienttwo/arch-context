@@ -12,7 +12,7 @@
     "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "worktreeDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
   },
-  "sourceMode": "dual",
+  "sourceMode": "yaml",
   "eventCursor": {
     "eventCount": 1,
     "lastEventSequence": 1,

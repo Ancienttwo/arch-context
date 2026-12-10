@@ -7,13 +7,12 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { computeWorktreeDigest, repositoryFingerprint } from "@archcontext/core/architecture-domain";
-import { emptyArchitectureLedgerEvidenceState, planYamlToArchitectureLedgerImport, projectArchitectureLedgerStateToYamlFiles, type ArchitectureLedgerGraphState } from "@archcontext/core/architecture-ledger";
 import { ARCHCONTEXT_CODE_FACTS_VERSION, ARCHITECTURE_DOCS_RENDERER_VERSION, digestJson, stableYaml, type ProjectionRequestV1, type ProjectionResultV4, type StateMachineV1, type CodeFactsPort, type Json, type ModelStorePort, type NormalizedCodeContext } from "@archcontext/contracts";
-import { gitSpy } from "../../codegraph-adapter/test/git-spy";
-import { syncCodeGraphFixture } from "../../codegraph-adapter/test/real-index";
-import { BuiltinCodeFactsAdapter, assertNoCodeGraphInternalPathAccess, CodeGraphAdapter, loadCapabilityCodeGraphProjectionInputs, prepareArchitectureDocumentationProjectionSnapshot } from "@archcontext/local-runtime/codegraph-adapter";
+import { gitSpy } from "../../builtin-code-facts/test/git-spy";
+import { syncCodeFactsFixture } from "../../builtin-code-facts/test/real-index";
+import { BuiltinCodeFactsAdapter, assertNoCodeGraphInternalPathAccess, ProviderCodeFactsAdapter, loadBuiltinCapabilityProjectionInputs, prepareBuiltinArchitectureDocumentationProjectionSnapshot } from "@archcontext/local-runtime/builtin-code-facts";
 import { listGitVisibleFiles } from "@archcontext/local-runtime/git-adapter";
-import { MockCodeGraphProvider, declareOptionalCodeFacts } from "@archcontext/local-runtime/test/codegraph-factories";
+import { MockCodeFactsProvider, declareOptionalCodeFacts } from "@archcontext/local-runtime/test/builtin-code-facts-factories";
 import { SQLITE_PRAGMAS, SqliteLocalStore, localStoreWriterOwnershipPath } from "@archcontext/local-runtime/local-store-sqlite";
 import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-factories";
 import { runArchitectureDebtCommand } from "@archcontext/local-runtime/architecture-debt";
@@ -56,7 +55,7 @@ async function waitForStdoutLine(child: ChildProcess, line: string, timeoutMs = 
 }
 
 function projectionTestProvenance(root: string, model: ReturnType<typeof loadNativeModelFromArchContext>) {
-  return prepareArchitectureDocumentationProjectionSnapshot(root, model).provenance;
+  return prepareBuiltinArchitectureDocumentationProjectionSnapshot(root, model).provenance;
 }
 
 function writeArchitectureDocsProjection(root: string, profile: ArchitectureProjectionProfile = "default"): void {
@@ -72,7 +71,7 @@ function writeArchitectureDocsProjection(root: string, profile: ArchitectureProj
     decisions: loaded.decisions,
     existingFiles: loaded.existingFiles,
     sourceScaleSignals: loadCapabilitySourceScaleSignals(root, loaded.model, listGitVisibleFiles(root)),
-    ...loadCapabilityCodeGraphProjectionInputs(root, loaded.model),
+    ...loadBuiltinCapabilityProjectionInputs(root, loaded.model),
     sourceDigest,
     provenance: projectionTestProvenance(root, loaded.model),
     ...architectureHistoryRenderInput(root, profile, loaded.existingFiles, false)
@@ -95,7 +94,7 @@ function architectureDocsProjectionOperation(root: string) {
     decisions: loaded.decisions,
     existingFiles: loaded.existingFiles,
     sourceScaleSignals: loadCapabilitySourceScaleSignals(root, loaded.model, listGitVisibleFiles(root)),
-    ...loadCapabilityCodeGraphProjectionInputs(root, loaded.model),
+    ...loadBuiltinCapabilityProjectionInputs(root, loaded.model),
     sourceDigest: architectureDocumentationSourceDigest({ model: loaded.model, decisions: loaded.decisions }),
     provenance: projectionTestProvenance(root, loaded.model)
   });
@@ -1221,7 +1220,7 @@ describe("local runtime foundation", () => {
       mkdirSync(join(root, "context"), { recursive: true });
       for (const path of contracts) writeFileSync(join(root, path), human);
       gitCommitAll(root, "declare root contracts");
-      syncCodeGraphFixture(root);
+      syncCodeFactsFixture(root);
       daemon = await createStartedTestDaemon();
       const docs = (action: "plan" | "apply" | "drift") => runArchitectureDocsProjectionCommand({ action, profile: "repo-harness/v1", approved: true }, root, daemon!);
       const manifestRows = () => Object.values(JSON.parse(readText(join(root, "docs/architecture/.projection-manifest.json"))).targets as Record<string, { type: string; path: string }>)
@@ -1676,8 +1675,8 @@ describe("local runtime foundation", () => {
     let second: Awaited<ReturnType<typeof createStartedDaemon>> | undefined;
     try {
       first = await createStartedDaemon({
-        codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-        codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+        codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+        codeFactsProviderFactory: () => new MockCodeFactsProvider(),
         localStorePath: dbPath,
         clock: () => "2026-06-20T00:00:00.000Z"
       });
@@ -1689,8 +1688,8 @@ describe("local runtime foundation", () => {
       first = undefined;
 
       second = await createStartedDaemon({
-        codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-        codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+        codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+        codeFactsProviderFactory: () => new MockCodeFactsProvider(),
         localStorePath: dbPath,
         clock: () => "2026-06-20T00:01:00.000Z"
       });
@@ -1713,11 +1712,11 @@ describe("local runtime foundation", () => {
 
   test("runtime-owned complete task computes digests and rejects caller-provided attestation fields", async () => {
     const root = createInitializedGitRepo();
-    const provider = new MockCodeGraphProvider();
+    const provider = new MockCodeFactsProvider();
     const store = new TestLocalStore();
     let daemon: Awaited<ReturnType<typeof createStartedTestDaemon>> | undefined;
     try {
-      daemon = await createStartedTestDaemon({ codeFacts: new CodeGraphAdapter(provider), localStore: store });
+      daemon = await createStartedTestDaemon({ codeFacts: new ProviderCodeFactsAdapter(provider), localStore: store });
       writeFileSync(join(root, ".archcontext/model/nodes/capability.architecture.context.yaml"),
         `${readText(join(root, ".archcontext/model/nodes/capability.architecture.context.yaml")).trimEnd()}\nsource:\n  include:\n    - "src/**"\n`, "utf8");
       const headSha = gitOut(root, "rev-parse", "HEAD");
@@ -1857,7 +1856,7 @@ describe("local runtime foundation", () => {
         productionSafe: true,
         adapters: {
           codeFacts: "builtin",
-          codeGraphProviderFactory: "builtin",
+          codeFactsProviderFactory: "builtin",
           modelStore: "yaml",
           localStore: "sqlite",
           changeSetEngine: "default"
@@ -1866,14 +1865,14 @@ describe("local runtime foundation", () => {
       await daemon.stop();
       daemon = undefined;
 
-      const codeFacts = new CodeGraphAdapter(new MockCodeGraphProvider());
+      const codeFacts = new ProviderCodeFactsAdapter(new MockCodeFactsProvider());
       const expectRefused = (deps: Parameters<typeof assertProductionRuntimeDeps>[0]) => {
         let caught: unknown;
         try { assertProductionRuntimeDeps(deps); } catch (error) { caught = error; }
         expect(caught).toMatchObject({code: "AC_SCHEMA_INVALID", reasonCode: "production-injections-refused", details: {issueCount: 1}});
       };
       expectRefused({ codeFacts });
-      expectRefused({ codeGraphProviderFactory: () => new MockCodeGraphProvider() });
+      expectRefused({ codeFactsProviderFactory: () => new MockCodeFactsProvider() });
       expectRefused({ localStore: new TestLocalStore() });
       expectRefused({ clock: () => "2026-06-20T00:00:00.000Z" });
     } finally {
@@ -1903,10 +1902,10 @@ describe("local runtime foundation", () => {
   });
 
   test("CodeGraph adapter is version/capability checked and blocks internal storage access", async () => {
-    const provider = new MockCodeGraphProvider();
-    const adapter = new CodeGraphAdapter(provider);
+    const provider = new MockCodeFactsProvider();
+    const adapter = new ProviderCodeFactsAdapter(provider);
     await expect(adapter.ensureReady({ root: "/tmp/repo", repositoryId: "repo.test", headSha: "abc" })).resolves.toMatchObject({
-      provider: "codegraph",
+      provider: "builtin",
       version: ARCHCONTEXT_CODE_FACTS_VERSION
     });
 
@@ -1990,7 +1989,7 @@ test("SM-S15 projection plan, apply and completion drift render the same statech
     mkdirSync(dirname(join(root, machinePath)), { recursive: true });
     writeFileSync(join(root, machinePath), JSON.stringify(machine), "utf8");
     // A real index is required for completion code-facts sync, even for a model-only fixture.
-    syncCodeGraphFixture(root);
+    syncCodeFactsFixture(root);
     const builtinAdapter = new BuiltinCodeFactsAdapter();
     daemon = await createStartedTestDaemon({ codeFacts: builtinAdapter });
     const baseline = await runArchitectureDocsProjectionCommand({ action: "apply", profile: "repo-harness/v1", approved: true }, root, daemon);

@@ -25,7 +25,7 @@ import {
   loadBuiltinCapabilityProjectionInputs,
   openBuiltinSymbolReader,
   prepareBuiltinArchitectureDocumentationProjectionSnapshot,
-  type CodeGraphSymbolReaderResult
+  type BuiltinSymbolReaderResult
 } from "@archcontext/local-runtime/builtin-code-facts";
 import { runArchitectureDebtCommand } from "./architecture-debt";
 import { runConstraintCheckCommand } from "./constraints-check";
@@ -64,7 +64,7 @@ export function runRuntimeVerifyCommand(cwd: string, base: string, options: Runt
     const model = once(() => loadNativeModelFromModelFiles(new Map(modelFiles().map(file => [file.path, file.body]))));
     const machines = once(() => loadStateMachinesFromArchContext(root, model().nodes));
     const files = once(() => listGitVisibleFiles(root));
-    // Verify measures the checkout's YAML even when standalone validate serves ledger authority.
+    // Verify measures the checkout's YAML even when standalone validate serves YAML authority.
     const validate = check<ModelValidationResult>("validate", "cli", () => modelValidationEnvelope(validateModelFiles(modelFiles())));
 
     const inputs = { modelFiles, model, machines, files };
@@ -95,7 +95,7 @@ interface VerifyModelInputs {
 }
 
 interface VerifyCodeFactsAdapter {
-  symbols: CodeGraphSymbolReaderResult;
+  symbols: BuiltinSymbolReaderResult;
   builtinReadySelectors: () => ReturnType<typeof loadBuiltinCapabilityProjectionInputs>["selectorEvidence"];
   prepareBuiltinSnapshot: (model: ReturnType<VerifyModelInputs["model"]>, sourceFiles: string[]) => ReturnType<typeof prepareBuiltinArchitectureDocumentationProjectionSnapshot>;
   assertCodeFactsCompatible(): void;
@@ -124,7 +124,7 @@ function readChecks(root: string, base: string, revisions: { baseSha: string; he
       snapshot: () => runProjectionSnapshotCommand(root, { model, files }),
       check: (request) => runProjectionCheckCommand(request, root, {
         model, machines,
-        prepareCodeGraph: () => prepareBuiltinSnapshot(model(), files())
+        prepareCodeFacts: () => prepareBuiltinSnapshot(model(), files())
       })
     })),
     debt: check("debt", "debt", () => runArchitectureDebtCommand(root, {}, {}, { model, machines, files, symbols, docs: readDocs, assertCodeFactsCompatible }))

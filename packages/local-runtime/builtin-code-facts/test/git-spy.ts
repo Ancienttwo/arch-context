@@ -4,13 +4,13 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
 /**
- * The git commands ADR-0058 Decision 3 allows a code-facts read: archctx's Git-visible file list and
- * the provider's file enumeration. None reads content through a filter or writes the index.
+ * Git commands allowed during a read-only code-facts check: Git-visible file list and index
+ * enumeration without reading content through clean/smudge filters or mutating `.git/index`.
  */
 const CODE_FACTS_READ_GIT_VERBS: ReadonlySet<string> = new Set(["ls-files", "rev-parse", "check-ignore"]);
 const CODE_FACTS_READ_GIT_CONFIG = "config --get core.excludesFile";
 
-/** The logged subcommands outside Decision 3, and outside `verbs` the command itself runs (such as `cat-file`). */
+/** Logged subcommands outside the read-only allowlist and outside explicit caller `verbs`. */
 export function gitCommandsOutsideCodeFactsRead(subcommands: readonly string[], verbs: readonly string[] = []): string[] {
   return subcommands.filter((command) => command !== CODE_FACTS_READ_GIT_CONFIG
     && !CODE_FACTS_READ_GIT_VERBS.has(command.split(" ")[0]!) && !verbs.includes(command.split(" ")[0]!));

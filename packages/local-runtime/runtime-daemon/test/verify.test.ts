@@ -10,7 +10,7 @@ import { publishedSchemaIssues } from "../../../contracts/test/published-schemas
 import { runCli } from "../../../surfaces/cli/src/main";
 import * as builtinCodeFacts from "@archcontext/local-runtime/builtin-code-facts";
 import { CodeFactsBlobStore, defaultCodeFactsStorePath } from "@archcontext/local-runtime/code-facts-store";
-import { indexCodeGraphFixture } from "../../codegraph-adapter/test/real-index";
+import { indexCodeFactsFixture } from "../../builtin-code-facts/test/real-index";
 import { commitFixture, fixtureGit, writeFixtureFile } from "../../model-store-yaml/test/fixtures/native-context/fixture";
 import { buildArchitectureDocsProjection } from "../src/projection-service";
 import { runRuntimeVerifyCommand } from "../src/verify";
@@ -66,7 +66,7 @@ function fixture(): { root: string; base: string; head: string; cleanup(): void 
       rules: [{ id: "never-done", label: "Never done", never: { job: ["done"], lock: ["free"] } }]
     });
     commitFixture(root, "model and source");
-    indexCodeGraphFixture(root);
+    indexCodeFactsFixture(root);
     const projection = buildArchitectureDocsProjection(undefined, root, "repo-harness/v1");
     for (const file of projection.files) writeFixtureFile(root, file.path, file.body);
     const base = commitFixture(root, "baseline projection");

@@ -214,48 +214,48 @@ export interface VerifySymbolKillListOptions {
   databasePath?: string;
 }
 
-export interface CapabilityCodeGraphProjectionInputs {
+export interface CapabilityProjectionInputs {
   importGraphs: CapabilityImportGraph[];
   selectorEvidence: ArchitectureSelectorEvidenceV1[];
   importPopulation?: ProjectionImportPopulationV1;
 }
 
-export interface CodeGraphSymbolDeclaration {
+export interface BuiltinSymbolDeclaration {
   name: string;
   qualifiedName: string;
   startLine: number;
   endLine: number;
 }
 
-export interface CodeGraphIndexedDeclaration extends CodeGraphSymbolDeclaration {
+export interface BuiltinIndexedDeclaration extends BuiltinSymbolDeclaration {
   id: string;
   kind: string;
   path: string;
 }
 
-export interface CodeGraphCallee extends CodeGraphIndexedDeclaration {
+export interface BuiltinCallee extends BuiltinIndexedDeclaration {
   containerKinds: string[];
 }
 
-export interface CodeGraphSymbolReader {
+export interface BuiltinSymbolReader {
   supportsPath(path: string): boolean;
-  declarationsInSource(path: string, content: string): CodeGraphSymbolDeclaration[] | undefined;
-  declarationsNamed(name: string): CodeGraphSymbolDeclaration[];
-  indexedDeclarations(path: string, bytes: Uint8Array): CodeGraphIndexedDeclaration[] | undefined;
-  callees(ids: readonly string[]): Map<string, CodeGraphCallee[]>;
+  declarationsInSource(path: string, content: string): BuiltinSymbolDeclaration[] | undefined;
+  declarationsNamed(name: string): BuiltinSymbolDeclaration[];
+  indexedDeclarations(path: string, bytes: Uint8Array): BuiltinIndexedDeclaration[] | undefined;
+  callees(ids: readonly string[]): Map<string, BuiltinCallee[]>;
   contained(ids: readonly string[]): Map<string, Set<string>>;
   close(): void;
 }
 
-export type CodeGraphSymbolReaderResult =
-  | { availability: "ready"; reader: CodeGraphSymbolReader }
+export type BuiltinSymbolReaderResult =
+  | { availability: "ready"; reader: BuiltinSymbolReader }
   | { availability: "unavailable"; reasonCode: "index-missing" | "index-open-failed" };
 
 export function memoizedSourceDeclarations(
-  reader: Pick<CodeGraphSymbolReader, "supportsPath" | "declarationsInSource">,
+  reader: Pick<BuiltinSymbolReader, "supportsPath" | "declarationsInSource">,
   contents: (path: string) => string
-): (path: string) => CodeGraphSymbolDeclaration[] | undefined {
-  const cache = new Map<string, CodeGraphSymbolDeclaration[] | null>();
+): (path: string) => BuiltinSymbolDeclaration[] | undefined {
+  const cache = new Map<string, BuiltinSymbolDeclaration[] | null>();
   return (path: string) => {
     if (!reader.supportsPath(path)) return undefined;
     if (cache.has(path)) return cache.get(path) ?? undefined;
@@ -276,7 +276,7 @@ export interface CodeFactsProjectionHandshakeV2 {
   factsDigest: string;
 }
 
-export interface PreparedProjectionCodeFacts extends CapabilityCodeGraphProjectionInputs {
+export interface PreparedProjectionCodeFacts extends CapabilityProjectionInputs {
   handshake: CodeFactsProjectionHandshakeV2;
 }
 
@@ -353,39 +353,31 @@ export function assertNoCodeGraphInternalPathAccess(path: string): void {
   }
 }
 
-export interface CodeGraphSelectorIndex {
-  getNodesByName(name: string): unknown[];
-  getNodesInFile(path: string): unknown[];
-  getNode(id: string): unknown;
-  getOutgoingEdges(id: string): unknown[];
-  close(): void;
-}
-
-export interface CodeGraphIndexSeedOptions {
+export interface BuiltinIndexSeedOptions {
   databasePath?: string;
   timeoutMs?: number;
 }
 
 // --- Pure in-memory CodeFactsPort provider seam for deterministic test doubles ---
 
-export interface CodeGraphReadTarget {
+export interface CodeFactsReadTarget {
   root: string;
   identity?: string;
 }
 
-export interface CodeGraphProvider {
+export interface CodeFactsProvider {
   version: string;
   capabilities: string[];
   prepareSync?(workspaceRoot: string): void;
   assertReady?(workspaceRoot: string): void;
-  indexAll(workspaceRoot: string): Promise<Pick<CodeFactsSnapshot, "codeGraphBase" | "codeGraphKept"> | void>;
+  indexAll(workspaceRoot: string): Promise<void>;
   indexIdentity(workspaceRoot: string): string | undefined;
   buildContext(
-    target: CodeGraphReadTarget,
+    target: CodeFactsReadTarget,
     task: string,
     options: { maxSymbols: number; includeSource: boolean; changedPaths?: string[] }
   ): Promise<NormalizedCodeContext>;
-  findSymbols(target: CodeGraphReadTarget, query: SymbolQuery): Promise<NormalizedSymbol[]>;
+  findSymbols(target: CodeFactsReadTarget, query: SymbolQuery): Promise<NormalizedSymbol[]>;
 }
 
 interface VerifiedCodeFacts {
@@ -411,11 +403,11 @@ function codeFactsNotReady(): FailureError {
   );
 }
 
-export class CodeGraphAdapter implements CodeFactsPort {
+export class ProviderCodeFactsAdapter implements CodeFactsPort {
   readonly #verified = new Map<string, VerifiedCodeFacts>();
   #latestRoot?: string;
 
-  constructor(private readonly provider: CodeGraphProvider) {}
+  constructor(private readonly provider: CodeFactsProvider) {}
 
   prepareSync(workspaceRoot: string): void {
     this.assertCompatible();
@@ -443,8 +435,8 @@ export class CodeGraphAdapter implements CodeFactsPort {
     const root = input.workspace.root;
     this.#verified.delete(root);
     this.#latestRoot = undefined;
-    const report = await this.provider.indexAll(root);
-    const snapshot = this.snapshotOf(root, input.changedPaths ?? [], report ?? undefined);
+    await this.provider.indexAll(root);
+    const snapshot = this.snapshotOf(root, input.changedPaths ?? []);
     const identity = this.provider.indexIdentity(root);
     if (identity !== undefined) {
       this.#verified.set(root, { identity, snapshot, workspace: input.workspace });
@@ -455,11 +447,10 @@ export class CodeGraphAdapter implements CodeFactsPort {
 
   private snapshotOf(
     root: string,
-    changedPaths: string[],
-    report?: Pick<CodeFactsSnapshot, "codeGraphBase" | "codeGraphKept">
+    changedPaths: string[]
   ): CodeFactsSnapshot {
     return {
-      provider: "codegraph",
+      provider: ARCHCONTEXT_CODE_FACTS_PROVIDER,
       version: this.provider.version,
       schemaDigest: digestJson({
         provider: ARCHCONTEXT_CODE_FACTS_PROVIDER,
@@ -467,9 +458,7 @@ export class CodeGraphAdapter implements CodeFactsPort {
         capabilities: this.provider.capabilities
       }),
       indexedAt: new Date(0).toISOString(),
-      workspaceDigest: digestJson({ root, changedPaths }),
-      ...(report?.codeGraphBase ? { codeGraphBase: report.codeGraphBase } : {}),
-      ...(report?.codeGraphKept?.length ? { codeGraphKept: report.codeGraphKept } : {})
+      workspaceDigest: digestJson({ root, changedPaths })
     };
   }
 
@@ -493,7 +482,7 @@ export class CodeGraphAdapter implements CodeFactsPort {
     return this.provider.findSymbols(this.readTarget(workspace), query);
   }
 
-  private readTarget(workspace: WorkspaceRef): CodeGraphReadTarget {
+  private readTarget(workspace: WorkspaceRef): CodeFactsReadTarget {
     const verified = this.#verified.get(workspace.root);
     if (!verified) throw codeFactsNotReady();
     return { root: workspace.root, identity: verified.identity };
@@ -502,11 +491,11 @@ export class CodeGraphAdapter implements CodeFactsPort {
   async resolveEvidence(selectors: SourceSelector[], workspace?: WorkspaceRef): Promise<ObservedEvidence[]> {
     const root = workspace?.root ?? this.#latestRoot;
     const verified = root === undefined ? undefined : this.#verified.get(root);
-    if (!verified) throw new Error("CodeGraph snapshot unavailable; call ensureReady first");
+    if (!verified) throw new Error("Code facts snapshot unavailable; call ensureReady first");
     return selectors.map((selector, index) => ({
       id: `evidence_${index + 1}`,
       selector,
-      summary: `Resolved ${selector.symbolId ?? selector.path} via CodeGraph adapter`,
+      summary: `Resolved ${selector.symbolId ?? selector.path} via code-facts adapter`,
       confidence: "observed",
       snapshot: {
         repositoryId: verified.workspace.repositoryId,
@@ -522,7 +511,7 @@ export class CodeGraphAdapter implements CodeFactsPort {
     }
     for (const capability of ["index", "context"]) {
       if (!this.provider.capabilities.includes(capability)) {
-        throw new Error(`CodeGraph capability missing: ${capability}`);
+        throw new Error(`Code facts capability missing: ${capability}`);
       }
     }
   }
@@ -536,10 +525,10 @@ export interface LandscapeContextInput {
   activeRepositoryIds?: string[];
 }
 
-export class MultiRepoCodeGraphAdapter {
-  private readonly adapters = new Map<string, CodeGraphAdapter>();
+export class MultiRepoProviderCodeFactsAdapter {
+  private readonly adapters = new Map<string, ProviderCodeFactsAdapter>();
 
-  constructor(private readonly providers: Record<string, CodeGraphProvider>) {}
+  constructor(private readonly providers: Record<string, CodeFactsProvider>) {}
 
   async syncRepositories(workspaces: WorkspaceRef[]): Promise<CodeFactsSnapshot[]> {
     const snapshots: CodeFactsSnapshot[] = [];
@@ -612,12 +601,12 @@ export class MultiRepoCodeGraphAdapter {
       .sort((a, b) => a.id.localeCompare(b.id));
   }
 
-  private adapterFor(repositoryId: string): CodeGraphAdapter {
+  private adapterFor(repositoryId: string): ProviderCodeFactsAdapter {
     let adapter = this.adapters.get(repositoryId);
     if (!adapter) {
       const provider = this.providers[repositoryId];
-      if (!provider) throw new Error(`CodeGraph provider missing for repository: ${repositoryId}`);
-      adapter = new CodeGraphAdapter(provider);
+      if (!provider) throw new Error(`Code facts provider missing for repository: ${repositoryId}`);
+      adapter = new ProviderCodeFactsAdapter(provider);
       this.adapters.set(repositoryId, adapter);
     }
     return adapter;

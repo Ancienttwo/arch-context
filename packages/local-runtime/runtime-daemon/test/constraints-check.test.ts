@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stableYaml } from "@archcontext/contracts";
-import { indexCodeGraphFixture } from "../../codegraph-adapter/test/real-index";
+import { indexCodeFactsFixture } from "../../builtin-code-facts/test/real-index";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
 import { runConstraintCheckCommand } from "../src/constraints-check";
 
@@ -52,7 +52,7 @@ async function withFixture(
     git("add", "-A");
     git("commit", "-qm", "fixture");
     if (options.allowedTarget === undefined) {
-      indexCodeGraphFixture(root);
+      indexCodeFactsFixture(root);
     }
     await run(root);
   } finally {

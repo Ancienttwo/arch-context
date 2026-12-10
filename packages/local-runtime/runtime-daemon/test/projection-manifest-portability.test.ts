@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stableYaml } from "@archcontext/contracts";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
-import { declareOptionalCodeFacts } from "@archcontext/local-runtime/test/codegraph-factories";
-import { indexCodeGraphFixture } from "../../codegraph-adapter/test/real-index";
+import { declareOptionalCodeFacts } from "@archcontext/local-runtime/test/builtin-code-facts-factories";
+import { indexCodeFactsFixture } from "../../builtin-code-facts/test/real-index";
 import { buildArchitectureDocsProjection } from "../src/projection-service";
 
 function git(root: string, ...args: string[]): string {
@@ -54,13 +54,13 @@ test("the same commit projected from two checkout paths, with and without a Code
     const head = git(origin, "rev-parse", "HEAD");
     // Indexed checkout with ignored build output and a log under `source.include`.
     const indexed = checkout(origin, join(parent, "machine-a", "work", "repo"));
-    indexCodeGraphFixture(indexed, { ...process.env, ARCHCONTEXT_STATE_DIR: stateDir });
+    indexCodeFactsFixture(indexed, { ...process.env, ARCHCONTEXT_STATE_DIR: stateDir });
     mkdirSync(join(indexed, "app/dist"), { recursive: true });
     writeFileSync(join(indexed, "app/dist/bundle.js"), "console.log('built');\n", "utf8");
     writeFileSync(join(indexed, "app/src/build.log"), "built\n", "utf8");
     // A second indexed checkout at another path, indexed at another time.
     const indexedElsewhere = checkout(origin, join(parent, "machine-b", "deeper", "checkout", "path"));
-    indexCodeGraphFixture(indexedElsewhere, { ...process.env, ARCHCONTEXT_STATE_DIR: stateDir });
+    indexCodeFactsFixture(indexedElsewhere, { ...process.env, ARCHCONTEXT_STATE_DIR: stateDir });
     // A checkout where `codegraph init` never ran.
     const unindexed = checkout(origin, join(parent, "machine-c"));
 

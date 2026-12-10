@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, wr
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ProjectionSliceV1 } from "@archcontext/contracts";
-import { indexCodeGraphFixture } from "../../codegraph-adapter/test/real-index";
+import { indexCodeFactsFixture } from "../../builtin-code-facts/test/real-index";
 import { runProjectionSliceCommand } from "../src/projection-service";
 
 const componentPath = ".archcontext/model/nodes/component.worker.yaml";
@@ -69,7 +69,7 @@ test("uses the merge base for both changed paths and render equivalence on a div
   git("checkout", "-qb", "pr-head", mergeBase);
   withEntrypoint();
   const headSha = commit("PR adds the same entrypoint");
-  indexCodeGraphFixture(root);
+  indexCodeFactsFixture(root);
   const before = snapshot(root);
 
   const result = runProjectionSliceCommand({ cwd: root, base: "base-tip", changedPaths: [sourcePath, sourcePath] });
@@ -88,7 +88,7 @@ test("a source change and untracked model file leave the committed slice equival
   const headSha = commit("edit implementation inside the capability footprint");
   const untracked = ".archcontext/model/nodes/component.untracked.yaml";
   put(untracked, { schemaVersion: "archcontext.node/v2", id: "component.untracked", name: "Untracked", kind: "component", parent: "capability.example" });
-  indexCodeGraphFixture(root);
+  indexCodeFactsFixture(root);
   const before = snapshot(root);
   const result = runProjectionSliceCommand({ cwd: root, base: mergeBase, changedPaths: [untracked] });
   expect(result).toMatchObject({ ok: true, data: { headSha, mergeBase, changed: false, changedPaths: [untracked, sourcePath], affectedCapabilities: [], markdown: "## Architecture slice\n\nArchitecture slice unchanged\n" } });
@@ -112,7 +112,7 @@ test("fails closed for missing and stale CodeGraph facts in a clean tracked work
   expect(runProjectionSliceCommand(input)).toMatchObject({ ok: false, error: { code: "AC_CODE_FACTS_UNAVAILABLE", reasonCode: "index-missing" } });
   expect(snapshot(root)).toEqual(absent);
 
-  indexCodeGraphFixture(root);
+  indexCodeFactsFixture(root);
   put(sourcePath, "export function work() { return 2; }\n");
   commit("move beyond the indexed contents");
   const stale = snapshot(root);

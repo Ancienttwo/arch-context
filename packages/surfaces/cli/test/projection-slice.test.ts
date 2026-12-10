@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ProjectionSliceV1 } from "@archcontext/contracts";
 import { publishedSchemaIssues } from "../../../contracts/test/published-schemas";
-import { indexCodeGraphFixture } from "../../../local-runtime/codegraph-adapter/test/real-index";
+import { indexCodeFactsFixture } from "../../../local-runtime/builtin-code-facts/test/real-index";
 import { runCli } from "../src/main";
 
 let root: string;
@@ -45,7 +45,7 @@ beforeAll(() => {
   git("add", ".");
   git("commit", "-qm", "declare worker entrypoint");
   head = git("rev-parse", "HEAD");
-  indexCodeGraphFixture(root);
+  indexCodeFactsFixture(root);
 }, 90_000);
 
 afterAll(() => {

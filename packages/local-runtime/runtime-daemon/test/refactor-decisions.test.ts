@@ -11,9 +11,11 @@ import {
   type RecommendationV3,
   type RefactorAssessmentV1
 } from "@archcontext/contracts";
-import { CodeGraphAdapter } from "@archcontext/local-runtime/codegraph-adapter";
+import { ProviderCodeFactsAdapter } from "@archcontext/local-runtime/builtin-code-facts";
+import { loadNativeModelFromArchContext } from "@archcontext/core/projection-engine";
+import { indexCodeFactsFixture } from "../../builtin-code-facts/test/real-index";
 import { runtimeStatePaths } from "@archcontext/local-runtime/local-store-sqlite";
-import { MockCodeGraphProvider } from "@archcontext/local-runtime/test/codegraph-factories";
+import { MockCodeFactsProvider } from "@archcontext/local-runtime/test/builtin-code-facts-factories";
 import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-factories";
 import { initializeArchContextModel, listModelFiles, YamlModelStore } from "@archcontext/local-runtime/model-store-yaml";
 import { createStartedDaemon } from "../src/index";
@@ -80,8 +82,8 @@ function createRepo(): string {
 
 function startDaemon(store: TestLocalStore) {
   return createStartedDaemon({
-    codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-    codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+    codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+    codeFactsProviderFactory: () => new MockCodeFactsProvider(),
     localStore: store,
     clock: () => "2026-10-13T09:00:00.000Z"
   });
@@ -609,4 +611,104 @@ describe("refactor scan scope", () => {
       await daemon.stop();
     }
   });
+});
+
+describe("Git YAML sole declarative authority", () => {
+  test("deleting stateRoot/repositories SQLite files never loses declared nodes, relations, or refactor decisions", async () => {
+    const root = createRepo();
+    mkdirSync(join(root, ".archcontext/model/relations"), { recursive: true });
+    writeFileSync(
+      join(root, ".archcontext/model/relations/relation.fixture-decide-a.yaml"),
+      [
+        'schemaVersion: "archcontext.relation/v1"',
+        'id: "relation.fixture-decide-a"',
+        'kind: "calls"',
+        `source: "${OWNER_NODE_ID}"`,
+        'target: "module.decide-a"',
+        'intent: "Fixture calls decide-a."',
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    commitAll(root, "add declared relation");
+
+    const beforeModel = loadNativeModelFromArchContext(root);
+    const localStateRoot = mkdtempSync(join(tmpdir(), "archctx-sqlite-delete-state-"));
+    const previousStateDir = process.env.ARCHCONTEXT_STATE_DIR;
+    process.env.ARCHCONTEXT_STATE_DIR = localStateRoot;
+    let first: Awaited<ReturnType<typeof createStartedDaemon>> | undefined;
+    let second: Awaited<ReturnType<typeof createStartedDaemon>> | undefined;
+    try {
+      indexCodeFactsFixture(root);
+      first = await createStartedDaemon({ clock: () => "2026-10-13T09:00:00.000Z" });
+      const scan = scanData(await first.refactorScan(root));
+      const recommendationId = candidateFor(scan, "module.decide-a").recommendationId;
+      const accepted = await first.recommendations(root, {
+        command: "accept",
+        approved: true,
+        recommendationId,
+        reason: "Persist decision in Git YAML authority."
+      });
+      expect(accepted.ok, JSON.stringify(accepted)).toBe(true);
+      commitAll(root, "commit refactor decision");
+
+      const firstProjection = await first.explorerProjectionV2(root, {
+        schemaVersion: "archcontext.explorer-projection-query/v2",
+        viewId: "system-map",
+        depth: 1,
+        budget: { maxNodes: 50, maxRelations: 50 }
+      });
+      expect(firstProjection.ok, JSON.stringify(firstProjection)).toBe(true);
+      const firstGraphDigest = (firstProjection.data as any).cursor.graphDigest;
+      expect((firstProjection.data as any).cursor.authoritySource).toBe("git");
+
+      await first.stop();
+      first = undefined;
+
+      // Delete all SQLite files under <stateRoot>/repositories/ (local-cache-v2.sqlite & code-facts.sqlite).
+      rmSync(join(localStateRoot, "repositories"), { recursive: true, force: true });
+      expect(existsSync(join(localStateRoot, "repositories"))).toBe(false);
+
+      // Re-seed code facts index and start a fresh daemon with empty SQLite cache.
+      indexCodeFactsFixture(root);
+      second = await createStartedDaemon({ clock: () => "2026-10-13T09:05:00.000Z" });
+      const validation = await second.validate(root);
+      expect(validation.ok).toBe(true);
+      expect((validation.data as any).valid).toBe(true);
+
+      const afterModel = loadNativeModelFromArchContext(root);
+      expect(afterModel.nodes.map((node) => node.id)).toEqual(beforeModel.nodes.map((node) => node.id));
+      expect(afterModel.relations.map((relation) => relation.id)).toEqual(beforeModel.relations.map((relation) => relation.id));
+
+      const shown = await second.recommendations(root, { command: "show", recommendationId });
+      expect(shown.ok, JSON.stringify(shown)).toBe(true);
+      expect(shown.data as any).toMatchObject({
+        source: "git-decision",
+        statusAuthority: "git-decision",
+        recommendationId,
+        status: "accepted",
+        recommendation: null,
+        gitDecision: { recommendationId, status: "accepted" }
+      });
+
+      const rescan = scanData(await second.refactorScan(root));
+      expect(rescan.suppressed.some((entry) => entry.previousRecommendationId === recommendationId && entry.reasonCode === "duplicate-active-fingerprint")).toBe(true);
+
+      const secondProjection = await second.explorerProjectionV2(root, {
+        schemaVersion: "archcontext.explorer-projection-query/v2",
+        viewId: "system-map",
+        depth: 1,
+        budget: { maxNodes: 50, maxRelations: 50 }
+      });
+      expect(secondProjection.ok).toBe(true);
+      expect((secondProjection.data as any).cursor.graphDigest).toBe(firstGraphDigest);
+      expect((secondProjection.data as any).cursor.authoritySource).toBe("git");
+    } finally {
+      await second?.stop().catch(() => undefined);
+      await first?.stop().catch(() => undefined);
+      if (previousStateDir === undefined) delete process.env.ARCHCONTEXT_STATE_DIR;
+      else process.env.ARCHCONTEXT_STATE_DIR = previousStateDir;
+      rmSync(localStateRoot, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

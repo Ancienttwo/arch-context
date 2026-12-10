@@ -30,7 +30,7 @@ import {
 import { ignoredRepositoryPaths, type IgnoredRepositoryPath } from "@archcontext/local-runtime/git-adapter";
 import { architectureModelIgnoreProbePaths, readArchitectureHistory } from "@archcontext/local-runtime/model-store-yaml";
 import { publicFailureEnvelope, publicOperationErrorEnvelope } from "./public-operation-failure";
-import type { prepareBuiltinArchitectureDocumentationProjectionSnapshot as prepareArchitectureDocumentationProjectionSnapshot } from "@archcontext/local-runtime/builtin-code-facts";
+import type { prepareBuiltinArchitectureDocumentationProjectionSnapshot } from "@archcontext/local-runtime/builtin-code-facts";
 
 export interface BuiltArchitectureDocsProjection {
   inputs: {
@@ -44,7 +44,7 @@ export interface BuiltArchitectureDocsProjection {
     };
     stateMachines: StateMachineV1[];
     sourceDigest: string;
-    codeGraphInputs: ReturnType<typeof prepareArchitectureDocumentationProjectionSnapshot>;
+    codeGraphInputs: ReturnType<typeof prepareBuiltinArchitectureDocumentationProjectionSnapshot>;
     sourceScaleSignals: Parameters<typeof renderArchitectureDocumentationProjection>[0]["sourceScaleSignals"];
     architectureHistory?: ArchitectureHistory;
   };
@@ -58,7 +58,7 @@ export interface BuiltArchitectureDocsProjection {
   importEvidence: {
     root: string;
     sourceFiles: string[];
-    population: ReturnType<typeof prepareArchitectureDocumentationProjectionSnapshot>["importPopulation"];
+    population: ReturnType<typeof prepareBuiltinArchitectureDocumentationProjectionSnapshot>["importPopulation"];
   };
   runtimeSnapshot: ArchitectureDocumentationProjectionRuntimeSnapshot;
   manifest: ReturnType<typeof renderArchitectureDocumentationProjection>["manifest"];

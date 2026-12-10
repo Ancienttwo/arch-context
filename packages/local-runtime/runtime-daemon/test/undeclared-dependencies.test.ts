@@ -8,10 +8,10 @@ import { repositoryFingerprint } from "@archcontext/core/architecture-domain";
 import { architectureDocumentationProjectionWorktreeDigest, loadNativeModelFromArchContext } from "@archcontext/core/projection-engine";
 import { dependencyDebtFromMeasurement, evaluateArchitectureDebt } from "@archcontext/core/review-engine";
 import { defaultCodeFactsStorePath } from "@archcontext/local-runtime/code-facts-store";
-import { indexCodeGraphFixture } from "../../codegraph-adapter/test/real-index";
+import { indexCodeFactsFixture } from "../../builtin-code-facts/test/real-index";
 import { listGitVisibleFiles, readHeadSha } from "@archcontext/local-runtime/git-adapter";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
-import { declareOptionalCodeFacts } from "@archcontext/local-runtime/test/codegraph-factories";
+import { declareOptionalCodeFacts } from "@archcontext/local-runtime/test/builtin-code-facts-factories";
 import { CapabilityDependenciesError, readCapabilityDependencies } from "../src/index";
 import { projectionWorkspaceId } from "../src/projection-inputs";
 import { projectionArchitectureDebt } from "../src/projection-architecture-debt";
@@ -109,7 +109,7 @@ beforeAll(() => {
   git("init", "-q");
   git("add", "-A");
   git("commit", "-q", "-m", "fixture");
-  indexCodeGraphFixture(root);
+  indexCodeFactsFixture(root);
 }, TIMEOUT_MS);
 
 afterAll(() => {

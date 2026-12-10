@@ -4,9 +4,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { stableYaml, type Json } from "@archcontext/contracts";
-import { CodeGraphAdapter } from "@archcontext/local-runtime/codegraph-adapter";
-import { indexCodeGraphFixture } from "../../codegraph-adapter/test/real-index";
-import { MockCodeGraphProvider } from "@archcontext/local-runtime/test/codegraph-factories";
+import { ProviderCodeFactsAdapter } from "@archcontext/local-runtime/builtin-code-facts";
+import { indexCodeFactsFixture } from "../../builtin-code-facts/test/real-index";
+import { MockCodeFactsProvider } from "@archcontext/local-runtime/test/builtin-code-facts-factories";
 import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-factories";
 import { createStartedDaemon } from "../src/index";
 
@@ -68,8 +68,8 @@ async function fixture(options: {
   git(root, "init", "-q");
 
   const daemon = await createStartedDaemon({
-    codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-    codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+    codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+    codeFactsProviderFactory: () => new MockCodeFactsProvider(),
     localStore: new TestLocalStore()
   });
   expect((await daemon.init(root, "Dependency Gate Fixture")).ok).toBe(true);
@@ -102,7 +102,7 @@ async function fixture(options: {
     write(root, LEAK_FILE, `import { runtime } from ${JSON.stringify(options.leakSpecifier ?? "../../runtime/src/index")};\nexport const leak = runtime;\n`);
   }
   if (options.index) {
-    indexCodeGraphFixture(root);
+    indexCodeFactsFixture(root);
   }
   return { root, daemon };
 }

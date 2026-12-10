@@ -8,7 +8,7 @@ import { architectureDebtReportIssues, digestJson, type Json } from "@archcontex
 import { repositoryFingerprint } from "@archcontext/core/architecture-domain";
 import { loadNativeModelFromArchContext } from "@archcontext/core/projection-engine";
 import { listGitVisibleFiles } from "@archcontext/local-runtime/git-adapter";
-import { inspectBuiltinRepositoryCodeFacts as inspectRepositoryCodeFacts, openBuiltinSymbolReader as openCodeGraphSymbolReader } from "@archcontext/local-runtime/builtin-code-facts";
+import { inspectBuiltinRepositoryCodeFacts, openBuiltinSymbolReader } from "@archcontext/local-runtime/builtin-code-facts";
 import { readArchitectureDebt, readCompleteTaskArchitectureDebt } from "../packages/local-runtime/runtime-daemon/src/architecture-debt";
 import { benchmarkByteWitness, FIXTURE_VOLATILE_CONTENT } from "./architecture-debt-benchmark-inputs";
 
@@ -62,10 +62,10 @@ for (const subject of subjects) {
   const holder = new Database(join(subject.root, ".codegraph/codegraph.db"));
   holder.query("SELECT count(*) FROM sqlite_master").get();
   try {
-    const available = openCodeGraphSymbolReader(subject.root);
+    const available = openBuiltinSymbolReader(subject.root);
     if (available.availability !== "ready") throw new Error("representative symbol coverage unavailable: " + available.reasonCode);
     available.reader.close();
-    const codeFacts = inspectRepositoryCodeFacts(subject.root);
+    const codeFacts = inspectBuiltinRepositoryCodeFacts(subject.root);
     if (codeFacts.state !== "ready") throw new Error("complete index not ready: " + JSON.stringify(codeFacts));
     const visible = listGitVisibleFiles(subject.root);
     const baseBytes = benchmarkByteWitness(subject.root, state);

@@ -10,7 +10,7 @@ import { REF_IMPACT_BATCH_REQUEST_SCHEMA_VERSION, REF_IMPACT_LIMITS, failureIssu
 import { publishedSchemaIssues } from "../../../contracts/test/published-schemas";
 import { createNativeFixture, commitFixture, fixtureGit, writeFixtureFile } from "../../../local-runtime/model-store-yaml/test/fixtures/native-context/fixture";
 
-import { gitCommandsOutsideCodeFactsRead, gitSpy } from "../../../local-runtime/codegraph-adapter/test/git-spy";
+import { gitCommandsOutsideCodeFactsRead, gitSpy } from "../../../local-runtime/builtin-code-facts/test/git-spy";
 
 test("impact batch matches paths-from in request order and fails closed on malformed input", async () => {
   const fixture = createNativeFixture();

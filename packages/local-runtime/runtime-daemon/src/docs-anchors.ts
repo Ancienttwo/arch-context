@@ -16,7 +16,7 @@ import {
   type ProseAnchorSymbols,
   type ProseAnchorTree
 } from "@archcontext/core/projection-engine";
-import { memoizedSourceDeclarations, openBuiltinSymbolReader, type CodeGraphSymbolReader } from "@archcontext/local-runtime/builtin-code-facts";
+import { memoizedSourceDeclarations, openBuiltinSymbolReader, type BuiltinSymbolReader } from "@archcontext/local-runtime/builtin-code-facts";
 import { findRepositoryRoot, listGitVisibleFiles } from "@archcontext/local-runtime/git-adapter";
 import { committedArchitectureDocsProfile } from "./projection-service";
 import { selectedProducerFailureEnvelope } from "./producer-failure";
@@ -141,12 +141,12 @@ function gitVisibleTree(root: string, files: readonly string[], contents: (path:
  */
 const SOURCE_SEARCH_EXCLUDED_PREFIXES = [".archcontext/"];
 
-function proseAnchorSymbols(reader: CodeGraphSymbolReader, files: readonly string[], contents: (path: string) => string): ProseAnchorSymbols {
+function proseAnchorSymbols(reader: BuiltinSymbolReader, files: readonly string[], contents: (path: string) => string): ProseAnchorSymbols {
   const sourceFiles = files.filter((file) => !SOURCE_SEARCH_EXCLUDED_PREFIXES.some((prefix) => file.startsWith(prefix)) && reader.supportsPath(file));
   const appears = new Map<string, boolean>();
   const declarationsIn = memoizedSourceDeclarations(reader, contents);
   return {
-    // A file CodeGraph cannot parse is unsupported, so its symbol checks are unchecked, not missing.
+    // A file the extractor cannot parse is unsupported, so its symbol checks are unchecked, not missing.
     supportsPath: (path) => declarationsIn(path) !== undefined,
     declarationsInFile: (path, name) => (declarationsIn(path) ?? []).filter((declaration) => declaration.name === name),
     declarationsNamed: (name) => reader.declarationsNamed(name),

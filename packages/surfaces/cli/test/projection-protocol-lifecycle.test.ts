@@ -6,9 +6,9 @@ import { execFileSync } from "node:child_process";
 import { canonicalRepositoryRoot, repositoryFingerprint } from "@archcontext/core/architecture-domain";
 import { listGitVisibleFiles } from "@archcontext/local-runtime/git-adapter";
 import { architectureDocumentationProjectionWorktreeDigest, loadNativeModelFromArchContext } from "@archcontext/core/projection-engine";
-import { CodeGraphAdapter } from "@archcontext/local-runtime/codegraph-adapter";
-import { indexCodeGraphFixture } from "../../../local-runtime/codegraph-adapter/test/real-index";
-import { MockCodeGraphProvider, declareOptionalCodeFacts } from "@archcontext/local-runtime/test/codegraph-factories";
+import { ProviderCodeFactsAdapter } from "@archcontext/local-runtime/builtin-code-facts";
+import { indexCodeFactsFixture } from "../../../local-runtime/builtin-code-facts/test/real-index";
+import { MockCodeFactsProvider, declareOptionalCodeFacts } from "@archcontext/local-runtime/test/builtin-code-facts-factories";
 import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-factories";
 import { createStartedDaemon } from "@archcontext/local-runtime/runtime-daemon";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
@@ -89,7 +89,7 @@ function seedTwoCapabilityFixture(root: string): void {
   // byte-exact.
   git(root, "config", "core.autocrlf", "false");
   commitAll(root, "projection lifecycle fixture");
-  indexCodeGraphFixture(root);
+  indexCodeFactsFixture(root);
 }
 
 /**
@@ -101,8 +101,8 @@ const baselineFixture = preparedFixture("archctx-projection-baseline-", async (r
   const previousStateDir = process.env.ARCHCONTEXT_STATE_DIR;
   process.env.ARCHCONTEXT_STATE_DIR = baselineState;
   const daemon = await createStartedDaemon({
-    codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-    codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+    codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+    codeFactsProviderFactory: () => new MockCodeFactsProvider(),
     localStore: new TestLocalStore()
   });
   try {
@@ -166,8 +166,8 @@ test("check, plan and apply agree on orphaned module documents after a node is r
   const root = mkdtempSync(join(tmpdir(), "archctx-projection-orphans-"));
   const stateRoot = join(dirname(root), `.archctx-state-${basename(root)}`);
   const daemon = await createStartedDaemon({
-    codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-    codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+    codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+    codeFactsProviderFactory: () => new MockCodeFactsProvider(),
     localStore: new TestLocalStore()
   });
   const cli = (command: string, args: string[]) => runCli(command, args, root, { runtimeClient: daemon });
@@ -186,7 +186,7 @@ test("check, plan and apply agree on orphaned module documents after a node is r
   process.env.ARCHCONTEXT_STATE_DIR = stateRoot;
   try {
     await baselineFixture.copyTo(root);
-    indexCodeGraphFixture(root);
+    indexCodeFactsFixture(root);
     const modulePath = manifestTargetPath(root, REMOVED);
     const generatedPath = manifestTargetPath(root, REMOVED_GENERATED);
     // One module document carries one line of human text in its §3 skeleton section; the other is
@@ -282,8 +282,8 @@ async function withProtocolFixture(prefix: string, run: (context: {
   const stateRoot = join(dirname(root), `.archctx-state-${basename(root)}`);
   const localStore = new TestLocalStore();
   const daemon = await createStartedDaemon({
-    codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-    codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+    codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+    codeFactsProviderFactory: () => new MockCodeFactsProvider(),
     localStore
   });
   const cli = (command: string, args: string[]) => runCli(command, args, root, { runtimeClient: daemon });
@@ -302,7 +302,7 @@ async function withProtocolFixture(prefix: string, run: (context: {
   process.env.ARCHCONTEXT_STATE_DIR = stateRoot;
   try {
     await baselineFixture.copyTo(root);
-    indexCodeGraphFixture(root);
+    indexCodeFactsFixture(root);
     await run({ root, daemon, localStore, cli, request, projectionRun });
   } finally {
     if (previousStateDir === undefined) delete process.env.ARCHCONTEXT_STATE_DIR;

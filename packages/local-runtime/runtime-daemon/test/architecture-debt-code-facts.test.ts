@@ -10,7 +10,7 @@ import { evaluateArchitectureDebt } from "@archcontext/core/review-engine";
 import { loadBuiltinCapabilityProjectionInputs } from "@archcontext/local-runtime/builtin-code-facts";
 import { CodeFactsBlobStore, defaultCodeFactsStorePath } from "@archcontext/local-runtime/code-facts-store";
 import { readArchitectureDebtCodeFacts } from "../src/architecture-debt-code-facts";
-import { indexCodeGraphFixture } from "../../codegraph-adapter/test/real-index";
+import { indexCodeFactsFixture } from "../../builtin-code-facts/test/real-index";
 
 const roots: string[] = [];
 let previousStateDir: string | undefined;
@@ -49,7 +49,7 @@ function fixture(options: { missing?: boolean; stale?: boolean } = {}) {
   execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "fixture"], { cwd: root, stdio: "pipe" });
 
   if (!options.missing) {
-    indexCodeGraphFixture(root);
+    indexCodeFactsFixture(root);
   }
   if (options.stale) {
     writeFileSync(join(root, "src/b.ts"), "export function sink() { return 2; }\n");

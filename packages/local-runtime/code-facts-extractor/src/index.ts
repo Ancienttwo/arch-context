@@ -164,7 +164,7 @@ export function extractFactsFromSourceSync(
 }
 
 /**
- * Stateless declaration-only helper matching `CodeGraphSymbolReader.declarationsInSource` (#298).
+ * Stateless declaration-only helper matching `BuiltinSymbolReader.declarationsInSource` (#298).
  * Returns `undefined` when `filePath` is unsupported or `oversize`.
  */
 export async function extractDeclarationsInSource(

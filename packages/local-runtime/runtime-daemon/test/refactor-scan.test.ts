@@ -25,10 +25,10 @@ import { computeWorktreeDigest } from "@archcontext/core/architecture-domain";
 import * as moduleStatistics from "@archcontext/core/module-statistics";
 import * as builtinCodeFacts from "@archcontext/local-runtime/builtin-code-facts";
 import { CodeFactsBlobStore } from "@archcontext/local-runtime/code-facts-store";
-import { CodeGraphAdapter } from "@archcontext/local-runtime/codegraph-adapter";
-import { indexCodeGraphFixture } from "../../codegraph-adapter/test/real-index";
+import { ProviderCodeFactsAdapter } from "@archcontext/local-runtime/builtin-code-facts";
+import { indexCodeFactsFixture } from "../../builtin-code-facts/test/real-index";
 import { readTrackedSourceFiles, listGitVisibleFiles } from "@archcontext/local-runtime/git-adapter";
-import { MockCodeGraphProvider } from "@archcontext/local-runtime/test/codegraph-factories";
+import { MockCodeFactsProvider } from "@archcontext/local-runtime/test/builtin-code-facts-factories";
 import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-factories";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
 import { REPOSITORY_REFACTOR_REQUEST, refactorRequestId } from "../src/refactor-scan";
@@ -167,14 +167,14 @@ function writeFixtureNode(root: string, nodeId: string, include?: string[]): voi
 }
 
 function indexFixture(root: string): void {
-  indexCodeGraphFixture(root);
+  indexCodeFactsFixture(root);
 }
 
 /** The daemon clock is deliberately far from the commit date, so a clock read is visible. */
 function startDaemon(store: TestLocalStore) {
   return createStartedDaemon({
-    codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-    codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+    codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+    codeFactsProviderFactory: () => new MockCodeFactsProvider(),
     localStore: store,
     clock: () => "2026-12-31T23:59:59.000Z"
   });
@@ -309,8 +309,8 @@ describe("daemon refactorScan", () => {
     const store = new MutatingReplayLocalStore();
     let tick = 0;
     const daemon = await createStartedDaemon({
-      codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-      codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+      codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+      codeFactsProviderFactory: () => new MockCodeFactsProvider(),
       localStore: store,
       clock: () => new Date(Date.parse("2026-12-31T23:59:00.000Z") + tick++ * 60_000).toISOString()
     });

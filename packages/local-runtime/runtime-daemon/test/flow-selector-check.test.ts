@@ -8,8 +8,8 @@ import { failureIssues } from "@archcontext/contracts";
 import { CodeFactsBlobStore, defaultCodeFactsStorePath } from "@archcontext/local-runtime/code-facts-store";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
 import { runFlowSelectorCheckCommand } from "../src/flow-selector-check";
-import { gitCommandsOutsideCodeFactsRead, gitSpy } from "../../codegraph-adapter/test/git-spy";
-import { incompleteCodeGraphFixture, indexCodeGraphFixture } from "../../codegraph-adapter/test/real-index";
+import { gitCommandsOutsideCodeFactsRead, gitSpy } from "../../builtin-code-facts/test/git-spy";
+import { incompleteCodeFactsFixture, indexCodeFactsFixture } from "../../builtin-code-facts/test/real-index";
 
 function fixture() {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "archctx-flows-readonly-")));
@@ -56,8 +56,8 @@ for (const state of ["missing", "incomplete", "ready", "stale", "foreign", "unop
         mkdirSync(dirname(dbPath), { recursive: true });
         writeFileSync(dbPath, "not a sqlite database\n");
       } else if (state !== "missing") {
-        if (state === "incomplete") incompleteCodeGraphFixture(root);
-        else indexCodeGraphFixture(root);
+        if (state === "incomplete") incompleteCodeFactsFixture(root);
+        else indexCodeFactsFixture(root);
         Bun.gc(true);
       }
       if (state === "stale") writeFileSync(join(root, "src/render.ts"), 'export function render() { return "changed"; }\n');
@@ -109,7 +109,7 @@ test("default flow check still syncs stale code facts", async () => {
   process.env.ARCHCONTEXT_STATE_DIR = stateRoot;
   const root = fixture();
   try {
-    indexCodeGraphFixture(root);
+    indexCodeFactsFixture(root);
     Bun.gc(true);
     writeFileSync(join(root, "src/render.ts"), 'export function render() { return "changed"; }\n');
     expect(runFlowSelectorCheckCommand(root, { noSync: true }).ok).toBe(false);
@@ -141,7 +141,7 @@ test("default flow check in a fresh linked worktree shares repository code-facts
   const linked = `${root}-linked`;
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" });
   try {
-    indexCodeGraphFixture(root);
+    indexCodeFactsFixture(root);
     Bun.gc(true);
     git("worktree", "add", "-q", linked);
     const result = runFlowSelectorCheckCommand(linked);
@@ -173,7 +173,7 @@ for (const mode of ["sync", "no-sync"] as const) test(`a source edit during the 
     return origRead.call(this, key);
   });
   try {
-    indexCodeGraphFixture(root);
+    indexCodeFactsFixture(root);
     Bun.gc(true);
     const result = runFlowSelectorCheckCommand(root, { noSync: mode === "no-sync" });
     expect(edited).toBe(true);

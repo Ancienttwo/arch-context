@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { FailureError, failureIssues, type JsonEnvelope } from "@archcontext/contracts";
 import { ProjectionFootprintUncoveredError, ProjectionManifestInvalidError, ProjectionManifestUpgradeRequiredError } from "@archcontext/core/projection-engine";
-import { ProjectionCodeFactsUnavailableError } from "@archcontext/local-runtime/codegraph-adapter";
+import { ProjectionCodeFactsUnavailableError } from "@archcontext/local-runtime/builtin-code-facts";
 import { GitVisibleFilesUnavailableError } from "@archcontext/local-runtime/git-adapter";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
 import { runDocsAnchorsCommand, type DocsAnchorsReadInputs } from "../src/docs-anchors";
@@ -175,7 +175,7 @@ test("D6-B nested debt keeps known anchors metadata and attributes unknown failu
     import * as projection from "@archcontext/core/projection-engine";
     import { FailureError } from "@archcontext/contracts";
     import { GitVisibleFilesUnavailableError } from "@archcontext/local-runtime/git-adapter";
-    import { ProjectionCodeFactsUnavailableError } from "@archcontext/local-runtime/codegraph-adapter";
+    import { ProjectionCodeFactsUnavailableError } from "@archcontext/local-runtime/builtin-code-facts";
     const { runDocsAnchorsCommand } = await import(${JSON.stringify(resolve(import.meta.dir, "../src/docs-anchors.ts"))});
     const { runArchitectureDebtCommand, readArchitectureDebt, readCompleteTaskArchitectureDebt } = await import(${JSON.stringify(resolve(import.meta.dir, "../src/architecture-debt.ts"))});
     let conversions = 0;

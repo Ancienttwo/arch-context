@@ -12,9 +12,9 @@ import {
   type RefactorAssessmentV1,
   type RefactorResolutionEvidenceV1
 } from "@archcontext/contracts";
-import { CODEGRAPH_IMPORT_NODE_READ_LIMIT, CodeGraphAdapter } from "@archcontext/local-runtime/codegraph-adapter";
-import { indexCodeGraphFixture } from "../../codegraph-adapter/test/real-index";
-import { MockCodeGraphProvider } from "@archcontext/local-runtime/test/codegraph-factories";
+import { CODEGRAPH_IMPORT_NODE_READ_LIMIT, ProviderCodeFactsAdapter } from "@archcontext/local-runtime/builtin-code-facts";
+import { indexCodeFactsFixture } from "../../builtin-code-facts/test/real-index";
+import { MockCodeFactsProvider } from "@archcontext/local-runtime/test/builtin-code-facts-factories";
 import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-factories";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
 import { createStartedDaemon } from "../src/index";
@@ -74,7 +74,7 @@ beforeAll(() => {
   git("init", "-q");
   git("add", "-A");
   git("commit", "-q", "-m", "fixture");
-  indexCodeGraphFixture(root);
+  indexCodeFactsFixture(root);
 }, 300_000);
 
 afterAll(() => {
@@ -85,8 +85,8 @@ afterAll(() => {
 
 function startDaemon() {
   return createStartedDaemon({
-    codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-    codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+    codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+    codeFactsProviderFactory: () => new MockCodeFactsProvider(),
     localStore: new TestLocalStore()
   });
 }

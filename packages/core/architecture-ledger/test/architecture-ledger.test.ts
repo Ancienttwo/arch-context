@@ -1,31 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { parseJsonOrStableYaml } from "@archcontext/core/architecture-domain";
-import { architectureEventHash, digestJson, validateJsonSchema, type ArchitectureEventV1, type EvidenceBindingV1, type EvidenceItemV2, type Json } from "@archcontext/contracts";
+import { architectureEventHash, digestJson, type ArchitectureEventV1, type EvidenceBindingV1, type EvidenceItemV2, type Json } from "@archcontext/contracts";
 import {
-  ARCHITECTURE_LEDGER_GIT_CURSOR_ID,
-  assertArchitectureLedgerPersistenceSafe,
-  architectureLedgerGitCursorFromPlan,
+  ARCHITECTURE_EVIDENCE_LIFECYCLE_PAYLOAD_VERSION,
   architectureLedgerPayload,
-  evidenceLifecycleValueDigest,
-  architectureLedgerStateDigest,
-  compareArchitectureLedgerStateToYaml,
+  assertArchitectureLedgerPersistenceSafe,
   diffArchitectureLedgerBookStates,
   emptyArchitectureLedgerEvidenceState,
-  planExternalProjectionChangeToArchitectureLedgerEvent,
-  planGitCursorRefreshToArchitectureLedgerEvent,
+  evidenceLifecycleValueDigest,
   planYamlToArchitectureLedgerImport,
   queryArchitectureLedgerBook,
-  queryArchitectureLedgerBookEvidence,
   queryArchitectureLedgerBookNeighbors,
-  queryArchitectureLedgerBookRecommendations,
-  queryArchitectureLedgerBookTimeline,
-  projectArchitectureLedgerStateToYamlFiles,
   replayArchitectureLedgerEvidenceState,
-  showArchitectureLedgerBookSubject,
   validateArchitectureLedgerEvent,
-  ARCHITECTURE_EVIDENCE_LIFECYCLE_PAYLOAD_VERSION,
   type ArchitectureLedgerModelFile,
   type ArchitectureLedgerScope
 } from "../src/index";
@@ -44,15 +30,15 @@ const scope: ArchitectureLedgerScope & { previousEvidenceState: ReturnType<typeo
   },
   previousEvidenceState: emptyArchitectureLedgerEvidenceState()
 };
-const repositoryRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 
-describe("@archcontext/core/architecture-ledger YAML bridge", () => {
+describe("@archcontext/core/architecture-ledger YAML compilation and book queries", () => {
   test("issue #169: persistence rejects raw keys and bare unified hunks", () => {
     for (const value of [{ body: "source" }, { diff: "source" }, { patch: "source" }, { summary: "--- a/file\n+++ b/file\n@@ -1 +1 @@\n-before\n+after" }] as Json[]) {
       expect(() => assertArchitectureLedgerPersistenceSafe(value)).toThrow("architecture-ledger-privacy-denied");
     }
     expect(() => assertArchitectureLedgerPersistenceSafe({ bodyDigest: "sha256:abc", summary: "Update the parser" })).not.toThrow();
   });
+
   test("rejects raw diff fields and secret-shaped values at the event persistence boundary", () => {
     const plan = planYamlToArchitectureLedgerImport({
       ...scope,
@@ -69,7 +55,7 @@ describe("@archcontext/core/architecture-ledger YAML bridge", () => {
     })).toThrow("architecture-ledger-privacy-denied");
   });
 
-  test("plans deterministic YAML import and projects back with zero semantic drift", () => {
+  test("compiles deterministic YAML model graph without promotion state machine", () => {
     const files = [
       modelFile(".archcontext/model/nodes/module.api.yaml", [
         "schemaVersion: \"archcontext.node/v2\"",
@@ -156,31 +142,9 @@ describe("@archcontext/core/architecture-ledger YAML bridge", () => {
     }));
     expect(plan.ignoredFiles).toEqual([{ path: ".archcontext/generated/ARCHITECTURE.md", reasonCode: "generated-projection" }]);
     expect(plan.unsupportedFiles).toEqual([]);
-    expect(plan.drift).toMatchObject({ ok: true, semanticDrift: false, reasonCodes: [] });
-    expect(plan.projectedFiles.map((file) => file.path)).toEqual([
-      ".archcontext/model/constraints/constraint.api-owner.yaml",
-      ".archcontext/model/nodes/module.api.yaml",
-      ".archcontext/model/nodes/module.checkout.yaml",
-      ".archcontext/model/relations/relation.checkout-api.yaml"
-    ]);
-    expect(architectureLedgerStateDigest(plan.state)).toBe(plan.drift.projectedGraphDigest);
-    expect(projectArchitectureLedgerStateToYamlFiles(plan.state)[0]!.body).toContain("schemaVersion: \"archcontext.constraint/v1\"");
-    const projectedNode = plan.projectedFiles.find((file) => file.targetId === "module.api")!;
-    expect(projectedNode.body).toContain("source:");
-    expect(projectedNode.body).toContain("packages/api/**");
-    expect(projectedNode.body).toContain("responsibilities:");
-    const schemas = {
-      entity: JSON.parse(readFileSync(`${repositoryRoot}/schemas/repo/architecture-node.schema.json`, "utf8")),
-      relation: JSON.parse(readFileSync(`${repositoryRoot}/schemas/repo/architecture-relation.schema.json`, "utf8")),
-      constraint: JSON.parse(readFileSync(`${repositoryRoot}/schemas/repo/constraint.schema.json`, "utf8"))
-    };
-    for (const file of plan.projectedFiles) {
-      const parsed = parseJsonOrStableYaml(file.body, file.path);
-      expect(validateJsonSchema(schemas[file.targetKind] as any, parsed).valid).toBe(true);
-    }
   });
 
-  test("queries Book state, neighbors, timeline, diff, evidence and recommendations with deterministic budgets", () => {
+  test("queries Book state, neighbors and diff with deterministic budgets", () => {
     const files = [
       modelFile(".archcontext/model/nodes/module.api.yaml", [
         "schemaVersion: \"archcontext.node/v2\"",
@@ -241,54 +205,6 @@ describe("@archcontext/core/architecture-ledger YAML bridge", () => {
         : file),
       createdAt: "2026-06-25T02:11:00.000Z"
     });
-    const recommendationEvent = {
-      ...plan.event,
-      eventId: "architecture_event.recommendation",
-      eventType: "architecture.recommendation.run",
-      timestamp: "2026-06-25T02:12:00.000Z",
-      payload: {
-        recommendations: [{
-          schemaVersion: "archcontext.recommendation/v1",
-          recommendationId: "recommendation.api-owner",
-          runId: "recommendation_run.one",
-          fingerprint: "sha256:recommendation",
-          subject: "module.api",
-          status: "open",
-          confidence: "medium",
-          enforcement: "advisory",
-          risk: "medium",
-          uncertainty: "low",
-          evidenceBindingIds: [],
-          explanation: ["API has owner-required constraint evidence."],
-          createdAt: "2026-06-25T02:12:00.000Z",
-          updatedAt: "2026-06-25T02:12:00.000Z"
-        }]
-      }
-    };
-    const acceptedRecommendationEvent = {
-      ...plan.event,
-      eventId: "architecture_event.recommendation.lifecycle",
-      eventType: "architecture.recommendation.lifecycle",
-      timestamp: "2026-06-25T02:13:00.000Z",
-      payload: {
-        recommendations: [{
-          schemaVersion: "archcontext.recommendation/v1",
-          recommendationId: "recommendation.api-owner",
-          runId: "recommendation_run.one",
-          fingerprint: "sha256:recommendation",
-          subject: "module.api",
-          status: "accepted",
-          confidence: "medium",
-          enforcement: "advisory",
-          risk: "medium",
-          uncertainty: "low",
-          evidenceBindingIds: [],
-          explanation: ["API has owner-required constraint evidence."],
-          createdAt: "2026-06-25T02:12:00.000Z",
-          updatedAt: "2026-06-25T02:13:00.000Z"
-        }]
-      }
-    };
 
     const query = queryArchitectureLedgerBook({ state: plan.state, events: [plan.event], query: "checkout", maxItems: 1, maxBytes: 4096 });
     expect(query.results.map((result) => result.id)).toEqual(["module.checkout"]);
@@ -322,15 +238,9 @@ describe("@archcontext/core/architecture-ledger YAML bridge", () => {
       subjectId: "module.api"
     });
 
-    const show = showArchitectureLedgerBookSubject(plan.state, "module.api");
-    expect(show.subject?.summary).toBe("Serves checkout requests.");
-
     const neighbors = queryArchitectureLedgerBookNeighbors({ state: plan.state, id: "module.checkout", depth: 1, maxItems: 10 });
     expect(neighbors.nodes.map((node) => node.id)).toEqual(["module.checkout", "module.api"]);
     expect(neighbors.relations.map((relation) => relation.id)).toEqual(["relation.checkout-api"]);
-
-    const timeline = queryArchitectureLedgerBookTimeline({ events: [plan.event], subjectId: "module.api", maxItems: 5 });
-    expect(timeline.events[0]?.affectedSubjects).toEqual(expect.arrayContaining(["module.api", "relation.checkout-api"]));
 
     const diff = diffArchitectureLedgerBookStates({
       previousState: plan.state,
@@ -341,32 +251,6 @@ describe("@archcontext/core/architecture-ledger YAML bridge", () => {
     expect(diff.summary.changed).toBe(1);
     expect(diff.changes).toContainEqual(expect.objectContaining({ id: "module.api", changeKind: "changed" }));
     expect(diff.changes[0]).toMatchObject({ evidenceIds: [], evidenceBindingIds: [] });
-
-    const evidence = queryArchitectureLedgerBookEvidence({ events: [plan.event], id: "product.checkout" });
-    expect(evidence.evidenceItems.length).toBeGreaterThan(0);
-    expect(JSON.stringify(evidence)).not.toContain("Checkout calls API");
-
-    const recommendations = queryArchitectureLedgerBookRecommendations({ events: [recommendationEvent as any], openOnly: true, explain: true, refactorDecisionStatuses: new Map() });
-    expect(recommendations.recommendations.map((recommendation) => recommendation.recommendationId)).toEqual(["recommendation.api-owner"]);
-    expect(recommendations.explanations?.[0]).toMatchObject({
-      targetKind: "recommendation",
-      targetId: "recommendation.api-owner"
-    });
-    expect(recommendations.explanations?.[0]?.reasonCodes).toContain("open-recommendation-filter");
-
-    const latestRecommendations = queryArchitectureLedgerBookRecommendations({
-      events: [recommendationEvent as any, acceptedRecommendationEvent as any],
-      explain: true,
-      refactorDecisionStatuses: new Map()
-    });
-    expect(latestRecommendations.recommendations).toHaveLength(1);
-    expect(latestRecommendations.recommendations[0]?.status).toBe("accepted");
-    const activeRecommendations = queryArchitectureLedgerBookRecommendations({
-      events: [recommendationEvent as any, acceptedRecommendationEvent as any],
-      openOnly: true,
-      refactorDecisionStatuses: new Map()
-    });
-    expect(activeRecommendations.recommendations).toEqual([]);
   });
 
   test("imports ADR frontmatter policies and manifest metadata as declared evidence without graph mutation", () => {
@@ -394,7 +278,7 @@ describe("@archcontext/core/architecture-ledger YAML bridge", () => {
         "",
         "# Private ADR body should not enter event payload",
         "",
-        "The body may contain extended rationale, but the ledger import stores only digest-backed metadata."
+        "The body may contain extended rationale, but the compilation stores only digest-backed metadata."
       ]),
       modelFile(".archcontext/policies/review.yaml", [
         "schemaVersion: \"archcontext.policy/v1\"",
@@ -459,7 +343,7 @@ describe("@archcontext/core/architecture-ledger YAML bridge", () => {
     expect(JSON.stringify(payload)).not.toContain("Private ADR body should not enter event payload");
   });
 
-  test("preserves declared semantic IDs from legacy file paths and projects canonical paths", () => {
+  test("preserves declared semantic IDs from legacy file paths", () => {
     const plan = planYamlToArchitectureLedgerImport({
       ...scope,
       createdAt: "2026-06-25T02:00:00.000Z",
@@ -492,15 +376,9 @@ describe("@archcontext/core/architecture-ledger YAML bridge", () => {
       targetKind: "entity",
       targetId: "module.api"
     }));
-    expect(plan.projectedFiles.map((file) => file.path)).toEqual([
-      ".archcontext/model/nodes/module.api.yaml",
-      ".archcontext/model/relations/relation.checkout-api.yaml"
-    ]);
-    expect(plan.projectedFiles.map((file) => file.path)).not.toContain(".archcontext/model/nodes/legacy_api_module.yaml");
-    expect(plan.drift.ok).toBe(true);
   });
 
-  test("reports unsupported authoritative YAML without mutating supported graph facts", () => {
+  test("reports unsupported and invalid authoritative YAML without mutating supported graph facts", () => {
     const plan = planYamlToArchitectureLedgerImport({
       ...scope,
       createdAt: "2026-06-25T02:00:00.000Z",
@@ -518,34 +396,6 @@ describe("@archcontext/core/architecture-ledger YAML bridge", () => {
           "schemaVersion: \"archcontext.custom/v1\"",
           "id: \"custom.one\"",
           ""
-        ])
-      ]
-    });
-
-    expect(plan.state.entities.map((entity) => entity.entityId)).toEqual(["module.api"]);
-    expect(plan.unsupportedFiles).toEqual([{
-      path: ".archcontext/model/custom/unknown.yaml",
-      schemaVersion: "archcontext.custom/v1",
-      reasonCode: "unsupported-schema",
-      message: ".archcontext/model/custom/unknown.yaml: unsupported architecture ledger YAML schema archcontext.custom/v1"
-    }]);
-    expect(plan.drift.ok).toBe(false);
-    expect(plan.drift.reasonCodes).toEqual(["unsupported-yaml-file"]);
-  });
-
-  test("reports invalid authoritative YAML records without aborting dry-run import", () => {
-    const plan = planYamlToArchitectureLedgerImport({
-      ...scope,
-      createdAt: "2026-06-25T02:00:00.000Z",
-      files: [
-        modelFile(".archcontext/model/nodes/module.api.yaml", [
-          "schemaVersion: \"archcontext.node/v2\"",
-          "id: \"module.api\"",
-          "kind: \"module\"",
-          "name: \"API\"",
-          "status: \"active\"",
-          "summary: \"Serves API requests.\"",
-          ""
         ]),
         modelFile(".archcontext/model/relations/relation.invalid.yaml", [
           "schemaVersion: \"archcontext.relation/v1\"",
@@ -559,160 +409,20 @@ describe("@archcontext/core/architecture-ledger YAML bridge", () => {
 
     expect(plan.state.entities.map((entity) => entity.entityId)).toEqual(["module.api"]);
     expect(plan.state.relations).toEqual([]);
-    expect(plan.unsupportedFiles).toEqual([{
-      path: ".archcontext/model/relations/relation.invalid.yaml",
-      schemaVersion: "archcontext.relation/v1",
-      reasonCode: "invalid-record",
-      message: ".archcontext/model/relations/relation.invalid.yaml: target is required"
-    }]);
-    expect(plan.drift.ok).toBe(false);
-    expect(plan.drift.reasonCodes).toEqual(["unsupported-yaml-file"]);
-  });
-
-  test("reports actionable ledger-to-Git projection drift reasons", () => {
-    const plan = planYamlToArchitectureLedgerImport({
-      ...scope,
-      createdAt: "2026-06-25T02:00:00.000Z",
-      files: [
-        modelFile(".archcontext/model/nodes/module.api.yaml", [
-          "schemaVersion: \"archcontext.node/v2\"",
-          "id: \"module.api\"",
-          "kind: \"module\"",
-          "name: \"API\"",
-          "status: \"active\"",
-          "summary: \"Serves API requests.\"",
-          ""
-        ]),
-        modelFile(".archcontext/model/nodes/module.checkout.yaml", [
-          "schemaVersion: \"archcontext.node/v2\"",
-          "id: \"module.checkout\"",
-          "kind: \"module\"",
-          "name: \"Checkout\"",
-          "status: \"active\"",
-          "summary: \"Owns checkout orchestration.\"",
-          ""
-        ])
-      ]
-    });
-
-    const drift = compareArchitectureLedgerStateToYaml({
-      state: plan.state,
-      createdAt: "2026-06-25T02:01:00.000Z",
-      files: [
-        modelFile(".archcontext/model/nodes/module.api.yaml", [
-          "schemaVersion: \"archcontext.node/v2\"",
-          "id: \"module.api\"",
-          "kind: \"module\"",
-          "name: \"Renamed API\"",
-          "status: \"active\"",
-          "summary: \"Serves API requests.\"",
-          ""
-        ])
-      ]
-    });
-
-    expect(drift.ok).toBe(false);
-    expect(drift.reasonCodes).toEqual(["projection-file-digest-mismatch", "projection-file-missing", "semantic-drift"]);
-    expect(drift.projectionDiffs).toContainEqual(expect.objectContaining({
-      path: ".archcontext/model/nodes/module.api.yaml",
-      reasonCode: "projection-file-digest-mismatch"
-    }));
-    expect(drift.projectionDiffs).toContainEqual(expect.objectContaining({
-      path: ".archcontext/model/nodes/module.checkout.yaml",
-      reasonCode: "projection-file-missing"
-    }));
-  });
-
-  test("records a stable Git cursor without changing semantic state", () => {
-    const plan = planYamlToArchitectureLedgerImport({
-      ...scope,
-      createdAt: "2026-06-25T02:02:00.000Z",
-      files: [
-        modelFile(".archcontext/model/nodes/module.api.yaml", [
-          "schemaVersion: \"archcontext.node/v2\"",
-          "id: \"module.api\"",
-          "kind: \"module\"",
-          "name: \"API\"",
-          "status: \"active\"",
-          "summary: \"Serves API requests.\"",
-          ""
-        ])
-      ]
-    });
-    const cursor = architectureLedgerGitCursorFromPlan({ ...scope, plan });
-    const payload = architectureLedgerPayload(plan.event);
-    expect(payload.sourceCursors).toContainEqual(expect.objectContaining({
-      cursorId: ARCHITECTURE_LEDGER_GIT_CURSOR_ID,
-      source: "git",
-      headSha: scope.worktree.headSha,
-      cursorDigest: cursor.cursorDigest
-    }));
-
-    const refresh = planGitCursorRefreshToArchitectureLedgerEvent({
-      ...scope,
-      cursor,
-      graphDigest: plan.graphDigest,
-      createdAt: "2026-06-25T02:03:00.000Z"
-    });
-    const refreshPayload = architectureLedgerPayload(refresh.event);
-    expect(refresh.event.eventType).toBe("architecture.git.cursor.refresh");
-    expect(refresh.event.baseDigest).toBe(plan.graphDigest);
-    expect(refresh.event.resultingDigest).toBe(plan.graphDigest);
-    expect(refreshPayload.operations).toBeUndefined();
-    expect(refreshPayload.sourceCursors).toContainEqual(expect.objectContaining({
-      cursorId: ARCHITECTURE_LEDGER_GIT_CURSOR_ID,
-      cursorDigest: cursor.cursorDigest
-    }));
-  });
-
-  test("plans external Git projection changes as proposed events requiring explicit reconcile", () => {
-    const base = planYamlToArchitectureLedgerImport({
-      ...scope,
-      createdAt: "2026-06-25T02:04:00.000Z",
-      files: [
-        modelFile(".archcontext/model/nodes/module.api.yaml", [
-          "schemaVersion: \"archcontext.node/v2\"",
-          "id: \"module.api\"",
-          "kind: \"module\"",
-          "name: \"API\"",
-          "status: \"active\"",
-          "summary: \"Serves API requests.\"",
-          ""
-        ])
-      ]
-    });
-    const proposal = planExternalProjectionChangeToArchitectureLedgerEvent({
-      ...scope,
-      previousState: base.state,
-      createdAt: "2026-06-25T02:05:00.000Z",
-      files: [
-        modelFile(".archcontext/model/nodes/module.api.yaml", [
-          "schemaVersion: \"archcontext.node/v2\"",
-          "id: \"module.api\"",
-          "kind: \"module\"",
-          "name: \"Renamed API\"",
-          "status: \"active\"",
-          "summary: \"Serves renamed API requests.\"",
-          ""
-        ])
-      ]
-    });
-    const payload = architectureLedgerPayload(proposal.event);
-    const external = payload as typeof payload & { proposedExternalProjectionChange?: Record<string, Json> };
-
-    expect(proposal.event.eventType).toBe("architecture.projection.external_change.proposed");
-    expect(proposal.event.baseDigest).toBe(base.graphDigest);
-    expect(proposal.event.resultingDigest).toBe(base.graphDigest);
-    expect(payload.operations).toBeUndefined();
-    expect(payload.projectionState).toMatchObject({
-      status: "external-change-proposed",
-      reconcileRequired: true,
-      baseGraphDigest: base.graphDigest,
-      proposedGraphDigest: proposal.proposedGraphDigest
-    });
-    expect(external.proposedExternalProjectionChange?.reconcile).toMatchObject({
-      required: true
-    });
+    expect(plan.unsupportedFiles).toEqual([
+      {
+        path: ".archcontext/model/custom/unknown.yaml",
+        schemaVersion: "archcontext.custom/v1",
+        reasonCode: "unsupported-schema",
+        message: ".archcontext/model/custom/unknown.yaml: unsupported architecture YAML schema archcontext.custom/v1"
+      },
+      {
+        path: ".archcontext/model/relations/relation.invalid.yaml",
+        schemaVersion: "archcontext.relation/v1",
+        reasonCode: "invalid-record",
+        message: ".archcontext/model/relations/relation.invalid.yaml: target is required"
+      }
+    ]);
   });
 });
 
@@ -759,8 +469,6 @@ describe("@archcontext/core/architecture-ledger evidence lifecycle", () => {
   });
 
   test("replays a binding recorded before 0.7.0 with an evidence id as provenance.inputDigest, as stored", () => {
-    // 0.6.x `refactor record` / `refactor verify` wrote the evidence id here. The value is opaque
-    // provenance to replay: the event validates on read and the binding comes back unchanged.
     const item = evidenceItem("Owns API");
     const recorded = { ...evidenceBinding(item.evidenceId), provenance: { producer: "recommendation-engine", command: "archctx refactor record", inputDigest: item.evidenceId } };
     const event = evidenceEvent("pre-070-binding", ARCHITECTURE_EVIDENCE_LIFECYCLE_PAYLOAD_VERSION, {

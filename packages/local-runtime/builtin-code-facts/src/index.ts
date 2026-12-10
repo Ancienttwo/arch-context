@@ -32,7 +32,6 @@ export {
   effectiveCodeFactsAvailable,
   inspectBuiltinRepositoryCodeFacts,
   inspectBuiltinRepositoryCodeFactsReadiness,
-  legacyCodeGraphDirPresent,
   prepareBuiltinArchitectureDocumentationProjectionSnapshot,
   prepareBuiltinProjectionCodeFacts,
   readManifestCodeFactsProvider,

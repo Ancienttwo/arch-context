@@ -11,7 +11,7 @@ import { findRepositoryRoot, listGitVisibleFiles } from "@archcontext/local-runt
 import {
   assertBuiltinRepositoryCodeFactsReady,
   builtinCodeFactsStorePresent,
-  type CodeGraphSymbolReaderResult,
+  type BuiltinSymbolReaderResult,
   type RepositoryCodeFactsInspectionOptions
 } from "@archcontext/local-runtime/builtin-code-facts";
 import { selectedProducerFailure, selectedProducerFailureEnvelope } from "./producer-failure";
@@ -30,7 +30,7 @@ interface ArchitectureDebtReadInputs {
   files(): string[];
   docs(): JsonEnvelope;
   machines(): readonly StateMachineV1[];
-  symbols: CodeGraphSymbolReaderResult;
+  symbols: BuiltinSymbolReaderResult;
   assertCodeFactsCompatible(): void;
 }
 

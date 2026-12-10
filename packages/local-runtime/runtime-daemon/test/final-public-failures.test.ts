@@ -2,15 +2,15 @@ import { expect, test } from "bun:test";
 import { FailureError, failureIssues, knownFailure, toEnvelope } from "@archcontext/contracts";
 import { ArchctxDaemon, createStartedDaemon } from "../src/index";
 import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-factories";
-import { CodeGraphAdapter } from "@archcontext/local-runtime/codegraph-adapter";
-import { MockCodeGraphProvider } from "@archcontext/local-runtime/test/codegraph-factories";
+import { ProviderCodeFactsAdapter } from "@archcontext/local-runtime/builtin-code-facts";
+import { MockCodeFactsProvider } from "@archcontext/local-runtime/test/builtin-code-facts-factories";
 import { projectionFailureEnvelope } from "../src/projection-service";
 import { publicOperationFailure } from "../src/public-operation-failure";
 const privateText = "Authorization=private customer /private/repository";
 const digest = `sha256:${"a".repeat(64)}`;
 function fixture() {
   const store = new TestLocalStore();
-  const daemon = new ArchctxDaemon({localStore: store, codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider())});
+  const daemon = new ArchctxDaemon({localStore: store, codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider())});
   return {store, daemon: daemon as any};
 }
 function strict(error: any, code = "AC_UNCLASSIFIED_FAILURE") {
@@ -68,7 +68,7 @@ test("constructor, startup and factory failures retain lifecycle ordering and cl
   expect(order).toEqual(["ownership","migrate","close"]);
   expect(daemon.status().running).toBe(false);
   order.length=0;
-  strict(await createStartedDaemon({localStore:store,codeFacts:new CodeGraphAdapter(new MockCodeGraphProvider())}).catch(error=>error));
+  strict(await createStartedDaemon({localStore:store,codeFacts:new ProviderCodeFactsAdapter(new MockCodeFactsProvider())}).catch(error=>error));
   expect(order).toEqual(["ownership","migrate","close"]);
   const typed = new FailureError("AC_PRECONDITION_FAILED","projection-manifest-invalid");
   store.close = () => {throw typed;};

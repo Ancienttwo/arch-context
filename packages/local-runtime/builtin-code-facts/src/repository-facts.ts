@@ -130,15 +130,6 @@ export function builtinCodeFactsStorePresent(root: string, databasePath?: string
   }
 }
 
-export function legacyCodeGraphDirPresent(root: string): boolean {
-  try {
-    const repositoryRoot = safeRepositoryRoot(root);
-    return pathExistsNoFollow(join(repositoryRoot, ".codegraph"));
-  } catch {
-    return pathExistsNoFollow(join(root, ".codegraph"));
-  }
-}
-
 function safeRepositoryRoot(root: string): string {
   try {
     return findRepositoryRoot(root);
@@ -148,25 +139,12 @@ function safeRepositoryRoot(root: string): string {
 }
 
 export interface EffectiveRepositoryProviderOptions {
-  /** Force legacy CodeGraph when a test or caller explicitly injects a CodeGraph provider/session/binary. */
-  forceCodeGraph?: boolean;
-  /**
-   * When true (default), falls back to reading an existing `<root>/.codegraph` directory if the
-   * repository has not yet initialized `code-facts.sqlite`, preserving compatibility for pre-S5
-   * fixtures that run `codegraph init` directly.
-   */
-  allowLegacyCodeGraphFallback?: boolean;
   databasePath?: string;
   env?: Record<string, string | undefined>;
 }
 
 /**
- * Resolves the effective code-facts provider for `root` (`ADR-0059` §4 Slice S4):
- * 1. Explicit caller injection (`forceCodeGraph`) -> `"codegraph"`
- * 2. Explicit `ARCHCONTEXT_CODE_FACTS_PROVIDER` environment variable (`"builtin"` | `"codegraph"`)
- * 3. Explicit `.archcontext/manifest.yaml` `codeFacts.provider: "codegraph"` -> `"codegraph"`
- * 4. Legacy `<root>/.codegraph` fallback when `code-facts.sqlite` does not yet exist -> `"codegraph"`
- * 5. Default -> `"builtin"`
+ * Resolves the effective code-facts provider (`"builtin"`).
  */
 export function resolveEffectiveRepositoryProvider(
   _root: string,
@@ -179,10 +157,6 @@ export function effectiveCodeFactsAvailable(
   root: string,
   options: EffectiveRepositoryProviderOptions = {}
 ): boolean {
-  const provider = resolveEffectiveRepositoryProvider(root, options);
-  if (provider === "codegraph") {
-    return legacyCodeGraphDirPresent(root);
-  }
   return builtinCodeFactsStorePresent(root, options.databasePath);
 }
 

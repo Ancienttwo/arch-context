@@ -10,7 +10,7 @@ import {
 import { compileLandscapeTaskContext } from "@archcontext/core/context-compiler";
 import { defaultJiebaSearchTokenizer } from "@archcontext/local-runtime/search-tokenizer";
 import { errorEnvelope, okEnvelope, type Json, type JsonEnvelope, type ModelStorePort, type WorkspaceRef } from "@archcontext/contracts";
-import { MultiRepoBuiltinCodeFactsAdapter, MultiRepoCodeGraphAdapter, type CodeGraphProvider } from "@archcontext/local-runtime/builtin-code-facts";
+import { MultiRepoBuiltinCodeFactsAdapter, MultiRepoProviderCodeFactsAdapter, type CodeFactsProvider } from "@archcontext/local-runtime/builtin-code-facts";
 import type { RuntimeLocalStore } from "@archcontext/local-runtime/local-store-sqlite";
 
 interface LandscapeContext {
@@ -19,7 +19,7 @@ interface LandscapeContext {
   /** The daemon's open repository sessions; the landscape only checks, drops and lists them. */
   sessions: Pick<Map<string, unknown>, "has" | "delete" | "keys">;
   openSession(root: string): Promise<{ workspace: WorkspaceRef }>;
-  codeGraphProviderFactory?: (repository: RepositoryRegistration) => CodeGraphProvider;
+  codeFactsProviderFactory?: (repository: RepositoryRegistration) => CodeFactsProvider;
   readModelStore: ModelStorePort;
 }
 
@@ -183,8 +183,8 @@ export class LandscapeService {
       relations: await this.context.localStore.listCrossRepoRelations(this.landscape),
       workspaces,
       task,
-      codeFacts: this.context.codeGraphProviderFactory
-        ? new MultiRepoCodeGraphAdapter(this.createLandscapeCodeGraphProviders())
+      codeFacts: this.context.codeFactsProviderFactory
+        ? new MultiRepoProviderCodeFactsAdapter(this.createLandscapeCodeFactsProviders())
         : new MultiRepoBuiltinCodeFactsAdapter(),
       modelStore: this.context.readModelStore,
       tokenizer: defaultJiebaSearchTokenizer(),
@@ -204,9 +204,9 @@ export class LandscapeService {
     this.landscape = landscape;
   }
 
-  private createLandscapeCodeGraphProviders() {
-    if (!this.landscape || !this.context.codeGraphProviderFactory) return {};
-    const factory = this.context.codeGraphProviderFactory;
+  private createLandscapeCodeFactsProviders() {
+    if (!this.landscape || !this.context.codeFactsProviderFactory) return {};
+    const factory = this.context.codeFactsProviderFactory;
     return Object.fromEntries(
       this.landscape.repositories.map((repo) => [
         repo.repositoryId,

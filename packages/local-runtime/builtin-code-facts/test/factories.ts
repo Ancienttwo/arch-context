@@ -1,12 +1,19 @@
-import { digestJson, type Json, type NormalizedCodeContext, type NormalizedSymbol, type SymbolQuery } from "@archcontext/contracts";
+import {
+  ARCHCONTEXT_CODE_FACTS_VERSION,
+  digestJson,
+  type Json,
+  type NormalizedCodeContext,
+  type NormalizedSymbol,
+  type SymbolQuery
+} from "@archcontext/contracts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ARCHCONTEXT_CODE_FACTS_VERSION } from "@archcontext/contracts";
-import { type CodeGraphProvider, type CodeGraphReadTarget } from "../src/index";
+import { type CodeFactsProvider, type CodeFactsReadTarget } from "../src/index";
 
 /**
- * Projection fixtures that run without a CodeGraph index declare code facts optional; with the
- * default `codeFacts.required: true` the projection refuses with `AC_CODE_FACTS_UNAVAILABLE`.
+ * Projection fixtures that run without a built-in code-facts index declare code facts optional;
+ * with the default `codeFacts.required: true` the projection refuses with
+ * `AC_CODE_FACTS_UNAVAILABLE`.
  */
 export function declareOptionalCodeFacts(root: string): void {
   const manifestPath = join(root, ".archcontext/manifest.yaml");
@@ -16,7 +23,7 @@ export function declareOptionalCodeFacts(root: string): void {
   writeFileSync(manifestPath, optional, "utf8");
 }
 
-export class MockCodeGraphProvider implements CodeGraphProvider {
+export class MockCodeFactsProvider implements CodeFactsProvider {
   version = ARCHCONTEXT_CODE_FACTS_VERSION;
   capabilities = ["index", "context"];
   indexedRoots: string[] = [];
@@ -30,7 +37,11 @@ export class MockCodeGraphProvider implements CodeGraphProvider {
     return "mock-index";
   }
 
-  async buildContext(target: CodeGraphReadTarget, task: string, options: { maxSymbols: number; includeSource: boolean; changedPaths?: string[] }): Promise<NormalizedCodeContext> {
+  async buildContext(
+    target: CodeFactsReadTarget,
+    task: string,
+    options: { maxSymbols: number; includeSource: boolean; changedPaths?: string[] }
+  ): Promise<NormalizedCodeContext> {
     this.readRoots.push(target.root);
     const symbols: NormalizedSymbol[] = [
       { id: "symbol.prepareTask", name: "prepareTask", kind: "function", path: "packages/core/application/src/index.ts" }
@@ -44,7 +55,7 @@ export class MockCodeGraphProvider implements CodeGraphProvider {
     };
   }
 
-  async findSymbols(target: CodeGraphReadTarget, query: SymbolQuery): Promise<NormalizedSymbol[]> {
+  async findSymbols(target: CodeFactsReadTarget, query: SymbolQuery): Promise<NormalizedSymbol[]> {
     this.readRoots.push(target.root);
     return [{ id: `symbol.${query.query}`, name: query.query, kind: query.kinds?.[0] ?? "symbol", path: "src/index.ts" }];
   }

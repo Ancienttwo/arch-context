@@ -7,7 +7,6 @@
     ".": "./src/index.ts",
     "./builtin-code-facts": "./builtin-code-facts/src/index.ts",
     "./code-facts-store": "./code-facts-store/src/index.ts",
-    "./codegraph-adapter": "./codegraph-adapter/src/index.ts",
     "./context7-adapter": "./context7-adapter/src/index.ts",
     "./explorer-html": "./explorer-html/src/index.ts",
     "./git-adapter": "./git-adapter/src/index.ts",

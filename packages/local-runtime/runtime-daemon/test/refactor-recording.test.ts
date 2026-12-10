@@ -37,9 +37,9 @@ import {
   planRefactorRecommendationRun,
   refactorRecommendationRunLedgerPayload
 } from "@archcontext/core/recommendation-engine";
-import { CodeGraphAdapter } from "@archcontext/local-runtime/codegraph-adapter";
+import { ProviderCodeFactsAdapter } from "@archcontext/local-runtime/builtin-code-facts";
 import { runtimeStatePaths } from "@archcontext/local-runtime/local-store-sqlite";
-import { MockCodeGraphProvider } from "@archcontext/local-runtime/test/codegraph-factories";
+import { MockCodeFactsProvider } from "@archcontext/local-runtime/test/builtin-code-facts-factories";
 import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-factories";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
 import { assessRefactor, deriveObservationOutcomes, type RefactorAssessmentInputV1 } from "../../../core/refactor-assessment/src/index";
@@ -104,8 +104,8 @@ function gitOut(root: string, ...args: string[]): string {
 
 function startDaemon(store: TestLocalStore, now = "2026-09-03T08:00:00.000Z") {
   return createStartedDaemon({
-    codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-    codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+    codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+    codeFactsProviderFactory: () => new MockCodeFactsProvider(),
     localStore: store,
     clock: () => now
   });
@@ -115,8 +115,8 @@ function startDaemon(store: TestLocalStore, now = "2026-09-03T08:00:00.000Z") {
 function startTickingDaemon(store: TestLocalStore) {
   let tick = 0;
   return createStartedDaemon({
-    codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-    codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+    codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+    codeFactsProviderFactory: () => new MockCodeFactsProvider(),
     localStore: store,
     clock: () => new Date(Date.parse("2026-09-03T08:00:00.000Z") + tick++ * 60_000).toISOString()
   });

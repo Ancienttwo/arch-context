@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { digestJson, validateJsonSchema, type CodeFactsPort, type ModelStorePort, type WorkspaceRef } from "@archcontext/contracts";
-import { MultiRepoCodeGraphAdapter } from "../../../local-runtime/codegraph-adapter/src/index";
-import { MockCodeGraphProvider } from "../../../local-runtime/codegraph-adapter/test/factories";
+import { MultiRepoProviderCodeFactsAdapter } from "../../../local-runtime/builtin-code-facts/src/index";
+import { MockCodeFactsProvider } from "../../../local-runtime/builtin-code-facts/test/factories";
 import { compileLandscapeTaskContext, compileTaskContext, type ArchitectureContextLedgerPort } from "../src/index";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -325,9 +325,9 @@ describe("@archcontext/core/context-compiler", () => {
         { root: "/tmp/worker", repositoryId: "repo.worker", headSha: "ghi" }
       ],
       task: "change api contract used by web checkout",
-      codeFacts: new MultiRepoCodeGraphAdapter({
-        "repo.web": new MockCodeGraphProvider(),
-        "repo.api": new MockCodeGraphProvider()
+      codeFacts: new MultiRepoProviderCodeFactsAdapter({
+        "repo.web": new MockCodeFactsProvider(),
+        "repo.api": new MockCodeFactsProvider()
       }),
       modelStore: modelStore(),
       budget: { maxBytes: 4096, maxItems: 4 }

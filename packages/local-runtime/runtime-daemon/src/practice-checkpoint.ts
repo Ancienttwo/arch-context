@@ -1,7 +1,6 @@
 import { publicFailureEnvelope, publicOperationErrorEnvelope, publicOperationFailure, publicOperationResult } from "./public-operation-failure";
 import { checkpointTask, prepareTask } from "@archcontext/core/application";
 import { defaultJiebaSearchTokenizer } from "@archcontext/local-runtime/search-tokenizer";
-import type { ArchitectureContextLedgerPort } from "@archcontext/core/context-compiler";
 import { practiceCatalogEnvelope, type PracticeCatalogCommandInput } from "@archcontext/core/practice-catalog";
 import { loadPracticeWaiverOwnerRegistry, loadPracticeWaivers } from "@archcontext/core/practice-engine";
 import { digestJson, errorEnvelope, okEnvelope, type ArchitectureDebtReportV1, type CodeFactsPort, type Json, type JsonEnvelope, type ModelStorePort, type PracticeCheckpointSnapshotV1, type RepositorySnapshot, type WorkspaceRef } from "@archcontext/contracts";
@@ -37,7 +36,6 @@ interface PracticeCheckpointContext {
   readModelStore: ModelStorePort;
   localStore: Pick<RuntimeLocalStore, "saveTaskState" | "readTaskState">;
   externalDocumentationService: Pick<ExternalDocumentationService, "augmentPrepareContextWithExternalDocs">;
-  runtimeArchitectureLedgerContextPort(root: string): ArchitectureContextLedgerPort | undefined;
 }
 
 /**
@@ -88,7 +86,6 @@ export class PracticeCheckpointService {
       task,
       codeFacts: this.codeFacts,
       modelStore: this.readModelStore,
-      architectureLedger: this.runtimeArchitectureLedgerContextPort(root),
       tokenizer: defaultJiebaSearchTokenizer(),
       budget: { maxBytes, maxItems }
     });
@@ -155,7 +152,6 @@ export class PracticeCheckpointService {
       previous: baseline,
       codeFacts: this.codeFacts,
       modelStore: this.readModelStore,
-      architectureLedger: this.runtimeArchitectureLedgerContextPort(root),
       tokenizer: defaultJiebaSearchTokenizer(),
       budget: { maxBytes: input.maxBytes ?? 12_288, maxItems: input.maxItems ?? 12 }
     });
@@ -284,10 +280,6 @@ export class PracticeCheckpointService {
 
   private openSession(root: string): Promise<RepositorySession> {
     return this.context.openSession(root);
-  }
-
-  private runtimeArchitectureLedgerContextPort(root: string): ArchitectureContextLedgerPort | undefined {
-    return this.context.runtimeArchitectureLedgerContextPort(root);
   }
 }
 
