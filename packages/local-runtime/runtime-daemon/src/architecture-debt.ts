@@ -1,5 +1,5 @@
 import {
-  ARCHITECTURE_DEBT_CHECKS, architectureDebtReportIssues, FailureError, failureEnvelope, knownFailure, normalizeFailureResult, isRepoRelativePosixPath, okEnvelope,
+  ARCHITECTURE_DEBT_CHECKS, architectureDebtReportIssues, contractDriftPacketIssues, FailureError, failureEnvelope, knownFailure, normalizeFailureResult, isRepoRelativePosixPath, okEnvelope,
   type ArchContextErrorCode, type StrictFailure,
   type ArchitectureDebtReportV1, type Json, type JsonEnvelope, type PracticeEnforcementEvaluationV1, type StateMachineV1
 } from "@archcontext/contracts";
@@ -7,7 +7,7 @@ import { resolveOwnership } from "@archcontext/core/module-statistics";
 import { ancestorChain, loadNativeModelFromArchContext, nativeNodeSource, type NativeModel } from "@archcontext/core/projection-engine";
 import { evaluateArchitectureDebt, type ArchitectureDebtEvidence } from "@archcontext/core/review-engine";
 import { checkStateMachines, loadStateMachinesFromArchContext } from "@archcontext/core/state-machine-engine";
-import { findRepositoryRoot, listGitVisibleFiles } from "@archcontext/local-runtime/git-adapter";
+import { findRepositoryRoot, isGitRevisionArgument, listGitVisibleFiles } from "@archcontext/local-runtime/git-adapter";
 import {
   assertBuiltinRepositoryCodeFactsReady,
   builtinCodeFactsStorePresent,
@@ -171,6 +171,46 @@ export function runArchitectureDebtCommand(cwd: string, input: ArchitectureDebtR
     return okEnvelope("debt", readArchitectureDebt(root, input, inputs) as unknown as Json);
   }
   catch (error) { return selectedProducerFailureEnvelope("debt", error, "debt"); }
+}
+
+export function runContractDriftCommand(
+  cwd: string,
+  requestId: "checkpoint" | "debt",
+  options: {
+    changedPaths?: readonly string[];
+    baseRef?: string;
+    databasePath?: string;
+    checkProjectionFreshness?: boolean;
+  } = {}
+): JsonEnvelope {
+  try {
+    const changedPaths = [...new Set(options.changedPaths ?? [])].sort();
+    if (changedPaths.some((p) => !isRepoRelativePosixPath(p))) {
+      return failureEnvelope(requestId, knownFailure("AC_SCHEMA_INVALID", "changed-path-invalid"));
+    }
+    if (options.baseRef !== undefined && !isGitRevisionArgument(options.baseRef)) {
+      return failureEnvelope(requestId, knownFailure("AC_SCHEMA_INVALID", "cli-input-invalid"));
+    }
+    let root: string;
+    try {
+      root = findRepositoryRoot(cwd);
+    } catch {
+      return failureEnvelope(requestId, knownFailure("AC_REPO_NOT_FOUND", "git-worktree-required"));
+    }
+    const packet = readIncrementalContractDrift(root, {
+      ...(changedPaths.length > 0 ? { changedPaths } : {}),
+      ...(options.baseRef !== undefined ? { baseRef: options.baseRef } : {}),
+      ...(options.databasePath !== undefined ? { databasePath: options.databasePath } : {}),
+      allowUnconfigured: true,
+      ...(options.checkProjectionFreshness ? { checkProjectionFreshness: true } : {})
+    })!;
+    if (contractDriftPacketIssues(packet).length > 0) {
+      return failureEnvelope(requestId, knownFailure("AC_SCHEMA_INVALID", "debt-report-invalid"));
+    }
+    return okEnvelope(requestId, packet as unknown as Json);
+  } catch (error) {
+    return selectedProducerFailureEnvelope(requestId, error, "debt");
+  }
 }
 
 function nodeCapabilities(model: NativeModel): Map<string, string> {

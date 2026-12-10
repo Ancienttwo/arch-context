@@ -29,10 +29,12 @@ import {
 import { publishedSchemaIssues, publishedSchemaResolver } from "../../../contracts/test/published-schemas";
 import { preloadCodeFactsGrammars } from "../../../local-runtime/code-facts-extractor/src/index";
 import { YamlModelStore, initializeArchContextModel } from "../../../local-runtime/model-store-yaml/src/index";
+import { inspectSingletonDaemonStatus, shutdownSingletonHost } from "../../../local-runtime/host/src/index";
 import { readArchitectureDebt, readIncrementalContractDrift } from "../../../local-runtime/runtime-daemon/src/architecture-debt";
 import { runCli, runCliProcessEntry } from "../../../surfaces/cli/src/cli-entry";
 
 const TEMP_DIRS: string[] = [];
+const STATE_DIRS_TO_STOP: string[] = [];
 
 function makeTempDir(prefix: string): string {
   const dir = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
@@ -40,7 +42,10 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 
-afterEach(() => {
+afterEach(async () => {
+  while (STATE_DIRS_TO_STOP.length > 0) {
+    await shutdownSingletonHost(STATE_DIRS_TO_STOP.pop()!).catch(() => undefined);
+  }
   while (TEMP_DIRS.length > 0) {
     rmSync(TEMP_DIRS.pop()!, { recursive: true, force: true });
   }
@@ -655,10 +660,11 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
     expect(publishedSchemaIssues("runtime/contract-drift-packet.schema.json", warmDrift)).toEqual([]);
 
     const stateDir = makeTempDir("archctx-intent-drift-state-");
+    STATE_DIRS_TO_STOP.push(stateDir);
     const prevStateDir = process.env.ARCHCONTEXT_STATE_DIR;
     process.env.ARCHCONTEXT_STATE_DIR = stateDir;
     try {
-      // 1. archctx checkpoint --changed-path src/workers/checkout.ts --json & --verify-green --json
+      // 1. archctx checkpoint --changed-path src/workers/checkout.ts --json & --verify-green --json (via singleton host RPC)
       const checkpointRed = await runCli("checkpoint", ["--changed-path", "src/workers/checkout.ts", "--json"], root);
       expect(checkpointRed.ok, JSON.stringify(checkpointRed)).toBe(true);
       const checkpointReport = checkpointRed.data as unknown as ArchitectureDebtReportV1;
@@ -673,11 +679,16 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
       expect(verifyGreenRedPacket.light).toBe("red");
       expect(verifyGreenRedPacket.blockers[0]?.diffAttribution.offendingSpecifier).toBe("node:fs");
 
-      // 2. archctx debt --delta --json, --changed, and --base <sha> --json
+      const daemonStatusAfterCheckpoint = inspectSingletonDaemonStatus(stateDir);
+      expect(daemonStatusAfterCheckpoint.running).toBe(true);
+      expect(typeof daemonStatusAfterCheckpoint.pid).toBe("number");
+
+      // 2. archctx debt --delta --json (same singleton host PID), --changed, and --base <sha> --json
       const debtDeltaDirect = await runCli("debt", ["--delta", "--json"], root);
       expect(debtDeltaDirect.ok, JSON.stringify(debtDeltaDirect)).toBe(true);
       expect(publishedSchemaIssues("runtime/contract-drift-packet.schema.json", debtDeltaDirect.data)).toEqual([]);
       expect((debtDeltaDirect.data as any).light).toBe("red");
+      expect(inspectSingletonDaemonStatus(stateDir).pid).toBe(daemonStatusAfterCheckpoint.pid);
 
       const debtChangedRed = await runCli("debt", ["--changed", "src/workers/checkout.ts", "--json"], root);
       expect(debtChangedRed.ok).toBe(true);
@@ -787,73 +798,81 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
       expect((prepared.data as any).context.recommendedTargetState.activeIntentProfiles).toEqual([
         "cloudflare-serverless-low-cost"
       ]);
+
+      // 6. Verify process entry sets exitCode = 2 on red checkpoint --verify-green (reusing singleton host)
+      const prevExit = process.exitCode;
+      const stdoutWrites: string[] = [];
+      const origWrite = process.stdout.write.bind(process.stdout);
+      (process.stdout as any).write = (chunk: string) => {
+        stdoutWrites.push(String(chunk));
+        return true;
+      };
+      try {
+        process.exitCode = 0;
+        await runCliProcessEntry(["bun", "archctx", "checkpoint", "--verify-green", "--json"], root, {
+          node: process.versions.node,
+          bun: process.versions.bun
+        });
+        expect(process.exitCode).toBe(2);
+      } finally {
+        process.exitCode = prevExit ?? 0;
+        (process.stdout as any).write = origWrite;
+      }
+
+      // GREEN: Agent replaces node:fs with injected StoragePort interface -> auto-extinguish!
+      writeRepoFile(
+        root,
+        "src/workers/checkout.ts",
+        `export interface StoragePort { read(path: string): string; }\n${bigBody}\nexport function readOrder(port: StoragePort, p: string) { return port.read(p); }\n`
+      );
+
+      const checkpointGreen = readArchitectureDebt(root, { changedPaths: ["src/workers/checkout.ts"] });
+      expect(checkpointGreen.contractDrift?.light).toBe("green");
+      expect(checkpointGreen.contractDrift?.autoExtinguishReady).toBe(true);
+      expect(checkpointGreen.contractDrift?.blockers).toEqual([]);
+
+      const verifyGreenPass = await runCli("checkpoint", ["--verify-green", "--json"], root);
+      expect(verifyGreenPass.ok).toBe(true);
+      expect((verifyGreenPass.data as any).light).toBe("green");
+      expect((verifyGreenPass.data as any).autoExtinguishReady).toBe(true);
+      expect((verifyGreenPass.data as any).blockers).toEqual([]);
+      expect(inspectSingletonDaemonStatus(stateDir).pid).toBe(daemonStatusAfterCheckpoint.pid);
+
+      const checkGreen = await runCli("check", ["--changed", "src/workers/checkout.ts", "--json"], root);
+      expect(checkGreen.ok).toBe(true);
+      expect((checkGreen.data as any).status).toBe("pass");
+      expect((checkGreen.data as any).exitCode).toBe(0);
+      expect((checkGreen.data as any).debt.contractDrift.light).toBe("green");
+
+      // 7. MODEL_PARSE_FAILURE blocker points to broken YAML file & line (via singleton host & in-process)
+      const originalWorkerNode = execFileSync("git", ["show", "HEAD:.archcontext/model/nodes/capability.workers.yaml"], {
+        cwd: root,
+        encoding: "utf8"
+      });
+      writeRepoFile(
+        root,
+        ".archcontext/model/nodes/capability.workers.yaml",
+        `${originalWorkerNode.split("\n").slice(0, 2).join("\n")}\n  broken: [unclosed\n`
+      );
+      const modelErrVerify = await runCli("checkpoint", ["--verify-green", "--json"], root);
+      expect(modelErrVerify.ok).toBe(true);
+      const modelErrPacket = modelErrVerify.data as unknown as ContractDriftPacketV1;
+      expect(modelErrPacket.light).toBe("red");
+      expect(modelErrPacket.autoExtinguishReady).toBe(false);
+      expect(modelErrPacket.blockers[0]?.kind).toBe("model-parse-failure");
+      expect(modelErrPacket.blockers[0]?.diffAttribution.file).toBe(".archcontext/model/nodes/capability.workers.yaml");
+      expect(modelErrPacket.blockers[0]?.diffAttribution.addedLines).toEqual([3]);
+      expect(publishedSchemaIssues("runtime/contract-drift-packet.schema.json", modelErrPacket)).toEqual([]);
+
+      // In-process fallback path (when runtimeClient override is passed) stays identical
+      const inProcessVerify = await runCli("checkpoint", ["--verify-green", "--json"], root, {
+        runtimeClient: {} as any
+      });
+      expect(inProcessVerify.ok).toBe(true);
+      expect((inProcessVerify.data as any).packetDigest).toBe(modelErrPacket.packetDigest);
     } finally {
       if (prevStateDir === undefined) delete process.env.ARCHCONTEXT_STATE_DIR;
       else process.env.ARCHCONTEXT_STATE_DIR = prevStateDir;
     }
-
-    // 6. Verify process entry sets exitCode = 2 on red checkpoint --verify-green
-    const prevExit = process.exitCode;
-    const stdoutWrites: string[] = [];
-    const origWrite = process.stdout.write.bind(process.stdout);
-    (process.stdout as any).write = (chunk: string) => {
-      stdoutWrites.push(String(chunk));
-      return true;
-    };
-    try {
-      process.exitCode = 0;
-      await runCliProcessEntry(["bun", "archctx", "checkpoint", "--verify-green", "--json"], root, {
-        node: process.versions.node,
-        bun: process.versions.bun
-      });
-      expect(process.exitCode).toBe(2);
-    } finally {
-      process.exitCode = prevExit ?? 0;
-      (process.stdout as any).write = origWrite;
-    }
-
-    // GREEN: Agent replaces node:fs with injected StoragePort interface -> auto-extinguish!
-    writeRepoFile(
-      root,
-      "src/workers/checkout.ts",
-      `export interface StoragePort { read(path: string): string; }\n${bigBody}\nexport function readOrder(port: StoragePort, p: string) { return port.read(p); }\n`
-    );
-
-    const checkpointGreen = readArchitectureDebt(root, { changedPaths: ["src/workers/checkout.ts"] });
-    expect(checkpointGreen.contractDrift?.light).toBe("green");
-    expect(checkpointGreen.contractDrift?.autoExtinguishReady).toBe(true);
-    expect(checkpointGreen.contractDrift?.blockers).toEqual([]);
-
-    const verifyGreenPass = await runCli("checkpoint", ["--verify-green", "--json"], root);
-    expect(verifyGreenPass.ok).toBe(true);
-    expect((verifyGreenPass.data as any).light).toBe("green");
-    expect((verifyGreenPass.data as any).autoExtinguishReady).toBe(true);
-    expect((verifyGreenPass.data as any).blockers).toEqual([]);
-
-    const checkGreen = await runCli("check", ["--changed", "src/workers/checkout.ts", "--json"], root);
-    expect(checkGreen.ok).toBe(true);
-    expect((checkGreen.data as any).status).toBe("pass");
-    expect((checkGreen.data as any).exitCode).toBe(0);
-    expect((checkGreen.data as any).debt.contractDrift.light).toBe("green");
-
-    // 7. MODEL_PARSE_FAILURE blocker points to broken YAML file & line
-    const originalWorkerNode = execFileSync("git", ["show", "HEAD:.archcontext/model/nodes/capability.workers.yaml"], {
-      cwd: root,
-      encoding: "utf8"
-    });
-    writeRepoFile(
-      root,
-      ".archcontext/model/nodes/capability.workers.yaml",
-      `${originalWorkerNode.split("\n").slice(0, 2).join("\n")}\n  broken: [unclosed\n`
-    );
-    const modelErrVerify = await runCli("checkpoint", ["--verify-green", "--json"], root);
-    expect(modelErrVerify.ok).toBe(true);
-    const modelErrPacket = modelErrVerify.data as unknown as ContractDriftPacketV1;
-    expect(modelErrPacket.light).toBe("red");
-    expect(modelErrPacket.autoExtinguishReady).toBe(false);
-    expect(modelErrPacket.blockers[0]?.kind).toBe("model-parse-failure");
-    expect(modelErrPacket.blockers[0]?.diffAttribution.file).toBe(".archcontext/model/nodes/capability.workers.yaml");
-    expect(modelErrPacket.blockers[0]?.diffAttribution.addedLines).toEqual([3]);
-    expect(publishedSchemaIssues("runtime/contract-drift-packet.schema.json", modelErrPacket)).toEqual([]);
   }, 60_000);
 });

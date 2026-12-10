@@ -19,7 +19,7 @@ import { defaultLocalStorePath, localStoreWriterOwnershipPath, runtimeStatePaths
 import { readAgentHost, readFlag, readRepeatedFlag } from "../cli-flags";
 import type { AgentHost } from "../cli-types";
 import { diagnostics } from "../local-hardening";
-import { runCheckpointCommand } from "./check";
+import { runSyncCheckpointDebt } from "./check";
 
 const RELEASE_PACKAGE_NAME = "archctx";
 const UPDATE_CHECK_ENV = "ARCHCONTEXT_CHECK_UPDATES";
@@ -46,7 +46,7 @@ export function runHookCheckpointCommand(checkpointArgs: string[], cwd: string) 
   if (changedPaths.some((path) => !isRepoRelativePosixPath(path))) {
     return errorEnvelope("hook.checkpoint", "AC_SCHEMA_INVALID", "changedPaths must contain repository-relative POSIX paths", "changed-path-invalid");
   }
-  const result = runCheckpointCommand(checkpointArgs, cwd);
+  const result = runSyncCheckpointDebt(checkpointArgs, cwd);
   const reasonCode = result.ok ? "debt-measured" : result.error!.reasonCode!;
   const hookLog = hookLogRecord({ event, changedPaths, reasonCode, elapsedMs: Date.now() - started, failOpen: !result.ok });
   if (!result.ok) return okEnvelope("hook.checkpoint", {

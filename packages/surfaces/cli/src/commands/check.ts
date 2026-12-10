@@ -1,7 +1,6 @@
 import {
   CLI_CHECK_SCHEMA_VERSION,
   FailureError,
-  contractDriftPacketIssues,
   errorEnvelope,
   failureEnvelope,
   isRepoRelativePosixPath,
@@ -16,8 +15,9 @@ import {
   type ProjectionSliceV1,
   type RuntimeVerifyV1
 } from "@archcontext/contracts";
-import { readIncrementalContractDrift, runArchitectureDebtCommand, selectedProducerFailureEnvelope } from "@archcontext/local-runtime/architecture-debt";
+import { runArchitectureDebtCommand, runContractDriftCommand, selectedProducerFailureEnvelope } from "@archcontext/local-runtime/architecture-debt";
 import { findRepositoryRoot, isGitRevisionArgument } from "@archcontext/local-runtime/git-adapter";
+import { connectSingletonHostClient, resolveHostRequestScope } from "@archcontext/local-runtime/host";
 import {
   CapabilityDependenciesError,
   readCapabilityDependencies,
@@ -28,6 +28,7 @@ import {
   runStateMachineCheckCommand
 } from "@archcontext/local-runtime/runtime-daemon";
 import { runArchitectureDebtDeltaCommand } from "../architecture-debt-delta";
+import type { CliRuntimeDeps } from "../cli-types";
 import {
   cliArgumentFailure,
   collectMultiValueFlags,
@@ -143,7 +144,19 @@ export function runRuntimeVerifyCliCommand(args: string[], cwd: string): JsonEnv
   return runRuntimeVerifyCommand(cwd, flags[1]!);
 }
 
-export async function runDebtCommand(args: string[], cwd: string): Promise<JsonEnvelope> {
+function shouldUseSingletonHost(deps: CliRuntimeDeps): boolean {
+  if (deps.runtimeClient) return false;
+  const {
+    runtimeClient: _runtimeClient,
+    readStdin: _readStdin,
+    localStorePath,
+    maxRepoSessions,
+    ...injected
+  } = deps;
+  return Object.keys(injected).length === 0 && localStorePath === undefined && maxRepoSessions === undefined;
+}
+
+export async function runDebtCommand(args: string[], cwd: string, deps: CliRuntimeDeps = {}): Promise<JsonEnvelope> {
   const { values, strayPositional } = collectMultiValueFlags(args, ["--changed", "--changed-path"], ["--base"]);
   if (strayPositional !== undefined) {
     return cliArgumentFailure("debt", `debt does not accept ${strayPositional}; use --help`);
@@ -161,21 +174,28 @@ export async function runDebtCommand(args: string[], cwd: string): Promise<JsonE
     if (base !== undefined && !isGitRevisionArgument(base)) {
       return failureEnvelope("debt", knownFailure("AC_SCHEMA_INVALID", "cli-input-invalid"));
     }
+    let root: string;
     try {
-      const root = findRepositoryRoot(cwd);
-      const packet = readIncrementalContractDrift(root, {
-        ...(base !== undefined ? { baseRef: base } : {}),
-        ...(changedPaths.length > 0 ? { changedPaths } : {}),
-        allowUnconfigured: true
-      })!;
-      if (contractDriftPacketIssues(packet).length > 0) {
-        return failureEnvelope("debt", knownFailure("AC_SCHEMA_INVALID", "debt-report-invalid"));
-      }
-      return okEnvelope("debt", packet as unknown as Json);
-    } catch (error) {
-      if (error instanceof FailureError) return selectedProducerFailureEnvelope("debt", error, "debt");
+      root = findRepositoryRoot(cwd);
+    } catch {
       return failureEnvelope("debt", knownFailure("AC_REPO_NOT_FOUND", "git-worktree-required"));
     }
+    if (shouldUseSingletonHost(deps)) {
+      const client = await connectSingletonHostClient();
+      try {
+        const res = await client.debtDelta(resolveHostRequestScope(root), {
+          ...(changedPaths.length > 0 ? { changedPaths } : {}),
+          ...(base !== undefined ? { baseRef: base } : {})
+        });
+        return { ...res.envelope, requestId: "debt" };
+      } finally {
+        client.close();
+      }
+    }
+    return runContractDriftCommand(root, "debt", {
+      ...(base !== undefined ? { baseRef: base } : {}),
+      ...(changedPaths.length > 0 ? { changedPaths } : {})
+    });
   }
   if ((base !== undefined || complete) && changedPaths.length > 0) {
     return cliArgumentFailure("debt", "--changed-path cannot be combined with --base or --complete");
@@ -195,29 +215,40 @@ export async function runDebtCommand(args: string[], cwd: string): Promise<JsonE
   }
 }
 
-export function runCheckpointCommand(args: string[], cwd: string) {
+export function runSyncCheckpointDebt(args: string[], cwd: string): JsonEnvelope {
+  return { ...runArchitectureDebtCommand(cwd, { changedPaths: readRepeatedFlag(args, "--changed-path") }), requestId: "checkpoint" };
+}
+
+export async function runCheckpointCommand(args: string[], cwd: string, deps: CliRuntimeDeps = {}): Promise<JsonEnvelope> {
   const changedPaths = readRepeatedFlag(args, "--changed-path");
   if (args.includes("--verify-green")) {
     if (changedPaths.some((p) => !isRepoRelativePosixPath(p))) {
       return failureEnvelope("checkpoint", knownFailure("AC_SCHEMA_INVALID", "changed-path-invalid"));
     }
+    let root: string;
     try {
-      const root = findRepositoryRoot(cwd);
-      const packet = readIncrementalContractDrift(root, {
-        ...(changedPaths.length > 0 ? { changedPaths } : {}),
-        allowUnconfigured: true,
-        checkProjectionFreshness: true
-      })!;
-      if (contractDriftPacketIssues(packet).length > 0) {
-        return failureEnvelope("checkpoint", knownFailure("AC_SCHEMA_INVALID", "debt-report-invalid"));
-      }
-      return okEnvelope("checkpoint", packet as unknown as Json);
-    } catch (error) {
-      if (error instanceof FailureError) return selectedProducerFailureEnvelope("checkpoint", error, "debt");
+      root = findRepositoryRoot(cwd);
+    } catch {
       return failureEnvelope("checkpoint", knownFailure("AC_REPO_NOT_FOUND", "git-worktree-required"));
     }
+    if (shouldUseSingletonHost(deps)) {
+      const client = await connectSingletonHostClient();
+      try {
+        const res = await client.checkpointRead(resolveHostRequestScope(root), {
+          ...(changedPaths.length > 0 ? { changedPaths } : {}),
+          verifyGreen: true
+        });
+        return { ...res.envelope, requestId: "checkpoint" };
+      } finally {
+        client.close();
+      }
+    }
+    return runContractDriftCommand(root, "checkpoint", {
+      ...(changedPaths.length > 0 ? { changedPaths } : {}),
+      checkProjectionFreshness: true
+    });
   }
-  return { ...runArchitectureDebtCommand(cwd, { changedPaths }), requestId: "checkpoint" };
+  return runSyncCheckpointDebt(args, cwd);
 }
 
 export function runConstraintsCommand(args: string[], cwd: string): JsonEnvelope {

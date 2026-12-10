@@ -528,16 +528,46 @@ export class SingletonHostServer {
     if (req.method === "host.checkpointRead") {
       await this.pool.ensureWasmPreloaded();
       const repoEntry = await this.pool.acquireRepoPoolEntry(scope);
-      const { runArchitectureDebtCommand } = await loadArchitectureDebt();
+      const { runArchitectureDebtCommand, runContractDriftCommand } = await loadArchitectureDebt();
       const canonicalRoot = canonicalHostPath(scope.workspaceRoot);
       const changedPaths = Array.isArray(params.changedPaths)
         ? params.changedPaths.filter((p): p is string => typeof p === "string")
         : undefined;
-      const envelope = runArchitectureDebtCommand(
-        canonicalRoot,
-        changedPaths ? { changedPaths } : {},
-        { databasePath: repoEntry.databasePath }
-      );
+      const verifyGreen = params.verifyGreen === true;
+      const envelope = verifyGreen
+        ? runContractDriftCommand(canonicalRoot, "checkpoint", {
+            changedPaths,
+            databasePath: repoEntry.databasePath,
+            checkProjectionFreshness: true
+          })
+        : runArchitectureDebtCommand(
+            canonicalRoot,
+            changedPaths ? { changedPaths } : {},
+            { databasePath: repoEntry.databasePath }
+          );
+      const cursor = this.pool.touchWorktree(scope);
+      return {
+        daemonPid: process.pid,
+        storageRepositoryId: cursor.storageRepositoryId,
+        storageWorkspaceId: cursor.storageWorkspaceId,
+        envelope
+      };
+    }
+
+    if (req.method === "host.debtDelta") {
+      await this.pool.ensureWasmPreloaded();
+      const repoEntry = await this.pool.acquireRepoPoolEntry(scope);
+      const { runContractDriftCommand } = await loadArchitectureDebt();
+      const canonicalRoot = canonicalHostPath(scope.workspaceRoot);
+      const changedPaths = Array.isArray(params.changedPaths)
+        ? params.changedPaths.filter((p): p is string => typeof p === "string")
+        : undefined;
+      const baseRef = typeof params.baseRef === "string" ? params.baseRef : undefined;
+      const envelope = runContractDriftCommand(canonicalRoot, "debt", {
+        changedPaths,
+        ...(baseRef !== undefined ? { baseRef } : {}),
+        databasePath: repoEntry.databasePath
+      });
       const cursor = this.pool.touchWorktree(scope);
       return {
         daemonPid: process.pid,

@@ -156,6 +156,10 @@ function isDaemonHostRoutedCommand(command: string, args: string[], deps: CliRun
     return true;
   case "sync":
     return !args.includes("--check");
+  case "checkpoint":
+    return args.includes("--verify-green");
+  case "debt":
+    return args.includes("--delta");
   case "context":
     return !args.includes("--path");
   case "model":
@@ -239,7 +243,7 @@ async function runCliUnchecked(command = "help", args: string[] = [], cwd: strin
       return await runDocsCommand(args, cwd, await runtime());
     case "agent-context": return await runAgentContextProjectionCommand(args, cwd, await runtime());
     case "practices": return runPracticesCommand(args, cwd, await runtime());
-    case "checkpoint": return runCheckpointCommand(args, cwd);
+    case "checkpoint": return runCheckpointCommand(args, cwd, deps);
     case "hook": return runHookCommand(args, cwd);
     case "hooks": return runHooksCommand(args);
     case "review":
@@ -260,7 +264,7 @@ async function runCliUnchecked(command = "help", args: string[] = [], cwd: strin
     }
     case "paths": return okEnvelope("paths", runtimePathsReport(cwd) as unknown as Json);
     case "export": return runExportCommand(args, cwd);
-    case "debt": return runDebtCommand(args, cwd);
+    case "debt": return runDebtCommand(args, cwd, deps);
     case "deps": return runDepsCommand(args, cwd);
     case "constraints": return runConstraintsCommand(args, cwd);
     case "resolve": return runResolveCommand(args, cwd, deps);

@@ -155,6 +155,21 @@ describe("machine-wide singleton archctxd host & shared pools", () => {
         expect(entry.checkpointRes.envelope.data?.schemaVersion).toBe("archcontext.architecture-debt/v1");
       }
 
+      // Also verify ContractDriftPacketV1 verifyGreen & debtDelta RPCs reuse the exact same singleton PID.
+      const verifyGreenRpc = await clients[0]!.checkpointRead(syncResults[0]!.scope, {
+        changedPaths: ["src/app/main.ts"],
+        verifyGreen: true
+      });
+      const debtDeltaRpc = await clients[1]!.debtDelta(syncResults[1]!.scope, {
+        changedPaths: ["src/app/main.ts"]
+      });
+      expect(verifyGreenRpc.daemonPid).toBe(syncResults[0]!.syncRes.daemonPid);
+      expect(debtDeltaRpc.daemonPid).toBe(syncResults[0]!.syncRes.daemonPid);
+      expect(verifyGreenRpc.envelope.ok).toBe(true);
+      expect(debtDeltaRpc.envelope.ok).toBe(true);
+      expect((verifyGreenRpc.envelope.data as any)?.schemaVersion).toBe("archcontext.contract-drift-packet/v1");
+      expect((debtDeltaRpc.envelope.data as any)?.schemaVersion).toBe("archcontext.contract-drift-packet/v1");
+
       // Clean linked worktrees of the same repo share identical storageRepositoryId & blob_sha256 cache.
       const repoAIds = new Set(syncResults.slice(0, 6).map((r) => r.syncRes.storageRepositoryId));
       const repoBIds = new Set(syncResults.slice(6, 12).map((r) => r.syncRes.storageRepositoryId));

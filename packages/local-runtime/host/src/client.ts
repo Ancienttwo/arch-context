@@ -361,6 +361,26 @@ export class HostClient {
     return this.request<HostStatusSnapshot>("host.status");
   }
 
+  checkpointRead(
+    scope: HostRequestScope,
+    options: { changedPaths?: readonly string[]; verifyGreen?: boolean } = {}
+  ): Promise<{ daemonPid: number; storageRepositoryId: string; storageWorkspaceId: string; envelope: JsonEnvelope }> {
+    return this.request("host.checkpointRead", scope, {
+      ...(options.changedPaths ? { changedPaths: [...options.changedPaths] } : {}),
+      ...(options.verifyGreen ? { verifyGreen: true } : {})
+    });
+  }
+
+  debtDelta(
+    scope: HostRequestScope,
+    options: { changedPaths?: readonly string[]; baseRef?: string } = {}
+  ): Promise<{ daemonPid: number; storageRepositoryId: string; storageWorkspaceId: string; envelope: JsonEnvelope }> {
+    return this.request("host.debtDelta", scope, {
+      ...(options.changedPaths ? { changedPaths: [...options.changedPaths] } : {}),
+      ...(options.baseRef !== undefined ? { baseRef: options.baseRef } : {})
+    });
+  }
+
   evictWorktree(scope: HostRequestScope): Promise<{ evicted: boolean; swept: number; remainingWorktrees: number }> {
     return this.request("host.evictWorktree", scope);
   }
