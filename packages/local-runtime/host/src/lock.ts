@@ -54,6 +54,16 @@ export function isProcessAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
+    if (process.platform === "linux") {
+      try {
+        const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+        const closeParen = stat.lastIndexOf(")");
+        if (closeParen !== -1) {
+          const state = stat.slice(closeParen + 1).trimStart()[0];
+          if (state === "Z" || state === "X") return false;
+        }
+      } catch {}
+    }
     return true;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "EPERM";

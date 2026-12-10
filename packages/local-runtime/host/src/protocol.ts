@@ -24,6 +24,7 @@ export interface DaemonConnectionMetadata {
   startedAt: string;
   state: HostLifecycleState;
   protocolVersion: typeof HOST_PROTOCOL_VERSION;
+  productVersion?: string;
   token: string;
   idleTimeoutMs: number;
   maxOpenRepos: number;
@@ -56,6 +57,7 @@ export interface HostCompositionReport {
 
 export interface HostStatusSnapshot {
   schemaVersion: "archcontext.host-status/v1";
+  productVersion?: string;
   pid: number;
   state: HostLifecycleState;
   startedAt: string;
@@ -83,6 +85,7 @@ export interface HostPingResult {
   socketPath: string;
   stateRoot: string;
   protocolVersion: typeof HOST_PROTOCOL_VERSION;
+  productVersion?: string;
   idleTimeoutMs: number;
   maxOpenRepos: number;
   wasmPreloaded: boolean;

@@ -1,3 +1,4 @@
+import { ARCHCONTEXT_PRODUCT_VERSION } from "@archcontext/contracts";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, chmodSync, existsSync, rmSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
@@ -135,6 +136,7 @@ export class SingletonHostServer {
       startedAt: this.startedAt,
       state: this.state,
       protocolVersion: HOST_PROTOCOL_VERSION,
+      productVersion: ARCHCONTEXT_PRODUCT_VERSION,
       token: this.daemonToken,
       idleTimeoutMs: this.idleTimeoutMs,
       maxOpenRepos: this.pool.maxOpenRepos
@@ -402,6 +404,7 @@ export class SingletonHostServer {
         socketPath: this.paths.daemonSocketPath,
         stateRoot: this.stateRoot,
         protocolVersion: HOST_PROTOCOL_VERSION,
+        productVersion: ARCHCONTEXT_PRODUCT_VERSION,
         idleTimeoutMs: this.idleTimeoutMs,
         maxOpenRepos: this.pool.maxOpenRepos,
         wasmPreloaded: this.pool.isWasmPreloaded(),
@@ -417,6 +420,7 @@ export class SingletonHostServer {
       const snap = this.pool.snapshot();
       const status: HostStatusSnapshot = {
         schemaVersion: "archcontext.host-status/v1",
+        productVersion: ARCHCONTEXT_PRODUCT_VERSION,
         pid: process.pid,
         state: this.state,
         startedAt: this.startedAt,

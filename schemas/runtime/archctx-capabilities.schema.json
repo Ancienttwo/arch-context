@@ -86,11 +86,13 @@
           "changeset-ownership-delta-v1",
           "cli-check-v1",
           "code-facts-unavailable-error-v1",
+          "contract-drift-v1",
           "deps-calls-matrix-v1",
           "docs-anchors-v2",
           "flow-selector-check-v2",
           "host-ownership-isolation-v1",
           "index-seed-v1",
+          "intent-profile-v1",
           "module-statistics-v1",
           "native-context-export-v1",
           "projection-apply-receipt-v1",
@@ -120,7 +122,8 @@
           "refactor-scan-limits-v1",
           "refactor-scan-untracked-count-v1",
           "refactor-simulate-v1",
-          "refactor-symbol-kill-list-v1"
+          "refactor-symbol-kill-list-v1",
+          "singleton-host-v1"
         ],
         "type": "string"
       }

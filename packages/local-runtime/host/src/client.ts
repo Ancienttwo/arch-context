@@ -4,7 +4,7 @@ import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { FailureError, type JsonEnvelope } from "@archcontext/contracts";
+import { ARCHCONTEXT_PRODUCT_VERSION, FailureError, type JsonEnvelope } from "@archcontext/contracts";
 import type { PracticeCatalogCommandInput } from "@archcontext/core/practice-catalog";
 import type { CompleteTaskInput } from "@archcontext/core/review-engine";
 import type { GitChangeSource } from "../../storage/git-adapter/src/index";
@@ -251,7 +251,8 @@ class SocketRpcConnection {
 
 async function openAndPingSocket(
   metadata: DaemonConnectionMetadata,
-  timeoutMs: number
+  timeoutMs: number,
+  options?: { allowVersionMismatch?: boolean }
 ): Promise<{ conn: SocketRpcConnection; ping: HostPingResult }> {
   const socket = await new Promise<Socket>((resolveConnect, rejectConnect) => {
     const timer = setTimeout(() => {
@@ -279,6 +280,12 @@ async function openAndPingSocket(
     const ping = await conn.call({ method: "host.ping" }, Math.min(timeoutMs, 2_000)) as HostPingResult;
     if (!ping || ping.ok !== true || ping.state === "Draining") {
       throw new Error("Host daemon is draining or unhealthy");
+    }
+    if (!options?.allowVersionMismatch && ping.productVersion !== ARCHCONTEXT_PRODUCT_VERSION) {
+      try {
+        await conn.call({ method: "host.shutdown" }, Math.min(timeoutMs, 1_500));
+      } catch {}
+      throw new Error(`Host daemon version mismatch (${ping.productVersion ?? "legacy"} !== ${ARCHCONTEXT_PRODUCT_VERSION})`);
     }
     return { conn, ping };
   } catch (error) {
@@ -393,7 +400,12 @@ export class HostClient {
       return;
     }
     try {
-      await this.request("host.shutdown");
+      const { conn } = await openAndPingSocket(meta, 2_000, { allowVersionMismatch: true });
+      try {
+        await conn.call({ method: "host.shutdown" }, 2_000);
+      } finally {
+        conn.close();
+      }
     } catch {
       // May close socket immediately during drain.
     } finally {
