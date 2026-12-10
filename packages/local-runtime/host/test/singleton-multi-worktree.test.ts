@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { initializeArchContextModel } from "../../model-store-yaml/src/index";
@@ -10,6 +10,7 @@ import {
   SingletonHostServer,
   connectSingletonHostClient,
   isProcessAlive,
+  processStartIdentity,
   readDaemonConnectionFile,
   resolveHostRequestScope,
   shutdownSingletonHost
@@ -303,6 +304,7 @@ describe("machine-wide singleton archctxd host & shared pools", () => {
     writeFileSync(control.daemonLockPath, JSON.stringify({
       kind: "daemon",
       pid: 999_991,
+      startIdentity: "ps:stale",
       token: "stale-lock-token",
       stateRoot,
       socketPath: control.daemonSocketPath,
@@ -311,6 +313,7 @@ describe("machine-wide singleton archctxd host & shared pools", () => {
     writeFileSync(control.daemonConnectionPath, JSON.stringify({
       schemaVersion: "archcontext.daemon-connection/v1",
       pid: 999_991,
+      startIdentity: "ps:stale",
       socketPath: control.daemonSocketPath,
       stateRoot,
       startedAt: "2026-01-01T00:00:00.000Z",
@@ -347,6 +350,46 @@ describe("machine-wide singleton archctxd host & shared pools", () => {
     expect(existsSync(control.daemonLockPath)).toBe(false);
     expect(readDaemonConnectionFile(control.daemonConnectionPath)).toBeUndefined();
 
+    // 2b. A live PID that the OS reused for another process (crash + reboot) is still a stale owner.
+    const reusedPid = process.ppid;
+    expect(isProcessAlive(reusedPid)).toBe(true);
+    expect(processStartIdentity(reusedPid)).not.toBe("ps:archctxd-before-reboot");
+    writeFileSync(control.daemonLockPath, JSON.stringify({
+      kind: "daemon",
+      pid: reusedPid,
+      startIdentity: "ps:archctxd-before-reboot",
+      token: "reused-pid-lock-token",
+      stateRoot,
+      socketPath: control.daemonSocketPath,
+      acquiredAt: "2026-01-01T00:00:00.000Z"
+    }));
+    writeFileSync(control.daemonConnectionPath, JSON.stringify({
+      schemaVersion: "archcontext.daemon-connection/v1",
+      pid: reusedPid,
+      startIdentity: "ps:archctxd-before-reboot",
+      socketPath: control.daemonSocketPath,
+      stateRoot,
+      startedAt: "2026-01-01T00:00:00.000Z",
+      state: "Ready",
+      protocolVersion: 1,
+      token: "reused-pid-conn-token",
+      idleTimeoutMs: 900_000,
+      maxOpenRepos: 16
+    }));
+    if (process.platform !== "win32") {
+      writeFileSync(control.daemonSocketPath, "");
+    }
+    const recoveredClient = await connectSingletonHostClient({
+      stateRoot,
+      connectTimeoutMs: 5_000,
+      env: { ...process.env, ARCHCONTEXT_STATE_DIR: stateRoot }
+    });
+    const recoveredPid = recoveredClient.getDaemonPid()!;
+    expect(recoveredPid).not.toBe(reusedPid);
+    expect(readDaemonConnectionFile(control.daemonConnectionPath)?.pid).toBe(recoveredPid);
+    await recoveredClient.shutdown();
+    expect(isProcessAlive(recoveredPid)).toBe(false);
+
     // 3. Verify explicit lifecycle state transitions Hibernated -> Starting -> Ready -> Draining -> Hibernated.
     const serverStateRoot = join(workspace, "server-state");
     let drainedReason: string | undefined;
@@ -369,5 +412,103 @@ describe("machine-wide singleton archctxd host & shared pools", () => {
     expect(drainedReason).toBe("idle");
     expect(server.getState()).toBe("Hibernated");
     expect(server.stateTransitions).toEqual(["Hibernated", "Starting", "Ready", "Draining", "Hibernated"]);
+  }, 30_000);
+  test("serves only callers with its policy environment, drains in-flight requests and never resends a dispatched request", async () => {
+    const workspace = makeTempDir("archctx-singleton-drain-");
+    const repo = join(workspace, "repo");
+    mkdirSync(repo, { recursive: true });
+    git(repo, "init", "-q");
+    writeSource(repo, "src/index.ts", "export const drain = 1;\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "drain");
+
+    const stateRoot = join(workspace, "state");
+    const env = { ...process.env, ARCHCONTEXT_STATE_DIR: stateRoot };
+    const server = new SingletonHostServer({ stateRoot, idleTimeoutMs: 60_000, drainTimeoutMs: 5_000, preloadWasmOnStart: false });
+    await server.start();
+    const scope = resolveHostRequestScope(repo, env);
+    const client = new HostClient({ stateRoot, env });
+    const otherPolicy = new HostClient({
+      stateRoot,
+      env: { ...env, ARCHCONTEXT_EGRESS_MODE: process.env.ARCHCONTEXT_EGRESS_MODE === "local-only" ? "configured" : "local-only" }
+    });
+    let release: () => void = () => undefined;
+    try {
+      // The daemon's policy environment is the only one it serves; it refuses a caller that differs.
+      await expect(otherPolicy.request("host.codeFacts.inspect", scope)).rejects.toMatchObject({
+        code: "AC_PRECONDITION_FAILED",
+        reasonCode: "runtime-policy-env-mismatch"
+      });
+      await expect(otherPolicy.request("daemon.validate", scope, {}, { localStorePath: join(workspace, "store.sqlite") })).rejects.toMatchObject({
+        reasonCode: "runtime-policy-env-mismatch"
+      });
+      expect((await otherPolicy.status()).state).toBe("Ready");
+      await expect(client.request("host.codeFacts.inspect", scope)).resolves.toMatchObject({ daemonPid: process.pid });
+      // The caller resolves the local store; the daemon never falls back to its own environment.
+      await expect(client.request("daemon.validate", scope)).rejects.toMatchObject({ reasonCode: "rpc-input-invalid" });
+
+      // A drain waits for the in-flight request before it stops anything.
+      let entered = false;
+      const gate = new Promise<void>((resolveGate) => { release = resolveGate; });
+      const sweep = server.pool.evictMissingWorktrees.bind(server.pool);
+      server.pool.evictMissingWorktrees = async () => {
+        entered = true;
+        await gate;
+        return sweep();
+      };
+      const inFlight = client.status();
+      while (!entered) await new Promise((r) => setTimeout(r, 5));
+      let drained = false;
+      const drain = server.drainAndStop("shutdown").then(() => { drained = true; });
+      await new Promise((r) => setTimeout(r, 150));
+      expect(server.getState()).toBe("Draining");
+      expect(drained).toBe(false);
+      release();
+      await expect(inFlight).resolves.toMatchObject({ pid: process.pid, state: "Draining" });
+      await drain;
+      expect(server.getState()).toBe("Hibernated");
+    } finally {
+      release();
+      client.close();
+      otherPolicy.close();
+      await server.drainAndStop("shutdown");
+    }
+
+    // Past the drain bound the host closes the connection; the client reports the loss and does not
+    // send the request again (a resend would spawn a daemon with this spawn command and fail differently).
+    const timeoutStateRoot = join(workspace, "timeout-state");
+    const timeoutEnv = { ...process.env, ARCHCONTEXT_STATE_DIR: timeoutStateRoot };
+    const stuckServer = new SingletonHostServer({ stateRoot: timeoutStateRoot, idleTimeoutMs: 60_000, drainTimeoutMs: 50, preloadWasmOnStart: false });
+    await stuckServer.start();
+    const control = daemonControlPaths(timeoutStateRoot);
+    const stuckClient = new HostClient({
+      stateRoot: timeoutStateRoot,
+      env: timeoutEnv,
+      connectTimeoutMs: 1_000,
+      spawnCommand: { command: process.execPath, args: ["-e", "process.exit(3)"] }
+    });
+    let releaseStuck: () => void = () => undefined;
+    try {
+      let entered = false;
+      const stuckGate = new Promise<void>((resolveGate) => { releaseStuck = resolveGate; });
+      stuckServer.pool.evictMissingWorktrees = async () => {
+        entered = true;
+        await stuckGate;
+        return 0;
+      };
+      const dispatched = stuckClient.request("host.status");
+      while (!entered) await new Promise((r) => setTimeout(r, 5));
+      // Another host took the lock: this host must leave the published socket alone.
+      const lock = JSON.parse(readFileSync(control.daemonLockPath, "utf8"));
+      writeFileSync(control.daemonLockPath, JSON.stringify({ ...lock, token: "another-host-token" }));
+      await stuckServer.drainAndStop("lock-lost");
+      await expect(dispatched).rejects.toThrow("Host daemon connection closed");
+      if (process.platform !== "win32") {
+        expect(existsSync(control.daemonSocketPath)).toBe(true);
+      }
+    } finally {
+      releaseStuck();
+      stuckClient.close();
+    }
   }, 30_000);
 });

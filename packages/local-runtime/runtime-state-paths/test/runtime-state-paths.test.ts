@@ -40,6 +40,9 @@ test("runtime state paths use an OS/user-data root with singleton daemon paths a
       const longPosix = daemonControlPaths(longStateRoot, "darwin");
       expect(Buffer.byteLength(longPosix.daemonSocketPath, "utf8")).toBeLessThanOrEqual(100);
       expect(longPosix.daemonSocketPath.endsWith(".sock")).toBe(true);
+      if (process.platform !== "win32") {
+        expect(longPosix.daemonSocketPath).toContain(`/archctxd-${process.getuid!()}-`);
+      }
     } finally {
       rmSync(root, { recursive: true, force: true });
       rmSync(stateRoot, { recursive: true, force: true });

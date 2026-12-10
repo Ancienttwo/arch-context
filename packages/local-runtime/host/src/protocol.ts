@@ -1,10 +1,15 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { isAbsolute } from "node:path";
+import { CONTEXT7_API_KEY_ENV, CONTEXT7_ENABLED_ENV, CONTEXT7_MODE_ENV } from "@archcontext/local-runtime/context7-adapter";
+import { LOCAL_EGRESS_MODE_ENV } from "@archcontext/local-runtime/egress-admission";
 
 export type HostLifecycleState = "Hibernated" | "Starting" | "Ready" | "Draining";
 
 export const HOST_PROTOCOL_VERSION = 1 as const;
 export const DEFAULT_HOST_IDLE_TIMEOUT_MS = 900_000;
 export const DEFAULT_MAX_OPEN_REPOS = 16;
+/** Longest wait for in-flight requests before a drain stops the workspace daemons under them. */
+export const DEFAULT_HOST_DRAIN_TIMEOUT_MS = 30_000;
 
 export const ARCHCONTEXT_DAEMON_HOST_ENV = "ARCHCONTEXT_DAEMON_HOST";
 export const ARCHCONTEXT_DAEMON_BOOT_TOKEN_ENV = "ARCHCONTEXT_DAEMON_BOOT_TOKEN";
@@ -19,6 +24,8 @@ export interface HostRequestScope {
 export interface DaemonConnectionMetadata {
   schemaVersion: "archcontext.daemon-connection/v1";
   pid: number;
+  /** `processStartIdentity(pid)` of the daemon, so a reused PID never reads as this daemon. */
+  startIdentity: string;
   socketPath: string;
   stateRoot: string;
   startedAt: string;
@@ -96,7 +103,10 @@ export interface HostRpcRequest {
   scope?: HostRequestScope;
   params?: Record<string, unknown>;
   token?: string;
+  /** Absolute local store path; required for `daemon.*` methods, resolved by the caller. */
   localStorePath?: string;
+  /** `hostPolicyEnvDigest(token, callerEnv)`; required for scoped methods. */
+  policyDigest?: string;
 }
 
 export interface HostRpcErrorPayload {
@@ -111,6 +121,8 @@ export interface HostRpcErrorPayload {
 export interface HostRpcResponse {
   id: string;
   ok: boolean;
+  /** The host refused the request before dispatch (draining); the caller may resend it. */
+  notDispatched?: true;
   result?: unknown;
   error?: HostRpcErrorPayload;
 }
@@ -152,6 +164,30 @@ export function assertValidHostScope(scope: unknown): asserts scope is HostReque
   ) {
     throw createCodedError("AC_SCHEMA_INVALID", "rpc-input-invalid", "Runtime RPC input invalid.");
   }
+}
+
+/**
+ * The environment keys that the daemon process reads as policy: the egress deny control and the
+ * Context7 feature switches and credential. The daemon's own environment is the only authority for
+ * them, so every scoped request carries a digest of the caller's values and the host refuses a
+ * request whose values differ. The digest is keyed by the daemon token: no value, and no
+ * credential, crosses the socket.
+ */
+export const HOST_POLICY_ENV_KEYS = Object.freeze([
+  LOCAL_EGRESS_MODE_ENV,
+  CONTEXT7_ENABLED_ENV,
+  CONTEXT7_MODE_ENV,
+  CONTEXT7_API_KEY_ENV
+] as const);
+
+export function hostPolicyEnvDigest(daemonToken: string, env: Record<string, string | undefined>): string {
+  const projection = HOST_POLICY_ENV_KEYS.map((key) => [key, env[key] ?? null]);
+  return createHmac("sha256", daemonToken).update(JSON.stringify(projection), "utf8").digest("hex");
+}
+
+export function hostPolicyDigestMatches(expected: string, actual: unknown): boolean {
+  if (typeof actual !== "string" || actual.length !== expected.length) return false;
+  return timingSafeEqual(Buffer.from(expected, "utf8"), Buffer.from(actual, "utf8"));
 }
 
 export function serializeRpcMessage(message: HostRpcRequest | HostRpcResponse): string {

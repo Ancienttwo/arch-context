@@ -23,7 +23,7 @@ interface PooledWorkspaceDaemon {
   readonly workspaceRoot: string;
   readonly storageRepositoryId: string;
   readonly storageWorkspaceId: string;
-  readonly localStorePath?: string;
+  readonly localStorePath: string;
   daemon: ArchctxDaemon;
   inFlightCount: number;
   pendingEvict: boolean;
@@ -231,12 +231,12 @@ export class SharedHostPool {
 
   async withWorkspaceDaemon<T>(
     scope: HostRequestScope,
-    localStorePath: string | undefined,
+    localStorePath: string,
     run: (daemon: ArchctxDaemon, workspaceRoot: string) => Promise<T>
   ): Promise<T> {
     const cursor = this.touchWorktree(scope);
     await this.acquireRepoPoolEntry(scope, { openStore: false });
-    const key = `${cursor.workspaceRoot}\0${localStorePath ?? ""}`;
+    const key = `${cursor.workspaceRoot}\0${localStorePath}`;
     let pooled = this.workspaceDaemons.get(key);
     if (pooled) {
       this.workspaceDaemons.delete(key);
@@ -248,10 +248,7 @@ export class SharedHostPool {
         pendingStart = (async () => {
           await this.evictIdleWorkspaceDaemonsIfFull();
           const { createStartedProductionDaemon } = await loadRuntimeDaemonModule();
-          const daemon = await createStartedProductionDaemon({
-            root: cursor.workspaceRoot,
-            ...(localStorePath !== undefined ? { localStorePath } : {})
-          });
+          const daemon = await createStartedProductionDaemon({ root: cursor.workspaceRoot, localStorePath });
           const entry: PooledWorkspaceDaemon = {
             key,
             workspaceRoot: cursor.workspaceRoot,

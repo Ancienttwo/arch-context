@@ -175,6 +175,7 @@ Object.assign(policies, {
   "accept-committed-event-conflict": {"code": "AC_PRECONDITION_FAILED", "message": "Committed ChangeSet already has a different acceptance event at this snapshot.", "facts": {}},
   "accept-committed-append-failed": {"code": "AC_PRECONDITION_FAILED", "message": "Committed ChangeSet acceptance event was not appended.", "facts": {}},
   "runtime-not-running": {"code": "AC_PRECONDITION_FAILED", "message": "archctxd is not running.", "facts": {}},
+  "runtime-policy-env-mismatch": {"code": "AC_PRECONDITION_FAILED", "message": "archctxd runs with different ARCHCONTEXT_EGRESS_MODE, Context7 settings or CONTEXT7_API_KEY than this command. Retry after archctxd exits (idle timeout or process end), with the environment the next archctxd must use.", "facts": {}, "action": "restart-runtime-with-caller-policy", "retryable": false},
   "runtime-writer-locked": {"code": "AC_PRECONDITION_FAILED", "message": "Runtime writer is locked.", "facts": {}},
   "runtime-writer-owned": {"code": "AC_PRECONDITION_FAILED", "message": "local-store-writer-owned: another live process owns this store.", "facts": {}},
   "runtime-writer-lock-stale-cleanup-failed": {"code": "AC_PRECONDITION_FAILED", "message": "local-store-writer-lock-stale-cleanup-failed: stale writer lock could not be removed.", "facts": {}},
