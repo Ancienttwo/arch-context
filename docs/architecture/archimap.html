@@ -381,7 +381,7 @@ architecture ledger events
 evidence bindings · recommendation runs
 agent jobs · freshness</p>
   </div>
-  <div class="foot" style="left:64px;top:820px">YAML under .archcontext/ stays the Git-visible architecture authority; SQLite is operational runtime state until an accepted ledger-authoritative promotion (ADR-0040, ADR-0050).</div>
+  <div class="foot" style="left:64px;top:820px">YAML under .archcontext/ is the sole declarative architecture authority; SQLite files under the state root are discardable local caches and indexes (docs/spec.md).</div>
 </div>
 </section>
 
