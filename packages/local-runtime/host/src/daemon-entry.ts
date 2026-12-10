@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { defaultArchContextStateRoot } from "../../runtime-state-paths/src/index";
+import { defaultArchContextStateRoot } from "../../storage/runtime-state-paths/src/index";
 import {
   ARCHCONTEXT_DAEMON_BOOT_TOKEN_ENV,
   ARCHCONTEXT_DAEMON_IDLE_TIMEOUT_ENV,

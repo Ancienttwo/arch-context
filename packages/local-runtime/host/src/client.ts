@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { FailureError, type JsonEnvelope } from "@archcontext/contracts";
 import type { PracticeCatalogCommandInput } from "@archcontext/core/practice-catalog";
 import type { CompleteTaskInput } from "@archcontext/core/review-engine";
-import type { GitChangeSource } from "../../git-adapter/src/index";
+import type { GitChangeSource } from "../../storage/git-adapter/src/index";
 import type {
   ExplorerServerOptions,
   LocalRuntimeClient,
@@ -26,14 +26,14 @@ import type {
   RuntimeRefactorScanInput,
   RuntimeRefactorVerifyInput,
   RuntimeSyncOptions
-} from "../../runtime-daemon/src/runtime-types";
+} from "../runtime-daemon/src/runtime-types";
 import {
   ARCHCONTEXT_LOCAL_STORE_PATH_ENV,
   ARCHCONTEXT_STATE_DIR_ENV,
   daemonControlPaths,
   defaultArchContextStateRoot,
   runtimeStatePaths
-} from "../../runtime-state-paths/src/index";
+} from "../../storage/runtime-state-paths/src/index";
 import {
   cleanupStaleConnectionAndSocket,
   ensurePrivateDaemonDir,

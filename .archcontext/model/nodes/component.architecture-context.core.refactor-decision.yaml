@@ -7,4 +7,4 @@ parent: module.architecture-context.core
 summary: "Scores refactor confidence and decides the intervention posture and proof points for a proposed change."
 source:
   include:
-    - "packages/core/refactor-decision/src/**"
+    - "packages/core/analysis/refactor-decision/src/**"

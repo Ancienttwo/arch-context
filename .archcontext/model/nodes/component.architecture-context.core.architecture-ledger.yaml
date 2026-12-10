@@ -7,4 +7,4 @@ parent: module.architecture-context.core
 summary: "Owns the append-only architecture event log, its snapshots, and the evidence state derived at a ledger cursor."
 source:
   include:
-    - "packages/core/architecture-ledger/src/**"
+    - "packages/core/changeset/architecture-ledger/src/**"

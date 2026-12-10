@@ -23,28 +23,28 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { validateCompatibilityContract, type CompatibilityContractInput } from "../packages/core/policy-engine/src/index";
-import { loadPracticeCatalog } from "../packages/core/practice-catalog/src/index";
+import { validateCompatibilityContract, type CompatibilityContractInput } from "../packages/core/domain/policy-engine/src/index";
+import { loadPracticeCatalog } from "../packages/core/analysis/practice-catalog/src/index";
 import {
   evaluatePracticeEnforcement,
   matchPracticesForTask,
   practiceWaiverEvidenceDigest,
   validatePracticeWaiver
-} from "../packages/core/practice-engine/src/index";
-import { detectArchitecturePressure } from "../packages/core/pressure-engine/src/index";
-import { computeRefactorConfidence, decidePosture } from "../packages/core/refactor-decision/src/index";
-import { buildModuleStatisticsSnapshot, measureModuleStatistics, resolveOwnership, type ModuleStatisticsImportEdgeV1, type ModuleStatisticsTrackedFileV1 } from "../packages/core/module-statistics/src/index";
-import { assessRefactor, deriveTargetDelta } from "../packages/core/refactor-assessment/src/index";
-import type { NativeModel } from "../packages/core/architecture-domain/src/index";
+} from "../packages/core/analysis/practice-engine/src/index";
+import { detectArchitecturePressure } from "../packages/core/analysis/pressure-engine/src/index";
+import { computeRefactorConfidence, decidePosture } from "../packages/core/analysis/refactor-decision/src/index";
+import { buildModuleStatisticsSnapshot, measureModuleStatistics, resolveOwnership, type ModuleStatisticsImportEdgeV1, type ModuleStatisticsTrackedFileV1 } from "../packages/core/analysis/module-statistics/src/index";
+import { assessRefactor, deriveTargetDelta } from "../packages/core/analysis/refactor-assessment/src/index";
+import type { NativeModel } from "../packages/core/domain/architecture-domain/src/index";
 import {
   InMemoryLexicalRetriever,
   REPRESENTATIVE_CHINESE_RETRIEVAL_DOCUMENTS,
   createChineseRetrievalEvalSet,
   runRetrievalEval,
   type RetrievalDocument
-} from "../packages/core/retrieval/src/index";
-import { defaultJiebaSearchTokenizer } from "../packages/local-runtime/search-tokenizer/src/index";
-import { isArchitectureDirectionViolationSubject, type ArchitecturePosture } from "../packages/core/architecture-domain/src/index";
+} from "../packages/core/context/retrieval/src/index";
+import { defaultJiebaSearchTokenizer } from "../packages/local-runtime/code-facts/search-tokenizer/src/index";
+import { isArchitectureDirectionViolationSubject, type ArchitecturePosture } from "../packages/core/domain/architecture-domain/src/index";
 import {
   architectureTargetDeltaInterventionId,
   digestJson,

@@ -7,4 +7,4 @@ parent: module.architecture-context.core
 summary: "Composes the prepare-task, checkpoint, and complete-task control loop over the other core engines."
 source:
   include:
-    - "packages/core/application/src/**"
+    - "packages/core/changeset/application/src/**"

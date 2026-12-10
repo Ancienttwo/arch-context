@@ -457,7 +457,7 @@ function buildReleaseStage(root: string, stageDir: string, packageJson: Record<s
 }
 
 function copyReleaseSupportFiles(root: string, stageDir: string) {
-  cpSync(join(root, "packages/core/practice-catalog/assets"), join(stageDir, "assets"), { recursive: true });
+  cpSync(join(root, "packages/core/analysis/practice-catalog/assets"), join(stageDir, "assets"), { recursive: true });
   cpSync(join(root, "schemas"), join(stageDir, "schemas"), { recursive: true });
   writeFileSync(join(stageDir, "NOTICE.md"), renderNotice(stageDir), "utf8");
 }

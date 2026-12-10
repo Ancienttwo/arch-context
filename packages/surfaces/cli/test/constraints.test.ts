@@ -9,7 +9,7 @@ import { stableYaml } from "@archcontext/contracts";
 import { defaultCodeFactsStorePath } from "@archcontext/local-runtime/code-facts-store";
 import { runtimeStatePaths } from "@archcontext/local-runtime/local-store-sqlite";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
-import { indexCodeFactsFixture } from "../../../local-runtime/builtin-code-facts/test/real-index";
+import { indexCodeFactsFixture } from "../../../local-runtime/code-facts/builtin-code-facts/test/real-index";
 
 const cli = resolve(import.meta.dir, "../bin/archctx");
 const root = mkdtempSync(join(tmpdir(), "archctx-constraints-cli-"));

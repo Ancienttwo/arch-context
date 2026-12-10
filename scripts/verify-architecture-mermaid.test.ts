@@ -7,7 +7,7 @@ import {
   ARCHITECTURE_DOCS_RENDERER_VERSION,
   architectureDocumentationProjectionProvenance,
   renderArchitectureDocumentationProjection
-} from "../packages/core/projection-engine/src/index";
+} from "../packages/core/projection/src/index";
 import { extractMermaidFences, verifyArchitectureMermaid } from "./verify-architecture-mermaid.mjs";
 
 /** Renders a small projection and writes its files under a fresh directory. */

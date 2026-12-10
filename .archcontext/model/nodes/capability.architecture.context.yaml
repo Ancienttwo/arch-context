@@ -9,20 +9,20 @@ schemaVersion: "archcontext.node/v2"
 source:
   entrypoints:
     - id: "entrypoint.architecture-context.projection-service"
-      path: "packages/local-runtime/runtime-daemon/src/projection-service.ts"
+      path: "packages/local-runtime/host/runtime-daemon/src/projection-service.ts"
       symbols:
         - name: "renderArchitectureDocsProjectionFromInputs"
           sinks:
             - id: "sink.architecture-context.render"
-              path: "packages/core/projection-engine/src/index.ts"
+              path: "packages/core/projection/src/index.ts"
               symbol: "renderArchitectureDocumentationProjection"
     - id: "entrypoint.architecture-context.daemon"
-      path: "packages/local-runtime/runtime-daemon/src/index.ts"
+      path: "packages/local-runtime/host/runtime-daemon/src/index.ts"
       symbols:
         - name: "completeTaskProjectionDrift"
           sinks:
             - id: "sink.architecture-context.render-daemon"
-              path: "packages/core/projection-engine/src/index.ts"
+              path: "packages/core/projection/src/index.ts"
               symbol: "renderArchitectureDocumentationProjection"
   exclude:
     - "packages/**/test/**"

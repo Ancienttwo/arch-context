@@ -1,0 +1,70 @@
+{
+  "schemaVersion": "archcontext.practice/v1",
+  "id": "api.contract-before-implementation",
+  "revision": 1,
+  "status": "active",
+  "title": "API boundary changes should update the contract before implementation",
+  "summary": "A public API, event, or integration boundary should have its contract updated before downstream implementation details depend on it.",
+  "category": "api",
+  "tags": ["api", "contract", "boundary"],
+  "appliesTo": {
+    "repositoryKinds": ["application", "service", "library"],
+    "languages": [],
+    "frameworks": [],
+    "pathGlobs": ["src/**", "packages/**", "schemas/**"],
+    "nodeKinds": ["public-api", "service", "module"],
+    "negativePathGlobs": ["test/**", "docs/**"]
+  },
+  "triggers": {
+    "candidateTerms": ["api", "contract", "schema", "event", "public"],
+    "pressureSignals": ["contract-after-implementation"],
+    "structuralPredicates": ["public-api-changed", "schema-contract-missing"]
+  },
+  "evidencePolicy": {
+    "minimumStrengthForRecommendation": "declared",
+    "minimumStrengthForCheckpoint": "observed",
+    "minimumStrengthForEnforcement": "observed",
+    "requiredKindsForEnforcement": ["diff", "path", "test"],
+    "maxEnforcementWhenOnlyHeuristic": "advisory"
+  },
+  "guidance": {
+    "questions": ["Which consumer sees this boundary?", "Where is the contract versioned?", "What compatibility test proves the shape?"],
+    "preferred": ["Change the schema or contract in the same slice.", "Keep implementation and contract reviewable together."],
+    "avoid": ["Implementing first and documenting later.", "Letting tests be the only public contract."]
+  },
+  "checks": [
+    {
+      "checkId": "required-test-evidence",
+      "mode": "deterministic",
+      "parameters": {
+        "scope": "public-api"
+      }
+    }
+  ],
+  "enforcement": {
+    "default": "advisory",
+    "promotableTo": "complete",
+    "repoOptInRequired": true,
+    "fixtureGate": {
+      "positive": [{ "id": "fixture.api.contract-before-implementation.positive", "path": "packages/core/analysis/practice-engine/test/practice-engine.test.ts", "description": "Policy-declared test evidence can satisfy complete enforcement." }],
+      "nearNegative": [{ "id": "fixture.api.contract-before-implementation.near-negative", "path": "evals/practices/benign-negative.jsonl", "description": "Benign API wording does not become complete enforcement." }],
+      "mixedChange": [{ "id": "fixture.api.contract-before-implementation.mixed-change", "path": "packages/core/analysis/practice-engine/test/practice-engine.test.ts", "description": "Partial command-only evidence still fails the required subject proof." }],
+      "baseline": [{ "id": "fixture.api.contract-before-implementation.baseline", "path": "packages/core/analysis/practice-engine/test/practice-engine.test.ts", "description": "Policy-declared test evidence is evaluated against explicit match subjects." }]
+    }
+  },
+  "provenance": {
+    "sourceKind": "archcontext-native",
+    "sourceRefs": [
+      {
+        "sourceId": "archcontext.adr.0012"
+      }
+    ],
+    "curator": "archcontext-maintainers",
+    "reviewedAt": "2026-06-23"
+  },
+  "lifecycle": {
+    "introducedAt": "2026-06-23",
+    "reviewAfter": "2027-06-23",
+    "supersedes": []
+  }
+}

@@ -10,7 +10,7 @@ import { canonicalRepositoryRoot, computeWorktreeDigest, repositoryFingerprint }
 import { architectureDocumentationProjectionWorktreeDigest, loadNativeModelFromArchContext } from "@archcontext/core/projection-engine";
 import { listGitVisibleFiles } from "@archcontext/local-runtime/git-adapter";
 import { ProviderCodeFactsAdapter } from "@archcontext/local-runtime/builtin-code-facts";
-import { indexCodeFactsFixture } from "../../../local-runtime/builtin-code-facts/test/real-index";
+import { indexCodeFactsFixture } from "../../../local-runtime/code-facts/builtin-code-facts/test/real-index";
 import { MockCodeFactsProvider, declareOptionalCodeFacts } from "@archcontext/local-runtime/test/builtin-code-facts-factories";
 import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-factories";
 import { createStartedDaemon, type ArchctxDaemon, type RuntimeDaemonClient } from "@archcontext/local-runtime/runtime-daemon";
@@ -3541,17 +3541,17 @@ describe("archctx CLI", () => {
           name: "Projection Engine",
           status: "active",
           summary: "Renders architecture and agent-context projections.",
-          source: { include: ["packages/core/projection-engine/**"] },
+          source: { include: ["packages/core/projection/**"] },
           extensions: { lspProfile: "typescript-lsp", verification: ["bun test"] }
         }),
         "utf8"
       );
 
-      const matched = await runTestCli("resolve", ["--path", "packages/core/projection-engine/src/index.ts"], root);
+      const matched = await runTestCli("resolve", ["--path", "packages/core/projection/src/index.ts"], root);
       expect(matched.ok).toBe(true);
       expect((matched.data as any).matched).toBe(true);
       expect((matched.data as any).stableId).toBe("capability.projection-engine");
-      expect((matched.data as any).source.include).toEqual(["packages/core/projection-engine/**"]);
+      expect((matched.data as any).source.include).toEqual(["packages/core/projection/**"]);
       expect((matched.data as any).extensions.lspProfile).toBe("typescript-lsp");
       expect(resolveCommandExitCode(matched)).toBe(0);
 

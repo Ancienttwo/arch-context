@@ -5,6 +5,6 @@ parent: "module.architecture-context.local-runtime"
 schemaVersion: "archcontext.node/v2"
 source:
   include:
-    - "packages/local-runtime/runtime-daemon/src/explorer-server.ts"
+    - "packages/local-runtime/host/runtime-daemon/src/explorer-server.ts"
 status: "active"
 summary: "Owns loopback Explorer HTTP, SSE connections, token expiry and revocation lifecycle."

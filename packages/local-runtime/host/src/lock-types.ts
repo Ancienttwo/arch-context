@@ -1,4 +1,4 @@
-import type { RuntimeStatePaths } from "../../runtime-state-paths/src/index";
+import type { RuntimeStatePaths } from "../../storage/runtime-state-paths/src/index";
 
 export type DaemonControlPaths = Pick<
   RuntimeStatePaths,

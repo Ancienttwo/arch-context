@@ -12,6 +12,7 @@ import {
   type TUnsafe
 } from "@sinclair/typebox";
 import type { Json } from "./schema";
+import { validateJsonSchema, type ValidateJsonSchemaOptions } from "./validator";
 
 export { Type, type Static, type TSchema };
 
@@ -185,3 +186,48 @@ export const ArchContextErrorSchema = StrictObject({
   reasonCode: Type.Optional(Type.String()),
   details: Type.Optional(JsonObjectSchema)
 });
+
+
+export const SHA256_DIGEST_PATTERN = /^sha256:[a-f0-9]{64}$/;
+export const ISO_INSTANT_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+
+const UTF8_ENCODER = new TextEncoder();
+
+export function utf8ByteLength(value: string): number {
+  return UTF8_ENCODER.encode(value).length;
+}
+
+export function sortedUniqueIssues(label: string, values: readonly string[]): string[] {
+  const expected = [...new Set(values)].sort();
+  return expected.length === values.length && expected.every((value, index) => value === values[index])
+    ? []
+    : [`${label} must be sorted and unique`];
+}
+
+export function schemaValidationIssues(
+  schema: TSchema,
+  value: unknown,
+  options: ValidateJsonSchemaOptions = {}
+): string[] {
+  const result = validateJsonSchema(schema as Record<string, Json>, value as Json, options);
+  return result.issues.map((issue) => `${issue.path}: ${issue.message}`);
+}
+
+export function decodeWithSchema<T extends TSchema>(
+  schema: T,
+  value: unknown,
+  label: string,
+  invariantIssues?: (decoded: Static<T>) => readonly string[],
+  options: ValidateJsonSchemaOptions = {}
+): Static<T> {
+  const structural = schemaValidationIssues(schema, value, options);
+  if (structural.length > 0) {
+    throw new Error(`${label} failed schema validation: ${structural.join("; ")}`);
+  }
+  const typed = value as Static<T>;
+  const semantic = invariantIssues ? invariantIssues(typed) : [];
+  if (semantic.length > 0) {
+    throw new Error(`${label} failed invariant validation: ${semantic.join("; ")}`);
+  }
+  return typed;
+}

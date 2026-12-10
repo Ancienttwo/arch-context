@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import {
   daemonControlPaths,
   defaultArchContextStateRoot
-} from "../../runtime-state-paths/src/index";
+} from "../../storage/runtime-state-paths/src/index";
 import {
   claimDaemonLock,
   cleanupStaleConnectionAndSocket,
@@ -47,15 +47,15 @@ export interface SingletonHostServerOptions {
   onDrainComplete?: (reason: "idle" | "shutdown" | "lock-lost" | "signal") => void | Promise<void>;
 }
 
-type BuiltinCodeFactsModule = typeof import("../../builtin-code-facts/src/index");
-type ArchitectureDebtModule = typeof import("../../runtime-daemon/src/architecture-debt");
+type BuiltinCodeFactsModule = typeof import("../../code-facts/builtin-code-facts/src/index");
+type ArchitectureDebtModule = typeof import("../runtime-daemon/src/architecture-debt");
 
 let builtinCodeFactsPromise: Promise<BuiltinCodeFactsModule> | undefined;
 let architectureDebtPromise: Promise<ArchitectureDebtModule> | undefined;
 
 function loadBuiltinCodeFacts(): Promise<BuiltinCodeFactsModule> {
   if (!builtinCodeFactsPromise) {
-    builtinCodeFactsPromise = import("../../builtin-code-facts/src/index").catch((error) => {
+    builtinCodeFactsPromise = import("../../code-facts/builtin-code-facts/src/index").catch((error) => {
       builtinCodeFactsPromise = undefined;
       throw error;
     });
@@ -65,7 +65,7 @@ function loadBuiltinCodeFacts(): Promise<BuiltinCodeFactsModule> {
 
 function loadArchitectureDebt(): Promise<ArchitectureDebtModule> {
   if (!architectureDebtPromise) {
-    architectureDebtPromise = import("../../runtime-daemon/src/architecture-debt").catch((error) => {
+    architectureDebtPromise = import("../runtime-daemon/src/architecture-debt").catch((error) => {
       architectureDebtPromise = undefined;
       throw error;
     });

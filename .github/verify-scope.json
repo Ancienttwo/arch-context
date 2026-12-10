@@ -15,24 +15,24 @@
       ],
       "owners": [
         "scripts/platform-ipc-permission-readback.mjs",
-        "packages/core/changeset-engine/**",
-        "packages/local-runtime/descriptor-write/**",
-        "packages/local-runtime/code-facts-store/**",
-        "packages/local-runtime/code-facts-extractor/**",
-        "packages/local-runtime/builtin-code-facts/**",
-        "packages/local-runtime/egress-admission/**",
-        "packages/local-runtime/git-adapter/**",
-        "packages/local-runtime/local-store-sqlite/**",
-        "packages/local-runtime/projection-paths/**",
-        "packages/local-runtime/runtime-state-paths/**",
-        "packages/local-runtime/model-store-yaml/src/native-context.ts",
-        "packages/local-runtime/model-store-yaml/test/native-context*",
-        "packages/local-runtime/runtime-daemon/src/egress.ts",
-        "packages/local-runtime/runtime-daemon/src/investigation-transport.ts",
-        "packages/local-runtime/runtime-daemon/src/projection-writer.ts",
-        "packages/local-runtime/runtime-daemon/test/egress*",
-        "packages/local-runtime/runtime-daemon/test/investigation-transport*",
-        "packages/local-runtime/runtime-daemon/test/projection-writer*",
+        "packages/core/changeset/changeset-engine/**",
+        "packages/local-runtime/storage/descriptor-write/**",
+        "packages/local-runtime/code-facts/code-facts-store/**",
+        "packages/local-runtime/code-facts/code-facts-extractor/**",
+        "packages/local-runtime/code-facts/builtin-code-facts/**",
+        "packages/local-runtime/external-docs/egress-admission/**",
+        "packages/local-runtime/storage/git-adapter/**",
+        "packages/local-runtime/storage/local-store-sqlite/**",
+        "packages/local-runtime/storage/projection-paths/**",
+        "packages/local-runtime/storage/runtime-state-paths/**",
+        "packages/local-runtime/storage/model-store-yaml/src/native-context.ts",
+        "packages/local-runtime/storage/model-store-yaml/test/native-context*",
+        "packages/local-runtime/host/runtime-daemon/src/egress.ts",
+        "packages/local-runtime/host/runtime-daemon/src/investigation-transport.ts",
+        "packages/local-runtime/host/runtime-daemon/src/projection-writer.ts",
+        "packages/local-runtime/host/runtime-daemon/test/egress*",
+        "packages/local-runtime/host/runtime-daemon/test/investigation-transport*",
+        "packages/local-runtime/host/runtime-daemon/test/projection-writer*",
         "packages/surfaces/cli/src/**"
       ]
     },
@@ -45,9 +45,9 @@
         "scripts/platform-ipc-permission-readback.mjs",
         "scripts/codegraph-selector-node-integration.mjs",
         "scripts/packaged-cli-smoke.mjs",
-        "packages/local-runtime/code-facts-store/src/**",
-        "packages/local-runtime/code-facts-extractor/src/**",
-        "packages/local-runtime/builtin-code-facts/src/**",
+        "packages/local-runtime/code-facts/code-facts-store/src/**",
+        "packages/local-runtime/code-facts/code-facts-extractor/src/**",
+        "packages/local-runtime/code-facts/builtin-code-facts/src/**",
         "packages/surfaces/cli/bin/**",
         "packages/surfaces/cli/src/**",
         "packages/surfaces/cli/test/bundle-entry.test.ts",
@@ -60,7 +60,7 @@
         "linux-arm64-descriptor-write"
       ],
       "owners": [
-        "packages/local-runtime/descriptor-write/**"
+        "packages/local-runtime/storage/descriptor-write/**"
       ]
     },
     {
@@ -91,7 +91,9 @@
       "scripts/check-bun-version.mjs",
       "packages/surfaces/cli/bin/bun-darwin-sqlite.ts",
       ".github/**",
-      "scripts/verify-ci.mjs"
+      "scripts/verify-ci.mjs",
+      "packages/*/*/*/package.json",
+      "packages/*/*/*/bunfig.toml"
     ]
   },
   "linuxOnly": [

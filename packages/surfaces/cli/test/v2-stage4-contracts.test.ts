@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stableYaml, type Json } from "@archcontext/contracts";
 import * as modelStore from "@archcontext/local-runtime/model-store-yaml";
-import { ARCHCONTEXT_CODE_FACTS_STORE_PATH_ENV, defaultCodeFactsStorePath } from "../../../local-runtime/code-facts-store/src/index";
-import { buildArchitectureDocsProjection } from "../../../local-runtime/runtime-daemon/src/projection-service";
-import { indexCodeFactsFixture, syncCodeFactsFixture } from "../../../local-runtime/builtin-code-facts/test/real-index";
-import { commitFixture, fixtureGit, writeFixtureFile } from "../../../local-runtime/model-store-yaml/test/fixtures/native-context/fixture";
+import { ARCHCONTEXT_CODE_FACTS_STORE_PATH_ENV, defaultCodeFactsStorePath } from "../../../local-runtime/code-facts/code-facts-store/src/index";
+import { buildArchitectureDocsProjection } from "../../../local-runtime/host/runtime-daemon/src/projection-service";
+import { indexCodeFactsFixture, syncCodeFactsFixture } from "../../../local-runtime/code-facts/builtin-code-facts/test/real-index";
+import { commitFixture, fixtureGit, writeFixtureFile } from "../../../local-runtime/storage/model-store-yaml/test/fixtures/native-context/fixture";
 import { publishedSchemaIssues } from "../../../contracts/test/published-schemas";
 import { runCli } from "../src/main";
 

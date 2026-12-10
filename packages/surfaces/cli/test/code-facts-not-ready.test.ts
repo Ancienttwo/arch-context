@@ -18,7 +18,7 @@ import { initializeArchContextModel } from "@archcontext/local-runtime/model-sto
 import { ArchctxDaemon } from "@archcontext/local-runtime/runtime-daemon";
 import { runArchitectureDebtCommand } from "@archcontext/local-runtime/architecture-debt";
 import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-factories";
-import { incompleteCodeFactsFixture, indexCodeFactsFixture } from "../../../local-runtime/builtin-code-facts/test/real-index";
+import { incompleteCodeFactsFixture, indexCodeFactsFixture } from "../../../local-runtime/code-facts/builtin-code-facts/test/real-index";
 import { runCli } from "../src/main";
 
 interface StoreFactsOverride {

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { indexCodeFactsFixture } from "../../../local-runtime/builtin-code-facts/test/real-index";
+import { indexCodeFactsFixture } from "../../../local-runtime/code-facts/builtin-code-facts/test/real-index";
 import { execFileSync } from "node:child_process";
 import { type RmDirOptions, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync as nodeRmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

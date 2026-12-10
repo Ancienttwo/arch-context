@@ -12,7 +12,7 @@ import { publishedSchemaIssues } from "../../../contracts/test/published-schemas
 import * as builtinCodeFacts from "@archcontext/local-runtime/builtin-code-facts";
 import { defaultCodeFactsStorePath } from "@archcontext/local-runtime/code-facts-store";
 import * as gitAdapter from "@archcontext/local-runtime/git-adapter";
-import { indexCodeFactsFixture } from "../../../local-runtime/builtin-code-facts/test/real-index";
+import { indexCodeFactsFixture } from "../../../local-runtime/code-facts/builtin-code-facts/test/real-index";
 import { runArchitectureDebtDeltaCommand } from "../src/architecture-debt-delta";
 import { runCli } from "../src/main";
 

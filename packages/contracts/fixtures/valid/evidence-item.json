@@ -9,7 +9,7 @@
   "selector": {
     "kind": "relation",
     "id": "relation.module-api-imports-runtime",
-    "path": "packages/core/application/src/index.ts",
+    "path": "packages/core/changeset/application/src/index.ts",
     "startLine": 1,
     "endLine": 1
   },

@@ -164,7 +164,7 @@ test("state machine schema refuses characters that break statechart tables and c
   };
   const refusedPaths = (patch: Parameters<typeof build>[0]) => validateJsonSchema(schema, build(patch)).issues.map((issue) => issue.path);
 
-  expect(validateJsonSchema(schema, build({ symbol: "SqliteLocalStore.enqueueRuntimeAgentJob", path: "packages/local-runtime/local-store-sqlite/src/index.ts" })).valid).toBe(true);
+  expect(validateJsonSchema(schema, build({ symbol: "SqliteLocalStore.enqueueRuntimeAgentJob", path: "packages/local-runtime/storage/local-store-sqlite/src/index.ts" })).valid).toBe(true);
   for (const char of ["|", "`"]) {
     expect(refusedPaths({ tracking: `https://github.com/x/y/issues/1${char}` })).toEqual(["$.rules[1].finding.tracking"]);
     expect(refusedPaths({ symbol: `A${char}b` })).toEqual(["$.events[0].source.symbol"]);
@@ -1769,7 +1769,7 @@ describe("contract utilities", () => {
     const coreManifest = readJson("packages/core/package.json") as any;
     const runtimeManifest = readJson("packages/local-runtime/package.json") as any;
     const surfacesManifest = readJson("packages/surfaces/package.json") as any;
-    const staticCatalogManifest = readJson("packages/core/practice-catalog/assets/catalog.yaml") as any;
+    const staticCatalogManifest = readJson("packages/core/analysis/practice-catalog/assets/catalog.yaml") as any;
 
     expect(validateJsonSchema(schema as any, manifest as unknown as Json).valid).toBe(true);
     expect(manifest.product.version).toBe(ARCHCONTEXT_PRODUCT_VERSION);

@@ -3,8 +3,8 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { initializeArchContextModel } from "../../model-store-yaml/src/index";
-import { daemonControlPaths, runtimeStatePaths } from "../../runtime-state-paths/src/index";
+import { initializeArchContextModel } from "../../storage/model-store-yaml/src/index";
+import { daemonControlPaths, runtimeStatePaths } from "../../storage/runtime-state-paths/src/index";
 import {
   HostClient,
   SingletonHostServer,

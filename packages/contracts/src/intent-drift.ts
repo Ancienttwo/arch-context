@@ -15,6 +15,7 @@ import {
   StringEnum,
   Type,
   UniqueStringArray,
+  decodeWithSchema,
   type Static
 } from "./schema-kit";
 
@@ -249,4 +250,13 @@ export function contractDriftPacketIssues(packet: ContractDriftPacketV1): string
   for (const item of packet.blockers) checkFinding("blockers", item);
   for (const item of packet.advisories) checkFinding("advisories", item);
   return issues;
+}
+
+
+export function decodeIntentProfile(value: unknown): IntentProfileV1 {
+  return decodeWithSchema(IntentProfileV1Schema, value, "IntentProfileV1");
+}
+
+export function decodeContractDriftPacket(value: unknown): ContractDriftPacketV1 {
+  return decodeWithSchema(ContractDriftPacketV1Schema, value, "ContractDriftPacketV1", contractDriftPacketIssues);
 }

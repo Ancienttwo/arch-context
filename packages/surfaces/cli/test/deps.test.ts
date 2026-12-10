@@ -7,7 +7,7 @@ import { stableYaml, type CapabilityDependenciesV1, type JsonEnvelope } from "@a
 import { existsSync } from "node:fs";
 import { defaultCodeFactsStorePath } from "@archcontext/local-runtime/code-facts-store";
 import { runtimeStatePaths } from "@archcontext/local-runtime/local-store-sqlite";
-import { indexCodeFactsFixture } from "../../../local-runtime/builtin-code-facts/test/real-index";
+import { indexCodeFactsFixture } from "../../../local-runtime/code-facts/builtin-code-facts/test/real-index";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
 import { runCli } from "../src/main";
 import { publishedSchemaIssues } from "../../../contracts/test/published-schemas";

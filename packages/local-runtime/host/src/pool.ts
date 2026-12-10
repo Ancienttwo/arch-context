@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
-import type { CodeFactsBlobStore } from "../../code-facts-store/src/index";
-import type { ArchctxDaemon } from "../../runtime-daemon/src/index";
+import type { CodeFactsBlobStore } from "../../code-facts/code-facts-store/src/index";
+import type { ArchctxDaemon } from "../runtime-daemon/src/index";
 import {
   DEFAULT_MAX_OPEN_REPOS,
   type HostRequestScope,
@@ -36,9 +36,9 @@ export interface HostPoolOptions {
   maxOpenWorkspaces?: number;
 }
 
-type RuntimeDaemonModule = typeof import("../../runtime-daemon/src/index");
-type CodeFactsExtractorModule = typeof import("../../code-facts-extractor/src/index");
-type CodeFactsStoreModule = typeof import("../../code-facts-store/src/index");
+type RuntimeDaemonModule = typeof import("../runtime-daemon/src/index");
+type CodeFactsExtractorModule = typeof import("../../code-facts/code-facts-extractor/src/index");
+type CodeFactsStoreModule = typeof import("../../code-facts/code-facts-store/src/index");
 
 let runtimeDaemonModulePromise: Promise<RuntimeDaemonModule> | undefined;
 let codeFactsExtractorPromise: Promise<CodeFactsExtractorModule> | undefined;
@@ -47,7 +47,7 @@ let loadedCodeFactsStore: CodeFactsStoreModule | undefined;
 
 async function loadRuntimeDaemonModule(): Promise<RuntimeDaemonModule> {
   if (!runtimeDaemonModulePromise) {
-    runtimeDaemonModulePromise = import("../../runtime-daemon/src/index").catch((error) => {
+    runtimeDaemonModulePromise = import("../runtime-daemon/src/index").catch((error) => {
       runtimeDaemonModulePromise = undefined;
       throw error;
     });
@@ -57,7 +57,7 @@ async function loadRuntimeDaemonModule(): Promise<RuntimeDaemonModule> {
 
 async function loadCodeFactsExtractor(): Promise<CodeFactsExtractorModule> {
   if (!codeFactsExtractorPromise) {
-    codeFactsExtractorPromise = import("../../code-facts-extractor/src/index").catch((error) => {
+    codeFactsExtractorPromise = import("../../code-facts/code-facts-extractor/src/index").catch((error) => {
       codeFactsExtractorPromise = undefined;
       throw error;
     });
@@ -68,7 +68,7 @@ async function loadCodeFactsExtractor(): Promise<CodeFactsExtractorModule> {
 async function loadCodeFactsStore(): Promise<CodeFactsStoreModule> {
   if (loadedCodeFactsStore) return loadedCodeFactsStore;
   if (!codeFactsStorePromise) {
-    codeFactsStorePromise = import("../../code-facts-store/src/index")
+    codeFactsStorePromise = import("../../code-facts/code-facts-store/src/index")
       .then((mod) => {
         loadedCodeFactsStore = mod;
         return mod;

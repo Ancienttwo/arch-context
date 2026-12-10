@@ -9,7 +9,7 @@ import {
   architectureDocumentationProjectionProvenance,
   renderArchitectureDocumentationProjection,
   type NativeModel
-} from "../packages/core/projection-engine/src/index";
+} from "../packages/core/projection/src/index";
 import { stateMachineModelIssues, type StateMachineV1 } from "@archcontext/contracts";
 import { extractMermaidBlocks } from "./verify-architecture-mermaid.mjs";
 

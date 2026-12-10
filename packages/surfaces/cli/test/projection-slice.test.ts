@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ProjectionSliceV1 } from "@archcontext/contracts";
 import { publishedSchemaIssues } from "../../../contracts/test/published-schemas";
-import { indexCodeFactsFixture } from "../../../local-runtime/builtin-code-facts/test/real-index";
+import { indexCodeFactsFixture } from "../../../local-runtime/code-facts/builtin-code-facts/test/real-index";
 import { runCli } from "../src/main";
 
 let root: string;

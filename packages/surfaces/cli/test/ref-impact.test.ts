@@ -8,9 +8,9 @@ import { runRefImpactCommand } from "../src/ref-impact";
 import { runCli } from "../src/main";
 import { REF_IMPACT_BATCH_REQUEST_SCHEMA_VERSION, REF_IMPACT_LIMITS, failureIssues, type RefImpactV1 } from "@archcontext/contracts";
 import { publishedSchemaIssues } from "../../../contracts/test/published-schemas";
-import { createNativeFixture, commitFixture, fixtureGit, writeFixtureFile } from "../../../local-runtime/model-store-yaml/test/fixtures/native-context/fixture";
+import { createNativeFixture, commitFixture, fixtureGit, writeFixtureFile } from "../../../local-runtime/storage/model-store-yaml/test/fixtures/native-context/fixture";
 
-import { gitCommandsOutsideCodeFactsRead, gitSpy } from "../../../local-runtime/builtin-code-facts/test/git-spy";
+import { gitCommandsOutsideCodeFactsRead, gitSpy } from "../../../local-runtime/code-facts/builtin-code-facts/test/git-spy";
 
 test("impact batch matches paths-from in request order and fails closed on malformed input", async () => {
   const fixture = createNativeFixture();

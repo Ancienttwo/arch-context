@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { NATIVE_CONTEXT_LIMITS, NATIVE_CONTEXT_REASONS, NativeContextError, assertNativeContextLimit, isNativeContextPath, nativeAllowedNodeKinds, nativeContextErrorEnvelope, nativeContextModelIssues, type NativeContextModel, type NativeContextSchemas } from "../src/native-context";
 import type { Json } from "../src/schema";
-import { fixtureModel } from "../../local-runtime/model-store-yaml/test/fixtures/native-context/fixture";
+import { fixtureModel } from "../../local-runtime/storage/model-store-yaml/test/fixtures/native-context/fixture";
 import node from "../../../schemas/repo/architecture-node.schema.json";
 import relation from "../../../schemas/repo/architecture-relation.schema.json";
 import flow from "../../../schemas/repo/architecture-flow.schema.json";

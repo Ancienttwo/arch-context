@@ -7,4 +7,4 @@ parent: module.architecture-context.core
 summary: "Matches catalog practices to a task's code context and pressure and evaluates their enforcement checks."
 source:
   include:
-    - "packages/core/practice-engine/src/**"
+    - "packages/core/analysis/practice-engine/src/**"

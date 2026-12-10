@@ -382,7 +382,7 @@ const WORKSPACES: any[] = readWorkspaces();
 const ALL_WORKSPACES = WORKSPACES.map(workspace => workspace.name);
 const TRACKED = spawnSync("git", ["ls-files", "-z"], { encoding: "utf8" }).stdout.split("\0").filter(Boolean);
 const SHA = "a".repeat(40), BASE = "b".repeat(40);
-const PLATFORM_PATH = "packages/local-runtime/git-adapter/src/index.ts";
+const PLATFORM_PATH = "packages/local-runtime/storage/git-adapter/src/index.ts";
 
 /** The gate's `needs` for a plan whose selected jobs succeeded and whose other family jobs were skipped. */
 function needsFor(plan: any) {
@@ -404,17 +404,17 @@ test("each platform family is selected by a path it owns; shared-core and packag
   const families = (...paths: string[]) => selectImpact(SCOPE, WORKSPACES, paths).families;
   expect(families(PLATFORM_PATH)).toEqual(["platform"]);
   expect(families("scripts/packaged-cli-smoke.mjs")).toEqual(["node-compat"]);
-  expect(families("packages/core/changeset-engine/src/index.ts")).toEqual(["platform"]);
-  expect(families("packages/local-runtime/descriptor-write/src/index.ts")).toEqual(["platform", "linux-arm64"]);
+  expect(families("packages/core/changeset/changeset-engine/src/index.ts")).toEqual(["platform"]);
+  expect(families("packages/local-runtime/storage/descriptor-write/src/index.ts")).toEqual(["platform", "linux-arm64"]);
   // A shared-core path that no family owns selects no family; the Linux job covers it and every dependent.
   expect(selectImpact(SCOPE, WORKSPACES, ["packages/contracts/src/failure.ts"])).toEqual({ families: [], workspaces: ALL_WORKSPACES });
   // Workspace membership alone selects no family.
-  expect(selectImpact(SCOPE, WORKSPACES, ["packages/core/policy-engine/src/index.ts"])).toEqual({ families: [],
+  expect(selectImpact(SCOPE, WORKSPACES, ["packages/core/domain/policy-engine/src/index.ts"])).toEqual({ families: [],
     workspaces: ["archcontext", "@archcontext/core", "@archcontext/local-runtime", "@archcontext/surfaces"] });
   expect(selectImpact(SCOPE, WORKSPACES, ["docs/runbooks/verify-sharding.md", "README.md"])).toEqual({ families: [], workspaces: [] });
   for (const path of ["bun.lock", "package.json", "packages/core/package.json", ".github/workflows/verify.yml", "scripts/verify-ci.mjs",
-    "packages/surfaces/cli/package.json", "packages/core/policy-engine/bunfig.toml", "tsconfig.build.json", "packages/core/tsconfig.json",
-    "packages/local-runtime/runtime-daemon/tsconfig.test.json", "scripts/check-bun-version.mjs", "packages/surfaces/cli/bin/bun-darwin-sqlite.ts"]) {
+    "packages/surfaces/cli/package.json", "packages/core/domain/policy-engine/bunfig.toml", "tsconfig.build.json", "packages/core/tsconfig.json",
+    "packages/local-runtime/host/runtime-daemon/tsconfig.test.json", "scripts/check-bun-version.mjs", "packages/surfaces/cli/bin/bun-darwin-sqlite.ts"]) {
     expect(families(path)).toEqual(["platform", "node-compat", "linux-arm64"]);
   }
   // CLI test fixture manifests are workspace content, not manifests of this repository.
@@ -511,7 +511,7 @@ test("the impact and gate commands plan each event from its base and gate the sa
     mkdirSync(docs); mkdirSync(platform);
     mergeRepo(docs, ["docs/a.md"], ["docs/old.md", "docs/new.md"]);
     // Every workspace has a check in this fixture, so a release plan may select them all.
-    mergeRepo(platform, ["packages/local-runtime/runtime-daemon/src/projection-writer.ts", ...["contracts", "core", "local-runtime", "surfaces"].map(name => `packages/${name}/a.test.ts`), "scripts/a.test.ts"]);
+    mergeRepo(platform, ["packages/local-runtime/host/runtime-daemon/src/projection-writer.ts", ...["contracts", "core", "local-runtime", "surfaces"].map(name => `packages/${name}/a.test.ts`), "scripts/a.test.ts"]);
     const pr = (cwd: string) => ({ GITHUB_EVENT_NAME: "pull_request", GITHUB_REF: "refs/pull/7/merge", GITHUB_SHA: head(cwd), VERIFY_DISPATCH_SHA: "" });
     const docsPlan = run(docs, "impact", pr(docs)).outputs!;
     // Renames count both sides, as `--no-renames` lists them.
@@ -581,12 +581,12 @@ interface ReviewedStep { step: Record<string, any>; inputs?: string[]; scripts?:
 interface ReviewedScript { run: string; inputs?: string[]; scripts?: string[]; bunTest?: true }
 
 const PLATFORM_SUITES = [
-  "packages/core/changeset-engine", "packages/local-runtime/code-facts-store",
-  "packages/local-runtime/code-facts-extractor", "packages/local-runtime/builtin-code-facts",
-  "packages/local-runtime/descriptor-write", "packages/local-runtime/git-adapter", "packages/local-runtime/local-store-sqlite",
-  "packages/local-runtime/runtime-state-paths", "packages/local-runtime/model-store-yaml/test/native-context.test.ts",
-  "packages/local-runtime/runtime-daemon/test/egress-admission.test.ts",
-  "packages/local-runtime/runtime-daemon/test/projection-writer.test.ts"
+  "packages/core/changeset/changeset-engine", "packages/local-runtime/code-facts/code-facts-store",
+  "packages/local-runtime/code-facts/code-facts-extractor", "packages/local-runtime/code-facts/builtin-code-facts",
+  "packages/local-runtime/storage/descriptor-write", "packages/local-runtime/storage/git-adapter", "packages/local-runtime/storage/local-store-sqlite",
+  "packages/local-runtime/storage/runtime-state-paths", "packages/local-runtime/storage/model-store-yaml/test/native-context.test.ts",
+  "packages/local-runtime/host/runtime-daemon/test/egress-admission.test.ts",
+  "packages/local-runtime/host/runtime-daemon/test/projection-writer.test.ts"
 ];
 const NODE_COMPAT_SUITES = ["packages/surfaces/cli/test/bundle-entry.test.ts", "packages/contracts/test/publishability.test.ts"];
 const REVIEWED_SCRIPTS: Record<string, ReviewedScript> = {
@@ -608,7 +608,7 @@ const ipcUpload = (suffix: string): ReviewedStep => ({ step: { uses: "actions/up
 const ifFamily = (id: string) => `contains(fromJSON(needs.verify-plan.outputs.families), '${id}')`;
 const OS_TIMEOUT = "${{ matrix.os == 'windows-latest' && 60 || 20 }}";
 const RUNNER_GUARD = `node -e "if (process.platform !== 'linux' || process.arch !== 'arm64') process.exit(1)"`;
-const ARM64_TEST = "packages/local-runtime/descriptor-write/test/descriptor-write.test.ts";
+const ARM64_TEST = "packages/local-runtime/storage/descriptor-write/test/descriptor-write.test.ts";
 const REVIEWED_JOBS: Record<string, { header: Record<string, any>; steps: ReviewedStep[] }> = {
   "verify-platform": {
     header: { if: ifFamily("platform"), needs: "verify-plan", "runs-on": "${{ matrix.os }}", "timeout-minutes": OS_TIMEOUT,
