@@ -17,9 +17,9 @@ import { indexCodeFactsFixture } from "../../builtin-code-facts/test/real-index"
 import { MockCodeFactsProvider } from "@archcontext/local-runtime/test/builtin-code-facts-factories";
 import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-factories";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
+import { baselineImportNodeLimit } from "@archcontext/core/recommendation-engine";
 import { createStartedDaemon } from "../src/index";
 import { REPOSITORY_REFACTOR_REQUEST, refactorRequestId, repositoryRefactorRequest } from "../src/refactor-scan";
-import { baselineImportNodeLimit } from "../src/refactor-verify";
 import { publishedSchemaIssues } from "../../../contracts/test/published-schemas";
 
 const PREVIOUS_STATE_DIR = process.env.ARCHCONTEXT_STATE_DIR;

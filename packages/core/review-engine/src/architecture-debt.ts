@@ -6,6 +6,7 @@ import {
   type ArchitectureDebtReportV1,
   type ArchitectureFlowSelectorCheckV2,
   type CapabilityDependenciesV1,
+  type ContractDriftPacketV1,
   type DocsAnchorsReportV2,
   type Json,
   type PracticeEnforcementEvaluationV1,
@@ -41,6 +42,8 @@ export interface ArchitectureDebtEvidence {
    */
   stateMachines?: { machines: Pick<StateMachineCheckMachineV1, "id" | "capabilityId" | "rules" | "breaks" | "anchors">[] };
   practices?: PracticeEnforcementEvaluationV1;
+  /** Optional incremental contract drift packet when intent profiles are active. */
+  contractDrift?: ContractDriftPacketV1;
   /** Producer failures name why a measurement is unavailable; never replace it with empty data. */
   unavailable?: Partial<Record<ArchitectureDebtCheckV1["check"], string[]>>;
   /** Node ids in the selected capabilities; used only to restrict an already-measured report. */
@@ -163,7 +166,8 @@ export function evaluateArchitectureDebt(input: ArchitectureDebtEvidence): Archi
   const report: Omit<ArchitectureDebtReportV1, "digest"> = { schemaVersion: ARCHITECTURE_DEBT_SCHEMA_VERSION, scope,
     coverage: checks.every(entry => entry.coverage === "complete") ? "complete" : checks.every(entry => entry.coverage === "unknown") ? "unknown" : "partial",
     coverageReasonCodes: unique(checks.flatMap(entry => entry.reasonCodes.map(reason => `${entry.check}:${reason}`))), checks, items: sortedItems,
-    actionsRequired: unique(sortedItems.map(item => item.action)) };
+    actionsRequired: unique(sortedItems.map(item => item.action)),
+    ...(input.contractDrift === undefined ? {} : { contractDrift: input.contractDrift }) };
   return { ...report, digest: digestJson(report as unknown as Json) };
 }
 

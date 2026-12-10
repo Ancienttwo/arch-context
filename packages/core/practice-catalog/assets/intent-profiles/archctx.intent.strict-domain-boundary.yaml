@@ -1,0 +1,58 @@
+schemaVersion: "archcontext.intent-profile/v1"
+id: "archctx.intent.strict-domain-boundary"
+title: "Strict Domain Boundary"
+description: "Enforce downward-only layer dependencies and forbid cross-capability imports into internal source modules."
+sourceKind: "builtin"
+appliesTo:
+  nodeKinds:
+    - "capability"
+    - "component"
+    - "domain"
+  layers:
+    - "surfaces"
+    - "cli"
+    - "application"
+    - "effects"
+    - "local-runtime"
+    - "core"
+    - "domain"
+    - "contracts"
+  pathGlobs:
+    - "src/**"
+    - "packages/**"
+invariants:
+  - id: "inv.strict-domain-boundary.layer-direction"
+    kind: "layer_direction"
+    severity: "error"
+    title: "Enforce declared downward layer direction"
+    description: "Modules in lower layers must not import modules in higher layers declared by manifest model.layers."
+  - id: "inv.strict-domain-boundary.forbid-cross-capability-internal"
+    kind: "forbid_cross_capability_internal_import"
+    severity: "error"
+    title: "Forbid cross-capability internal imports"
+    description: "Cross-capability imports must enter via declared entrypoints or public capability roots, never internal modules."
+remediationTemplates:
+  agent:
+    directive: "Remove the reverse-layer or internal cross-capability import and depend on a lower layer or the target capability's declared entrypoint."
+    verificationCommand: "archctx checkpoint --changed-path <file> --json"
+  human:
+    summary: "Source import crosses a layer boundary upward or reaches into another capability's internal files."
+    rationale: "Keeping dependencies strictly downward and behind declared entrypoints prevents domain leakage and dependency cycles."
+    tradeOff: "Requires routing cross-boundary interactions through declared entrypoints or inverted port abstractions."
+  byInvariant:
+    layer_direction:
+      agent:
+        directive: "Eliminate the upward layer dependency or invert control through a lower-layer interface."
+        verificationCommand: "archctx checkpoint --changed-path <file> --json"
+      human:
+        summary: "Lower architectural layer depends on a higher layer."
+        rationale: "Strict downward layering preserves deterministic build order and domain testability."
+        tradeOff: "Requires defining an interface in the lower layer implemented by the upper layer."
+    forbid_cross_capability_internal_import:
+      agent:
+        directive: "Replace the internal import with the target capability's declared entrypoint."
+        verificationCommand: "archctx check --changed <file> --json"
+      human:
+        summary: "Import reaches directly into another capability's internal implementation file."
+        rationale: "Encapsulating internal modules behind entrypoints allows independent refactoring without breaking peers."
+        tradeOff: "Requires exposing needed contracts through the capability's declared entrypoint."

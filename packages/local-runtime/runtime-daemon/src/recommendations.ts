@@ -2,16 +2,13 @@ import { publicFailureEnvelope, publicOperationErrorEnvelope, publicOperationFai
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { findRepositoryRoot, readTrackedSourceFiles } from "@archcontext/local-runtime/git-adapter";
-import { verifyBuiltinSymbolKillList } from "@archcontext/local-runtime/builtin-code-facts";
 import { runtimeStatePaths, type RuntimeLocalStore } from "@archcontext/local-runtime/local-store-sqlite";
 import { loadNativeModelFromArchContext } from "@archcontext/core/projection-engine";
 import {
-  architectureLedgerPayload,
   architectureLedgerStateDigest,
   replayArchitectureLedgerEvidenceState,
   replayArchitectureLedgerEvents,
   validateArchitectureLedgerEvent,
-  type ArchitectureLedgerAppendInput,
   type ArchitectureLedgerAppendResult,
   type ArchitectureLedgerScope,
   type RecommendationLedgerRecordV1
@@ -19,10 +16,22 @@ import {
 import {
   RECOMMENDATION_SCHEDULER_ENGINE_VERSION,
   aggregateRecommendationLifecycleMetrics,
-  createRecommendationFeedback,
-  recommendationLifecycleLedgerPayload,
-  refactorRecommendationId,
-  transitionRecommendationLifecycle,
+  baselineImportNodeLimit,
+  baselineSnapshotForRecommendation,
+  evaluateRefactorResolveGate,
+  evidenceItemsFor,
+  findCurrentGenerationForLedgerAudit,
+  findResolutionEvidence,
+  latestRecommendationById,
+  latestRecommendationsById,
+  movedWorktreeIdentityFields,
+  planRecommendationLifecycleEvent,
+  recommendationActorKind,
+  recommendationArtifactsFromEvents,
+  recordedBaselineSnapshotDigest,
+  refactorVerifyIngressIssues,
+  resolutionEvidenceForRecommendation,
+  runRefactorVerify,
   type RecommendationFeedbackAction
 } from "@archcontext/core/recommendation-engine";
 import {
@@ -31,7 +40,6 @@ import {
   RefactorAssessmentRegistry,
   RefactorRunTooLargeError,
   buildRefactorRecordEvent,
-  latestRecommendationsById,
   refactorClassifierRulesetDigest,
   refactorRunTooLargeMessage,
   refactorProposalAuthorPairIssues,
@@ -53,21 +61,12 @@ import {
   refactorStatusView,
   type RefactorDecisionSetV1
 } from "./refactor-decisions";
-import {
-  baselineImportNodeLimit,
-  baselineSnapshotForRecommendation,
-  findResolutionEvidence,
-  refactorVerifyIngressIssues,
-  resolutionEvidenceForRecommendation,
-  runRefactorVerify,
-  type RuntimeRefactorVerifyInput
-} from "./refactor-verify";
+import { verifySymbolKillListForTree } from "./refactor-verify-v2";
 import {
   architectureEventHash,
   digestJson,
   okEnvelope,
   type ArchContextErrorCode,
-  type ArchitectureActorKind,
   type ArchitectureEventV1,
   type ArchitectureWorktreeIdentityV1,
   type EvidenceBindingV1,
@@ -77,8 +76,7 @@ import {
   type JsonEnvelope,
   type ModuleStatisticsSnapshotV1,
   type RecommendationV2,
-  type RecommendationFeedbackV1,
-  type RecommendationRunV1
+  type RecommendationFeedbackV1
 } from "@archcontext/contracts";
 import {
   RECOMMENDATION_STATUSES,
@@ -101,7 +99,12 @@ import {
   type RefactorResolutionEvidenceV1,
   type StructuralObservationPayloadV1
 } from "@archcontext/contracts";
-import type { RuntimeRecommendationInput, RuntimeRefactorScanInput, RuntimeRefactorRecordInput } from "./runtime-types";
+import type {
+  RuntimeRecommendationInput,
+  RuntimeRefactorRecordInput,
+  RuntimeRefactorScanInput,
+  RuntimeRefactorVerifyInput
+} from "./runtime-types";
 export type { RuntimeRecommendationInput, RuntimeRefactorScanInput, RuntimeRefactorRecordInput } from "./runtime-types";
 
 const REFACTOR_ASSESSMENTS_CACHE_NAMESPACE = "refactor_assessments";
@@ -273,7 +276,7 @@ export class RecommendationsService {
         // appended event, and resolving is a claim about the tree that is here now.
         const liveScope = await this.context.architectureLedgerGitScope(repositoryRoot);
         gatedWorktree = liveScope.worktree;
-        const gate = refactorResolveGate(current, input.evidenceDigest, replay.evidenceState, liveScope.worktree);
+        const gate = evaluateRefactorResolveGate(current, input.evidenceDigest, replay.evidenceState, liveScope.worktree);
         if (gate) return publicFailureEnvelope(`recommendations.${command}`, gate.code, gate.reasonCode!, gate.details ?? {});
       }
       const decision = this.lifecycleDecision({ scope, graphDigest: replay.graphDigest, current, command, input, now });
@@ -725,82 +728,28 @@ export class RecommendationsService {
   }): { next: RecommendationLedgerRecordV1; feedback: RecommendationFeedbackV1; event: ArchitectureEventV1 } | { error: JsonEnvelope } {
     const { scope, graphDigest, current, command, now } = input;
     const request = input.input;
-    let next: RecommendationLedgerRecordV1;
-    try {
-      next = transitionRecommendationLifecycle(current, {
-        action: command,
-        now,
-        actor: request.actor ?? "developer",
-        reason: request.reason
-      });
-    } catch (error) {
-      return {
-        error: publicOperationErrorEnvelope(`recommendations.${command}`, error)
-      };
-    }
-    if (next.status === current.status && !input.allowSameStatus) {
-      return {
-        error: publicFailureEnvelope(`recommendations.${command}`, "AC_PRECONDITION_FAILED", "recommendation-decision-invalid", {})
-      };
-    }
-    const feedback = createRecommendationFeedback({
-      repository: scope.repository,
-      worktree: scope.worktree,
-      previous: current,
-      next,
-      action: command,
+    const planned = planRecommendationLifecycleEvent({
+      scope,
+      graphDigest,
+      current,
+      command,
+      actor: request.actor,
+      actorKind: request.actorKind,
+      source: request.source,
+      reason: request.reason,
+      agentJobId: request.agentJobId,
       now,
-      actorId: request.actor ?? "developer",
-      actorKind: recommendationActorKind(request),
-      source: request.source ?? "cli",
-      reason: request.reason!.trim(),
-      ...(request.agentJobId ? { agentJobId: request.agentJobId } : {})
+      allowSameStatus: input.allowSameStatus
     });
-    const inputDigest = digestJson({
-      schemaVersion: "archcontext.recommendation-lifecycle-event-input/v1",
-      recommendationId: current.recommendationId,
-      runId: current.runId,
-      action: command,
-      previousStatus: current.status,
-      nextStatus: next.status,
-      feedbackId: feedback.feedbackId,
-      graphDigest
-    } as unknown as Json);
-    const event: ArchitectureEventV1 = {
-      schemaVersion: "archcontext.architecture-event/v1",
-      eventId: `architecture_event.recommendation_lifecycle.${this.context.shortDigest(inputDigest)}`,
-      eventType: "architecture.recommendation.lifecycle",
-      payloadVersion: "archcontext.recommendation-feedback/v1",
-      repository: scope.repository,
-      worktree: scope.worktree,
-      baseDigest: graphDigest,
-      resultingDigest: graphDigest,
-      headSha: scope.worktree.headSha,
-      actor: { kind: feedback.actor.kind, id: feedback.actor.id },
-      source: "manual",
-      timestamp: now,
-      idempotencyKey: `architecture-ledger-recommendation-lifecycle:${feedback.feedbackId}:${current.status}:${next.status}`,
-      provenance: {
-        producer: "runtime-daemon",
-        command: `archctx recommendations ${command}`,
-        inputDigest
-      },
-      payload: {
-        ...recommendationLifecycleLedgerPayload({ recommendation: next, feedback }),
-        title: `Recommendation ${command}`,
-        summary: `Recommendation ${current.recommendationId} transitioned from ${current.status} to ${next.status}.`,
-        recommendationLifecycle: {
-          schemaVersion: "archcontext.recommendation-lifecycle-transition/v1",
-          recommendationId: current.recommendationId,
-          runId: current.runId,
-          action: command,
-          previousStatus: current.status,
-          nextStatus: next.status,
-          feedbackId: feedback.feedbackId
-        }
-      } as unknown as Json
-    };
-    return { next, feedback, event };
+    if (!planned.ok) {
+      if (planned.kind === "same-status") {
+        return {
+          error: publicFailureEnvelope(`recommendations.${command}`, "AC_PRECONDITION_FAILED", "recommendation-decision-invalid", {})
+        };
+      }
+      return { error: publicOperationErrorEnvelope(`recommendations.${command}`, planned.error) };
+    }
+    return { next: planned.next, feedback: planned.feedback, event: planned.event };
   }
 
   private async replayEvents(scope: ArchitectureLedgerScope): Promise<CachedRefactorReplay> {
@@ -1233,15 +1182,13 @@ export class RecommendationsService {
       const symbolTargets = recommendation.category === "refactor_proposal"
         ? recommendation.payload.killList.filter((entry) => entry.kind === "symbol").map((entry) => entry.selectorId)
         : [];
-      const codeFactsReady = scan.snapshot.codeFacts.coverage !== "unknown" &&
-        scan.snapshot.codeFacts.indexedWorktreeDigest === scan.snapshot.worktree.worktreeDigest;
-      const symbolChecks = symbolTargets.length > 0
-        ? verifyBuiltinSymbolKillList(repositoryRoot, symbolTargets, {
-                codeFactsReady,
-                trackedFiles: new Set(afterTrackedFiles.map((file) => file.path))
-              })
-        : [];
-      const afterSymbolKillList = new Map(symbolChecks.map((check) => [check.target, check] as const));
+      const afterSymbolKillList = verifySymbolKillListForTree({
+        root: repositoryRoot,
+        symbolTargets,
+        snapshot: scan.snapshot,
+        trackedFiles: new Set(afterTrackedFiles.map((file) => file.path)),
+        sourceFiles: new Set(sourceFiles)
+      });
       let plan: ReturnType<typeof runRefactorVerify>;
       try {
         plan = runRefactorVerify({
@@ -1512,51 +1459,6 @@ function decodeRuntimeExecutionEvidenceRefs(value: unknown): RefactorExecutionEv
   });
 }
 
-/**
- * The two fields `refactor record` binds a measurement to. A scan reads HEAD blobs, workspace
- * manifests and the code index after it captures the identity, and a record replays the ledger
- * after it validates one, so both have a window in which the tree can move underneath them.
- */
-function movedWorktreeIdentityFields(
-  captured: { headSha: string; worktreeDigest: string },
-  live: { headSha: string; worktreeDigest: string }
-): string[] {
-  const moved: string[] = [];
-  if (captured.headSha !== live.headSha) moved.push("headSha");
-  if (captured.worktreeDigest !== live.worktreeDigest) moved.push("worktreeDigest");
-  return moved;
-}
-
-export function recommendationArtifactsFromEvents(events: readonly ArchitectureEventV1[]): {
-  recommendationRuns: RecommendationRunV1[];
-  recommendations: RecommendationLedgerRecordV1[];
-  feedback: RecommendationFeedbackV1[];
-} {
-  const recommendationRuns: RecommendationRunV1[] = [];
-  const recommendations: RecommendationLedgerRecordV1[] = [];
-  const feedback: RecommendationFeedbackV1[] = [];
-  for (const event of events) {
-    const payload = architectureLedgerPayload(event);
-    recommendationRuns.push(...(payload.recommendationRuns ?? []) as unknown as RecommendationRunV1[]);
-    recommendations.push(...(payload.recommendations ?? []) as unknown as RecommendationLedgerRecordV1[]);
-    feedback.push(...(payload.feedback ?? []) as unknown as RecommendationFeedbackV1[]);
-  }
-  return { recommendationRuns, recommendations, feedback };
-}
-
-/**
- * The latest record for one id. `recommendations` arrive in ledger event order, and an equal
- * `updatedAt` resolves to the later event — the order the SQLite projection upserts in and the
- * order `aggregateRecommendationLifecycleMetrics` reads. A scan-candidate decision appends the
- * record and its decision under one clock, and the decision is the later event.
- */
-function latestRecommendationById(
-  recommendations: readonly RecommendationLedgerRecordV1[],
-  recommendationId: string
-): RecommendationLedgerRecordV1 | undefined {
-  return latestRecommendationsById(recommendations.filter((recommendation) => recommendation.recommendationId === recommendationId))[0];
-}
-
 function registeredAssessment(result: RefactorScanResultV1, worktree: ArchitectureWorktreeIdentityV1): RegisteredRefactorAssessmentV1 {
   return {
     snapshot: result.snapshot,
@@ -1572,22 +1474,12 @@ function recommendationSnapshotChanged(command: RecommendationFeedbackAction, re
   return publicFailureEnvelope(`recommendations.${command}`, "AC_REFACTOR_STALE", "recommendation-snapshot-changed", {recommendationId, changedFields});
 }
 
-/**
- * Typed not-found for a decision. `AC_REFACTOR_STALE` rather than `AC_SCHEMA_INVALID`: the id is
- * well-formed, it just names neither a recorded recommendation nor a candidate of the scan at the
- * current tree, and the action that fixes it is a fresh `refactor scan`, not a model repair.
- */
 function recommendationNotFound(
   command: RecommendationFeedbackAction | "show",
   recommendationId: string,
   searched: "recorded" | "recorded-or-scanned"
 ): JsonEnvelope {
   return publicFailureEnvelope(`recommendations.${command}`, "AC_REFACTOR_STALE", "recommendation-not-found", {recommendationId, searched});
-}
-
-function evidenceItemsFor(items: readonly EvidenceItemV2[], bindings: readonly EvidenceBindingV1[]): EvidenceItemV2[] {
-  const evidenceIds = new Set(bindings.map((binding) => binding.evidenceId));
-  return items.filter((item) => evidenceIds.has(item.evidenceId)).sort((left, right) => left.evidenceId.localeCompare(right.evidenceId));
 }
 
 function recommendationShowEnvelope(input: {
@@ -1706,17 +1598,12 @@ function ledgerAuditDecisionRefused(
   recommendations: readonly RecommendationLedgerRecordV1[],
   decisions: RefactorDecisionSetV1
 ): JsonEnvelope {
-  let head = record.recommendationId;
-  let headIsAudit = true;
-  for (;;) {
-    const successor = refactorRecommendationId(record.fingerprint, head);
-    const recorded = latestRecommendationById(recommendations, successor);
-    if (!recorded && !decisions.byId.has(successor)) break;
-    head = successor;
-    headIsAudit = recorded !== undefined && refactorStatusView(recorded, decisions).authority === "ledger-audit";
-  }
-  const currentRecommendationId = headIsAudit ? refactorRecommendationId(record.fingerprint, head) : head;
-  const currentRecorded = !headIsAudit && latestRecommendationById(recommendations, currentRecommendationId) !== undefined;
+  const { currentRecommendationId, currentRecorded } = findCurrentGenerationForLedgerAudit(
+    record,
+    recommendations,
+    (id) => decisions.byId.has(id),
+    (recorded) => refactorStatusView(recorded, decisions).authority === "ledger-audit"
+  );
   return publicFailureEnvelope(surface, "AC_REFACTOR_STALE", "ledger-audit-generation", {currentRecommendationId, currentRecorded});
 }
 
@@ -1766,100 +1653,8 @@ function refactorScanErrorEnvelope(surface: string, error: unknown): JsonEnvelop
   return publicOperationErrorEnvelope(surface, error);
 }
 
-/**
- * The only door from a non-practice recommendation to `resolved`: a `refactor verify` verdict that
- * names this record, was measured at the *tree* being resolved against, and says `resolved`.
- *
- * Both halves of the identity are checked. HEAD drift is refused because a verdict measured at an
- * earlier commit describes a tree that no longer exists. Worktree drift is refused for the case
- * HEAD alone cannot see: uncommitted edits re-introduce the very cycle the verdict says is gone,
- * at the same commit, and a HEAD-only gate would resolve the record against a tree nobody
- * measured. The cost is a re-verify after any edit, which is the correct trade for a fail-closed
- * completion gate. `practice` recommendations keep their pre-RF4 behaviour: they carry no
- * measurable outcome and pass straight through.
- */
-function refactorResolveGate(
-  recommendation: RecommendationLedgerRecordV1,
-  evidenceDigest: string | undefined,
-  evidenceState: EvidenceStateAtCursorV1,
-  worktree: { headSha: string; worktreeDigest: string }
-): {
-  code: "AC_PRECONDITION_FAILED" | "AC_REFACTOR_EVIDENCE_REQUIRED" | "AC_REFACTOR_STALE";
-  message: string;
-  reasonCode?: string;
-  details?: Record<string, Json>;
-} | undefined {
-  if (recommendation.schemaVersion !== RECOMMENDATION_V3_SCHEMA_VERSION) {
-    return {
-      code: "AC_PRECONDITION_FAILED",
-      message: `recommendation ${recommendation.recommendationId} is still ${recommendation.schemaVersion}; run archctx ledger migrate --recommendation-v3 --write before resolving`,
-      reasonCode: "recommendation-v2-not-migrated",
-      details: {recommendationId: recommendation.recommendationId}
-    };
-  }
-  if (recommendation.category === "practice") return undefined;
-  if (!evidenceDigest) {
-    return {
-      code: "AC_REFACTOR_EVIDENCE_REQUIRED",
-      message: `recommendations resolve on category ${recommendation.category} requires --evidence-digest`,
-      reasonCode: "evidence-digest-missing",
-      details: {recommendationId: recommendation.recommendationId}
-    };
-  }
-  const evidence = findResolutionEvidence(evidenceState, evidenceDigest);
-  if (!evidence || evidence.recommendationId !== recommendation.recommendationId) {
-    return {
-      code: "AC_REFACTOR_EVIDENCE_REQUIRED",
-      message: `no refactor resolution evidence ${evidenceDigest} is recorded for ${recommendation.recommendationId}; run archctx refactor verify`,
-      reasonCode: "evidence-unknown",
-      details: {recommendationId: recommendation.recommendationId, evidenceDigest}
-    };
-  }
-  if (evidence.verifiedHeadSha !== worktree.headSha) {
-    return {
-      code: "AC_REFACTOR_STALE",
-      message: `refactor resolution evidence ${evidenceDigest} was verified at ${evidence.verifiedHeadSha}, current HEAD is ${worktree.headSha}; run archctx refactor verify again`,
-      reasonCode: "evidence-head-drift",
-      details: {recommendationId: recommendation.recommendationId, evidenceDigest, expectedHeadSha: evidence.verifiedHeadSha, actualHeadSha: worktree.headSha}
-    };
-  }
-  if (evidence.verifiedWorktreeDigest !== worktree.worktreeDigest) {
-    return {
-      code: "AC_REFACTOR_STALE",
-      message: `refactor resolution evidence ${evidenceDigest} was verified over worktree ${evidence.verifiedWorktreeDigest}, current worktree is ${worktree.worktreeDigest}; run archctx refactor verify again`,
-      reasonCode: "evidence-worktree-drift",
-      details: {recommendationId: recommendation.recommendationId, evidenceDigest, expectedWorktreeDigest: evidence.verifiedWorktreeDigest, actualWorktreeDigest: worktree.worktreeDigest}
-    };
-  }
-  if (evidence.disposition !== "resolved") {
-    return {
-      code: "AC_REFACTOR_EVIDENCE_REQUIRED",
-      message: `refactor resolution evidence ${evidenceDigest} reports ${evidence.disposition}, not resolved`,
-      reasonCode: "evidence-not-resolved",
-      details: {recommendationId: recommendation.recommendationId, evidenceDigest, disposition: evidence.disposition}
-    };
-  }
-  return undefined;
-}
-
-/** The baseline a record names. Both non-practice payloads carry it; `practice` never reaches here. */
-function recordedBaselineSnapshotDigest(recommendation: RecommendationV3): string {
-  return recommendation.category === "refactor_proposal"
-    ? (recommendation.payload as RefactorProposalPayloadV1).baselineSnapshotDigest
-    : (recommendation.payload as StructuralObservationPayloadV1).baselineSnapshotDigest;
-}
-
 function isRecommendationLifecycleCliAction(command: string): command is RecommendationFeedbackAction {
   return ["acknowledge", "accept", "reject", "defer", "waive", "resolve"].includes(command);
-}
-
-function recommendationActorKind(input: RuntimeRecommendationInput): ArchitectureActorKind {
-  if (input.actorKind) return input.actorKind;
-  if (input.source === "mcp") return "mcp";
-  if (input.source === "daemon") return "daemon";
-  if (input.source === "system") return "system";
-  if (input.source === "subagent") return "subagent";
-  return "cli";
 }
 
 function serializeRegisteredRefactorAssessment(entry: RegisteredRefactorAssessmentV1): SerializedRegisteredRefactorAssessmentV1 {

@@ -20,9 +20,11 @@ import {
   resolveArchitectureOwnersForPaths,
   type ResolveArchitectureOwnerResult
 } from "@archcontext/core/architecture-domain";
+import { compileIntentProfiles, hasIntentConfiguration } from "@archcontext/core/practice-catalog";
 import { exportMermaidModel, loadNativeModelFromArchContext } from "@archcontext/core/projection-engine";
-import { GitVisibleFilesUnavailableError } from "@archcontext/local-runtime/git-adapter";
+import { GitVisibleFilesUnavailableError, findRepositoryRoot } from "@archcontext/local-runtime/git-adapter";
 import {
+  readIncrementalContractDrift,
   runBuiltinIndexSeed,
   runSyncCheckCommand,
   type RuntimeDaemonClient
@@ -91,12 +93,28 @@ export async function runContextCommand(args: string[], cwd: string, runtime: ()
     }
     const nodes = model.nodes.filter((node) => touchedIds.has(node.id)) as unknown as Record<string, Json>[];
     const relations = model.relations.filter((rel) => touchedIds.has(rel.source) || touchedIds.has(rel.target)) as unknown as Record<string, Json>[];
+    const intentConfigRoot = (() => {
+      try {
+        return findRepositoryRoot(cwd);
+      } catch {
+        return cwd;
+      }
+    })();
+    const intentActive = hasIntentConfiguration(intentConfigRoot);
+    const compiledIntents = intentActive ? compileIntentProfiles(intentConfigRoot) : undefined;
+    const contractDrift = compiledIntents && compiledIntents.activeProfiles.length > 0
+      ? readIncrementalContractDrift(intentConfigRoot, { changedPaths: paths, model, compiledIntents })
+      : undefined;
     const payload: PathContextOutputV1 = {
       schemaVersion: PATH_CONTEXT_SCHEMA_VERSION,
       paths,
       owners,
       nodes,
-      relations
+      relations,
+      ...(compiledIntents && compiledIntents.activeProfiles.length > 0
+        ? { intentProfiles: compiledIntents.activeProfiles }
+        : {}),
+      ...(contractDrift === undefined ? {} : { contractDrift })
     };
     return okEnvelope("context", payload as unknown as Json);
   }

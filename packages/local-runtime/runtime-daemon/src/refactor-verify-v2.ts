@@ -6,6 +6,7 @@ import {
   REFACTOR_VERIFY_V2_SCHEMA_VERSION,
   digestJson,
   isCanonicalRepoRelativePosixPath,
+  outcomeSatisfied,
   parseRefactorKillListSymbolTarget,
   type Json,
   type ModuleStatisticsSnapshotV1,
@@ -17,9 +18,9 @@ import {
 } from "@archcontext/contracts";
 import { ancestorChain, bindRepository, type NativeNode } from "@archcontext/core/architecture-domain";
 import { resolveOwnership } from "@archcontext/core/module-statistics";
-import { deriveObservationOutcomes, readSnapshotMetric, type RefactorResolutionMetric } from "@archcontext/core/refactor-assessment";
+import { deriveObservationOutcomes, readSnapshotMetric, type RefactorResolutionMetric, type SymbolKillListResolutionFactV1 } from "@archcontext/core/refactor-assessment";
 import { verifyBuiltinSymbolKillList } from "@archcontext/local-runtime/builtin-code-facts";
-import { listGitVisibleFiles, localGitEnv, readCurrentBranch, readGitBlobTree, readHeadSha, resolveNativeGitSnapshot } from "@archcontext/local-runtime/git-adapter";
+import { listGitVisibleFiles, localGitEnv, readCurrentBranch, readHeadSha, readGitBlobTree, resolveNativeGitSnapshot } from "@archcontext/local-runtime/git-adapter";
 import { runtimeStatePaths } from "@archcontext/local-runtime/local-store-sqlite";
 import { readRefactorDecisionSet } from "./refactor-decisions";
 import { measureRefactorSnapshot, refactorWorktreeDigests } from "./refactor-scan";
@@ -64,14 +65,66 @@ export function pureGitScope(root: string, scope: RefactorScopeV1 = { kind: "rep
   };
 }
 
-function outcomeSatisfied(outcome: RefactorTargetOutcomeV1, observed: number | null): boolean {
-  switch (outcome.operator) {
-    case "absent": return observed === null || observed === 0;
-    case "present": return observed !== null && observed !== 0;
-    case "equals": return observed !== null && outcome.value !== null && observed === outcome.value;
-    case "greater_than": return observed !== null && outcome.value !== null && observed > outcome.value;
-    case "less_than": return observed !== null && outcome.value !== null && observed < outcome.value;
+/** Shared symbol kill-list verifier converging v1 and v2 refactor verification on one code-facts path. */
+export function verifySymbolKillListForTree(input: {
+  root: string;
+  symbolTargets: readonly string[];
+  snapshot: ModuleStatisticsSnapshotV1;
+  trackedFiles: ReadonlySet<string>;
+  sourceFiles?: ReadonlySet<string>;
+  baselineHeadSha?: string;
+}): Map<string, SymbolKillListResolutionFactV1> {
+  if (input.symbolTargets.length === 0) return new Map();
+  const caseInsensitive = isGitCaseInsensitive(input.root);
+  const sourceFilesSet = input.sourceFiles ?? input.trackedFiles;
+  const presentLower = new Set<string>([...input.trackedFiles, ...sourceFilesSet].map((filePath) => filePath.toLowerCase()));
+  const caseAliasedUnknownPaths = new Set<string>();
+  if (!caseInsensitive) {
+    let baselineTrackedSet: Set<string> | null | undefined;
+    const getBaseline = (): Set<string> | null => {
+      if (baselineTrackedSet !== undefined) return baselineTrackedSet;
+      if (!input.baselineHeadSha) {
+        baselineTrackedSet = null;
+        return null;
+      }
+      try {
+        const { treeOid } = resolveNativeGitSnapshot(input.root, input.baselineHeadSha);
+        baselineTrackedSet = new Set(
+          readGitBlobTree(input.root, treeOid, { trees: false, sizes: false })
+            .filter((entry) => entry.type === "blob")
+            .map((entry) => entry.path)
+        );
+      } catch {
+        baselineTrackedSet = null;
+      }
+      return baselineTrackedSet;
+    };
+    for (const symTarget of input.symbolTargets) {
+      const parsed = parseRefactorKillListSymbolTarget(symTarget);
+      if (!parsed) continue;
+      if (
+        !input.trackedFiles.has(parsed.path) &&
+        !sourceFilesSet.has(parsed.path) &&
+        presentLower.has(parsed.path.toLowerCase())
+      ) {
+        const baseline = getBaseline();
+        if (baseline === null || !baseline.has(parsed.path)) {
+          caseAliasedUnknownPaths.add(parsed.path);
+        }
+      }
+    }
   }
+  const codeFactsReady =
+    input.snapshot.codeFacts.coverage !== "unknown" &&
+    input.snapshot.codeFacts.indexedWorktreeDigest === input.snapshot.worktree.worktreeDigest;
+  return new Map(
+    verifyBuiltinSymbolKillList(input.root, [...input.symbolTargets], {
+      codeFactsReady,
+      trackedFiles: input.trackedFiles,
+      caseInsensitive,
+      ...(caseAliasedUnknownPaths.size > 0 ? { caseAliasedUnknownPaths } : {})
+    }).map((entry) => [entry.target, entry] as const)
+  );
 }
 
 function baselineMetricValue(decision: RefactorDecisionV1, metric: string): number | null {
@@ -253,35 +306,14 @@ export function runVerifyV2(root: string, recommendationId: string, options: { i
   };
   const killList = decision.killList ?? [];
   const symbolTargets = killList.filter((entry) => entry.kind === "symbol").map((entry) => entry.target);
-  const caseAliasedUnknownPaths = new Set<string>();
-  if (!caseInsensitive) {
-    for (const symTarget of symbolTargets) {
-      const parsed = parseRefactorKillListSymbolTarget(symTarget);
-      if (!parsed) continue;
-      if (
-        !trackedSet.has(parsed.path) &&
-        !sourceFilesSet.has(parsed.path) &&
-        presentLower.has(parsed.path.toLowerCase())
-      ) {
-        const baseline = getBaselineTrackedSet();
-        if (baseline === null || !baseline.has(parsed.path)) {
-          caseAliasedUnknownPaths.add(parsed.path);
-        }
-      }
-    }
-  }
-  const codeFactsReady =
-    snapshot.codeFacts.coverage !== "unknown" &&
-    snapshot.codeFacts.indexedWorktreeDigest === snapshot.worktree.worktreeDigest;
-  const symbolResults = new Map(
-    verifyBuiltinSymbolKillList(root, symbolTargets, {
-          codeFactsReady,
-          trackedFiles: trackedSet,
-          caseInsensitive,
-          ...(caseAliasedUnknownPaths.size > 0 ? { caseAliasedUnknownPaths } : {})
-        })
-      .map((entry) => [entry.target, entry])
-  );
+  const symbolResults = verifySymbolKillListForTree({
+    root,
+    symbolTargets,
+    snapshot,
+    trackedFiles: trackedSet,
+    sourceFiles: sourceFilesSet,
+    baselineHeadSha: decision.provenance.headSha
+  });
 
   const killListChecks: RefactorVerifyV2["killListChecks"] = killList.map((entry) => {
     if (entry.kind === "path") {

@@ -1,0 +1,34 @@
+schemaVersion: "archcontext.intent-profile/v1"
+id: "archctx.intent.no-implicit-cross-capability"
+title: "No Implicit Cross-Capability Dependencies"
+description: "Require explicit architecture relations and entrypoint adherence for all cross-capability imports."
+sourceKind: "builtin"
+appliesTo:
+  nodeKinds:
+    - "capability"
+    - "component"
+  layers: []
+  pathGlobs:
+    - "src/**"
+    - "packages/**"
+invariants:
+  - id: "inv.no-implicit-cross-capability.explicit-entrypoint"
+    kind: "require_explicit_entrypoint"
+    severity: "error"
+    title: "Require declared relation and entrypoint for cross-capability imports"
+    description: "Every cross-capability import must correspond to a declared architecture relation and use a declared entrypoint when present."
+    parameters:
+      requireDeclaredRelation: true
+  - id: "inv.no-implicit-cross-capability.forbid-internal"
+    kind: "forbid_cross_capability_internal_import"
+    severity: "error"
+    title: "Forbid cross-capability internal module imports"
+    description: "Capabilities may not directly import non-entrypoint internal files owned by another capability."
+remediationTemplates:
+  agent:
+    directive: "Remove the undeclared cross-capability import, route it through a declared entrypoint, or register the relation in .archcontext/model/relations/ via archctx plan."
+    verificationCommand: "archctx deps --json"
+  human:
+    summary: "Cross-capability import has no declared relation in the architecture model or bypasses declared entrypoints."
+    rationale: "Making every cross-capability dependency explicit keeps the capability dependency graph accurate and prevents hidden coupling."
+    tradeOff: "Requires declaring intentional capability dependencies in .archcontext/model/relations/ before importing."

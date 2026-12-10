@@ -455,4 +455,139 @@ describe("single-source TypeBox schema registry", () => {
       expect(isValidRefactorKillListSymbolTarget(`${bad}#sym`), bad).toBe(false);
     }
   });
+
+  test("intent-profile and contract-drift-packet single-source schemas accept valid payloads and reject invalid ones", () => {
+    const resolveSchema = publishedSchemaResolver();
+    const zeroDigest = `sha256:${"a".repeat(64)}`;
+    const validProfile = {
+      schemaVersion: "archcontext.intent-profile/v1",
+      id: "archctx.intent.pure-core-isolation",
+      title: "Pure Core Isolation",
+      description: "Keep core pure.",
+      sourceKind: "builtin",
+      appliesTo: {
+        nodeKinds: ["capability"],
+        layers: ["core"],
+        pathGlobs: ["src/core/**"]
+      },
+      invariants: [
+        {
+          id: "inv.pure-core.forbid-io",
+          kind: "forbid_io_in_pure_core",
+          severity: "error",
+          title: "Forbid I/O in core",
+          description: "No fs or net imports in core.",
+          parameters: { forbiddenSpecifiers: ["node:fs"] }
+        }
+      ],
+      remediationTemplates: {
+        agent: {
+          directive: "Move I/O behind a port.",
+          verificationCommand: "archctx checkpoint --changed-path <file> --json"
+        },
+        human: {
+          summary: "Core module imported host I/O.",
+          rationale: "Core must stay deterministic.",
+          tradeOff: "Inject data ports from outer layers."
+        }
+      }
+    } as Json;
+
+    expect(
+      validateJsonSchema(
+        CONTRACT_SCHEMA_REGISTRY["schemas/repo/intent-profile.schema.json"] as any,
+        validProfile,
+        { resolveSchema }
+      ).issues
+    ).toEqual([]);
+    expect(
+      validateJsonSchema(
+        CONTRACT_SCHEMA_REGISTRY["schemas/repo/intent-profile.schema.json"] as any,
+        { ...(validProfile as Record<string, unknown>), invariants: [] } as Json,
+        { resolveSchema }
+      ).valid
+    ).toBe(false);
+
+    const validDriftPacket = {
+      schemaVersion: "archcontext.contract-drift-packet/v1",
+      scope: {
+        kind: "changed-paths",
+        paths: ["src/core/bad.ts"],
+        baseRef: null,
+        comparisonMode: "changed-paths"
+      },
+      profilesApplied: ["archctx.intent.pure-core-isolation"],
+      verdict: "drift_detected",
+      light: "red",
+      summary: {
+        total: 1,
+        blocking: 1,
+        warning: 0,
+        notice: 0,
+        filesEvaluated: 1,
+        hunksEvaluated: 1
+      },
+      items: [
+        {
+          driftId: `drift.${"1".repeat(16)}`,
+          profileId: "archctx.intent.pure-core-isolation",
+          invariantId: "inv.pure-core.forbid-io",
+          invariantKind: "forbid_io_in_pure_core",
+          severity: "error",
+          blocking: true,
+          affectedNodeIds: ["capability.core"],
+          location: {
+            file: "src/core/bad.ts",
+            lineStart: 1,
+            lineEnd: 1,
+            hunkHeader: "@@ -0,0 +1,1 @@",
+            symbol: "readFileSync"
+          },
+          diffSlice: {
+            hunkHeader: "@@ -0,0 +1,1 @@",
+            addedLines: [1],
+            removedLines: [],
+            offendingSpecifiers: ["node:fs"],
+            offendingSymbols: ["readFileSync"],
+            changeSummary: "Import of forbidden specifier \"node:fs\" at line 1"
+          },
+          violatedIntent: {
+            profileId: "archctx.intent.pure-core-isolation",
+            rule: "inv.pure-core.forbid-io",
+            description: "No fs or net imports in core."
+          },
+          forAgent: {
+            directive: "Move I/O behind a port.",
+            targetPaths: ["src/core/bad.ts"],
+            verificationCommand: "archctx checkpoint --changed-path src/core/bad.ts --json"
+          },
+          forHuman: {
+            summary: "Core module imported host I/O.",
+            rationale: "Core must stay deterministic.",
+            tradeOff: "Inject data ports from outer layers."
+          },
+          visualLens: {
+            kind: "ast_relation",
+            diagram: "flowchart LR\n  src[\"src/core/bad.ts:1\"] -->|imports forbidden| dep[\"node:fs\"]"
+          }
+        }
+      ],
+      packetDigest: zeroDigest
+    } as Json;
+
+    expect(
+      validateJsonSchema(
+        CONTRACT_SCHEMA_REGISTRY["schemas/runtime/contract-drift-packet.schema.json"] as any,
+        validDriftPacket,
+        { resolveSchema }
+      ).issues
+    ).toEqual([]);
+    expect(
+      validateJsonSchema(
+        CONTRACT_SCHEMA_REGISTRY["schemas/runtime/contract-drift-packet.schema.json"] as any,
+        { ...(validDriftPacket as Record<string, unknown>), light: "amber" } as Json,
+        { resolveSchema }
+      ).valid
+    ).toBe(false);
+  });
 });

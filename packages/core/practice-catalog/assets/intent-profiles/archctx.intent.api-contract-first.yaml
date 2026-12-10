@@ -1,0 +1,59 @@
+schemaVersion: "archcontext.intent-profile/v1"
+id: "archctx.intent.api-contract-first"
+title: "API Contract First"
+description: "Ensure public API and CLI surface changes stay aligned with declared contracts, schemas, and explicit capability entrypoints."
+sourceKind: "builtin"
+appliesTo:
+  nodeKinds:
+    - "capability"
+    - "component"
+    - "surface"
+  layers:
+    - "surfaces"
+    - "cli"
+    - "api"
+    - "routes"
+  pathGlobs:
+    - "src/api/**"
+    - "src/cli/**"
+    - "src/routes/**"
+    - "packages/surfaces/**"
+invariants:
+  - id: "inv.api-contract-first.require-schema-update"
+    kind: "require_contract_schema_update"
+    severity: "warning"
+    title: "Pair public surface export edits with contract or schema updates"
+    description: "Modifications to exported surface handlers or APIs should accompany corresponding contract or schema declarations."
+    parameters:
+      surfacePathGlobs:
+        - "src/api/**"
+        - "src/cli/**"
+        - "src/routes/**"
+        - "packages/surfaces/**"
+      contractPathGlobs:
+        - "packages/contracts/**"
+        - "schemas/**"
+        - "contracts/**"
+        - "**/*.schema.json"
+  - id: "inv.api-contract-first.require-explicit-entrypoint"
+    kind: "require_explicit_entrypoint"
+    severity: "error"
+    title: "Require explicit capability entrypoints for cross-capability callers"
+    description: "Callers crossing capability boundaries must target declared entrypoints rather than bypassing capability interfaces."
+remediationTemplates:
+  agent:
+    directive: "Update the corresponding contract/schema definition alongside the surface export change or route imports through the target capability entrypoint."
+    verificationCommand: "archctx check --changed <file> --json"
+  human:
+    summary: "Public API/surface contract changed without a paired schema/contract update or bypassed an explicit entrypoint."
+    rationale: "Contract-first discipline prevents silent wire/CLI drift between producers and downstream consumers."
+    tradeOff: "Requires updating contract definitions in the same change set when altering exported surface signatures."
+  byInvariant:
+    require_contract_schema_update:
+      agent:
+        directive: "Update the owning contract TypeBox schema or schema file to reflect the modified surface export, then run schema sync."
+        verificationCommand: "archctx check --changed <file> --json"
+      human:
+        summary: "Exported API or surface signature changed without an accompanying contract or schema update."
+        rationale: "Keeping contract schemas synchronized ensures machine-readable compatibility for clients."
+        tradeOff: "Requires touching contracts/schemas in the same diff when exported API surface changes."

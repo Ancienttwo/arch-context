@@ -68,7 +68,8 @@ export function runCheckCommand(args: string[], cwd: string): JsonEnvelope {
     const debtEnvelope = runArchitectureDebtCommand(cwd, { changedPaths });
     if (!debtEnvelope.ok) return { ...debtEnvelope, requestId: "check" };
     const debt = debtEnvelope.data as unknown as ArchitectureDebtReportV1;
-    const status = debt.items.length === 0 ? "pass" : "findings";
+    const hasDriftBlocker = (debt.contractDrift?.summary.blocking ?? 0) > 0;
+    const status = debt.items.length === 0 && !hasDriftBlocker ? "pass" : "findings";
     const exitCode: 0 | 2 = status === "pass" ? 0 : 2;
     const payload: CliCheckChangedOutputV1 = {
       schemaVersion: CLI_CHECK_SCHEMA_VERSION,
@@ -102,7 +103,9 @@ export function runCheckCommand(args: string[], cwd: string): JsonEnvelope {
   if (!verify.checks.projection.ok || verify.checks.projection.data.verdict === "generated-only-not-render-equivalent") {
     blockingChecks.push("projection");
   }
-  if (!verify.checks.debt.ok || verify.checks.debt.data.items.length > 0) blockingChecks.push("debt");
+  if (!verify.checks.debt.ok || verify.checks.debt.data.items.length > 0 || (verify.checks.debt.data.contractDrift?.summary.blocking ?? 0) > 0) {
+    blockingChecks.push("debt");
+  }
   if (slice && !slice.ok) blockingChecks.push("slice");
 
   const status = blockingChecks.length === 0 ? "pass" : "findings";
@@ -140,9 +143,13 @@ export function runRuntimeVerifyCliCommand(args: string[], cwd: string): JsonEnv
 }
 
 export async function runDebtCommand(args: string[], cwd: string): Promise<JsonEnvelope> {
+  const { values, strayPositional } = collectMultiValueFlags(args, ["--changed", "--changed-path"], ["--base"]);
+  if (strayPositional !== undefined) {
+    return cliArgumentFailure("debt", `debt does not accept ${strayPositional}; use --help`);
+  }
   const base = readFlag(args, "--base");
   const complete = args.includes("--complete");
-  const changedPaths = readRepeatedFlag(args, "--changed-path");
+  const changedPaths = [...new Set([...(values.get("--changed") ?? []), ...(values.get("--changed-path") ?? [])])].sort();
   if ((base !== undefined || complete) && changedPaths.length > 0) {
     return cliArgumentFailure("debt", "--changed-path cannot be combined with --base or --complete");
   }

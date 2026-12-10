@@ -45,6 +45,7 @@ import {
 import { refactorSubjectSelectorId } from "@archcontext/core/architecture-delta";
 import { observationSeverityWorsened } from "@archcontext/core/refactor-assessment";
 
+export * from "./refactor-resolution";
 export const RECOMMENDATION_SCHEDULER_ENGINE_VERSION = "archcontext.recommendation-scheduler/v1" as const;
 export const RECOMMENDATION_EXPLANATION_TREE_SCHEMA_VERSION = "archcontext.recommendation-explanation-tree/v1" as const;
 
@@ -870,10 +871,10 @@ function lifecycleStatus(current: RecommendationStatus, action: RecommendationLi
   return next[action];
 }
 
-function latestRecommendationsById(
-  recommendations: readonly (RecommendationV2 | RecommendationV3)[]
-): (RecommendationV2 | RecommendationV3)[] {
-  const latest = new Map<string, RecommendationV2 | RecommendationV3>();
+export function latestRecommendationsById<T extends RecommendationV2 | RecommendationV3>(
+  recommendations: readonly T[]
+): T[] {
+  const latest = new Map<string, T>();
   for (const recommendation of recommendations) {
     const current = latest.get(recommendation.recommendationId);
     if (!current || recommendation.updatedAt.localeCompare(current.updatedAt) >= 0) {
@@ -937,7 +938,7 @@ function percentile(values: readonly number[], percentileValue: number): number 
   return values[index] ?? null;
 }
 
-function digestSuffix(digest: string): string {
+export function digestSuffix(digest: string): string {
   return digest.replace(/^sha256:/, "").slice(0, 16);
 }
 
@@ -1833,7 +1834,7 @@ function baselineEvidenceBinding(evidence: EvidenceItemV2, recommendationId: str
   };
 }
 
-function sealEvidenceItem(draft: EvidenceItemV2): EvidenceItemV2 {
+export function sealEvidenceItem(draft: EvidenceItemV2): EvidenceItemV2 {
   const { digest: _digest, extensions: _extensions, ...hashable } = draft;
   return { ...draft, digest: digestJson(hashable as unknown as Json) };
 }

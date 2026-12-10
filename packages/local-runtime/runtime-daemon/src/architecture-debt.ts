@@ -16,7 +16,10 @@ import {
 } from "@archcontext/local-runtime/builtin-code-facts";
 import { selectedProducerFailure, selectedProducerFailureEnvelope } from "./producer-failure";
 export { selectedProducerFailure, selectedProducerFailureEnvelope } from "./producer-failure";
+import { hasIntentConfiguration } from "@archcontext/core/practice-catalog";
 import { readArchitectureDebtCodeFacts } from "./architecture-debt-code-facts";
+import { readIncrementalContractDrift, readIncrementalContractDriftAsync } from "./contract-drift";
+export { readIncrementalContractDrift, readIncrementalContractDriftAsync };
 import { runDocsAnchorsCommand } from "./docs-anchors";
 import { stateMachineAnchors } from "./state-machine-anchors";
 import type { DocsAnchorsReportV2 } from "@archcontext/contracts";
@@ -35,14 +38,19 @@ interface ArchitectureDebtReadInputs {
 }
 
 /**
- * Edit-time debt (#328's measured >3s falsifier): ownership, human citation and state machine anchor checks only.
+ * Edit-time debt (#328's measured >3s falsifier): ownership, human citation, state machine anchor,
+ * and incremental intent contract-drift checks only.
  * This function does not open a runtime session, sync CodeGraph, render or write any state.
  * Unmeasured dependency/flow/practice checks remain explicit gaps, never a clean full verdict.
  */
 export function readArchitectureDebt(root: string, input: ArchitectureDebtReadInput = {}, inputs?: ArchitectureDebtReadInputs): ArchitectureDebtReportV1 {
   try {
-    const { evidence } = readArchitectureDebtEvidence(root, input, inputs);
+    const { model, files, evidence } = readArchitectureDebtEvidence(root, input, inputs);
+    const contractDrift = hasIntentConfiguration(root)
+      ? readIncrementalContractDrift(root, { changedPaths: evidence.scope.changedPaths, model, files })
+      : undefined;
     return checkedDebt({ ...evidence,
+      ...(contractDrift === undefined ? {} : { contractDrift }),
       unavailable: { dependencies: ["deferred-to-complete"], flows: ["deferred-to-complete"], practices: ["deferred-to-complete"] }
     });
   } catch (error) { throw selectedProducerFailure(error, "debt"); }
@@ -52,9 +60,13 @@ export function readArchitectureDebt(root: string, input: ArchitectureDebtReadIn
 export function readCompleteTaskArchitectureDebt(root: string, practices?: PracticeEnforcementEvaluationV1): ArchitectureDebtReportV1 {
   try {
     if (!existsSync(join(root, ".archcontext/manifest.yaml"))) return unadoptedDebt();
-    const { model, evidence } = readArchitectureDebtEvidence(root, {});
+    const { model, files, evidence } = readArchitectureDebtEvidence(root, {});
     const codeFacts = readArchitectureDebtCodeFacts(root, model);
+    const contractDrift = hasIntentConfiguration(root)
+      ? readIncrementalContractDrift(root, { model, files })
+      : undefined;
     return checkedDebt({ ...evidence, ...codeFacts, practices,
+      ...(contractDrift === undefined ? {} : { contractDrift }),
       unavailable: { ...codeFacts.unavailable, ...(practices === undefined ? { practices: ["not-enabled"] } : {}) }
     });
   } catch (error) { throw selectedProducerFailure(error, "debt"); }
@@ -73,7 +85,7 @@ function checkedDebt(evidence: ArchitectureDebtEvidence): ArchitectureDebtReport
   return report;
 }
 
-function readArchitectureDebtEvidence(root: string, input: ArchitectureDebtReadInput, inputs?: ArchitectureDebtReadInputs): { model: NativeModel; evidence: ArchitectureDebtEvidence } {
+function readArchitectureDebtEvidence(root: string, input: ArchitectureDebtReadInput, inputs?: ArchitectureDebtReadInputs): { model: NativeModel; files: string[]; evidence: ArchitectureDebtEvidence } {
   if (input.changedPaths !== undefined && (!Array.isArray(input.changedPaths) || input.changedPaths.some(path => typeof path !== "string"))) {
     throw new ArchitectureDebtReadError("AC_SCHEMA_INVALID", "changedPaths must be an array of paths", "changed-path-invalid");
   }
@@ -113,7 +125,7 @@ function readArchitectureDebtEvidence(root: string, input: ArchitectureDebtReadI
     const failure = normalized.error!;
     throw new ArchitectureDebtReadError(failure.code, failure.message, failure.reasonCode!, failure.details, failure);
   }
-  return { model, evidence: {
+  return { model, files, evidence: {
     scope: { kind: repository ? "repository" : "changed-paths", changedPaths, capabilityIds },
     // SAFETY: The successful docs producer validated its report before wrapping it.
     ownership, anchors: anchors.data as unknown as DocsAnchorsReportV2, stateMachines: stateMachineEvidence(root, model, visible, repository ? undefined : changedPaths, inputs),

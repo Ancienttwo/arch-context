@@ -23,6 +23,7 @@ import {
 } from "@archcontext/contracts";
 import { assertRepoRelativePath } from "@archcontext/core/architecture-domain";
 
+export * from "./intent-profiles";
 export const PRACTICE_CATALOG_VERSION = "2026.06.0";
 export const BUILTIN_PRACTICE_ASSETS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../assets");
 

@@ -101,7 +101,7 @@ export type {
   ExplorerServerStatus
 } from "./explorer-server";
 export type { RuntimeDocsInput, RuntimeResourceReadResult } from "./external-documentation";
-export type { RuntimeRefactorVerifyInput } from "./refactor-verify";
+export type { RuntimeRefactorVerifyInput } from "./runtime-types";
 export type { RuntimeRecommendationInput, RuntimeRefactorRecordInput, RuntimeRefactorScanInput } from "./recommendations";
 export type {
   LocalRuntimeClient,
@@ -134,6 +134,7 @@ export {
   type V2DecideAction
 } from "./refactor-radar-v2";
 export { runConstraintCheckCommand } from "./constraints-check";
+export { readIncrementalContractDrift, readIncrementalContractDriftAsync } from "./contract-drift";
 export { runFlowSelectorCheckCommand } from "./flow-selector-check";
 export { runStateMachineCheckCommand } from "./state-machine-check";
 export {

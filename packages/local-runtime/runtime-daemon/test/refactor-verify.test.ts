@@ -34,7 +34,13 @@ import {
   replayArchitectureLedgerEvidenceState,
   type ArchitectureLedgerScope
 } from "@archcontext/core/architecture-ledger";
-import { planRecommendationRun, recommendationRunLedgerPayload } from "@archcontext/core/recommendation-engine";
+import {
+  baselineSnapshotForRecommendation,
+  planRecommendationRun,
+  recommendationRunLedgerPayload,
+  resolutionEvidenceItems,
+  runRefactorVerify
+} from "@archcontext/core/recommendation-engine";
 import { ProviderCodeFactsAdapter } from "@archcontext/local-runtime/builtin-code-facts";
 import { runtimeStatePaths } from "@archcontext/local-runtime/local-store-sqlite";
 import { MockCodeFactsProvider } from "@archcontext/local-runtime/test/builtin-code-facts-factories";
@@ -54,7 +60,6 @@ import {
 import { publishedSchemaIssues } from "../../../contracts/test/published-schemas";
 import { evidenceLifecycleOperations } from "../src/refactor-recording";
 import { readRefactorNamespace } from "../src/refactor-scan";
-import { baselineSnapshotForRecommendation, resolutionEvidenceItems, runRefactorVerify } from "../src/refactor-verify";
 import { createStartedDaemon } from "../src/index";
 
 const PREVIOUS_STATE_DIR = process.env.ARCHCONTEXT_STATE_DIR;

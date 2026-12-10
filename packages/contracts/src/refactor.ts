@@ -5,3 +5,4 @@ export * from "./refactor-snapshot-validators";
 export * from "./refactor-observation-validators";
 export * from "./refactor-resolution-validators";
 export * from "./refactor-decision-validators";
+export { outcomeSatisfied } from "./refactor-validation-helpers";

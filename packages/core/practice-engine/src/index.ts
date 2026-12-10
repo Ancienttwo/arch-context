@@ -4,6 +4,7 @@ import type { ArchitecturePressure } from "@archcontext/core/pressure-engine";
 import { InMemoryLexicalRetriever, type RetrievalDocument, type SearchTokenizer } from "@archcontext/core/retrieval";
 export * from "./check-registry";
 export * from "./enforcement";
+export * from "./contract-drift";
 
 export interface PracticeEngineCatalog {
   catalogDigest: string;

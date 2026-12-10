@@ -304,6 +304,13 @@ export async function runCliProcessEntry(argv: string[], cwd: string, versions: 
   if ((command === "validate" || command === "sync" || (command === "model" && args[0] === "validate")) && result.ok && (result.data as { valid?: boolean } | undefined)?.valid === false) process.exitCode = 1;
   if (command === "resolve" || (command === "model" && args[0] === "resolve")) process.exitCode = resolveCommandExitCode(result);
   if (command === "check") process.exitCode = checkCommandExitCode(result);
+  if (
+    (command === "checkpoint" || command === "debt") &&
+    result.ok &&
+    ((result.data as { contractDrift?: { summary?: { blocking?: number } } } | undefined)?.contractDrift?.summary?.blocking ?? 0) > 0
+  ) {
+    process.exitCode = 2;
+  }
   if (command === "sync" && args.includes("--check") && result.ok && (result.data as { fresh?: boolean } | undefined)?.fresh === false) process.exitCode = 2;
 }
 

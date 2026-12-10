@@ -15,6 +15,7 @@ import {
 } from "./cli-read";
 import { DocsAnchorsReportSchema } from "./docs-anchors";
 import { IndexSeedResultSchema } from "./index-seed";
+import { ContractDriftPacketV1Schema, IntentProfileV1Schema } from "./intent-drift";
 import { CapabilityDependenciesSchema } from "./ownership-dependencies";
 import { ProductVersionManifestSchema } from "./product-version";
 import {
@@ -43,6 +44,7 @@ import { StateMachineCheckReportSchema } from "./state-machine";
  * against `schemas/` in CI so `.schema.json` files never drift from runtime contracts.
  */
 export const CONTRACT_SCHEMA_REGISTRY: Readonly<Record<string, TSchema>> = {
+  "schemas/repo/intent-profile.schema.json": IntentProfileV1Schema,
   "schemas/repo/refactor-decision.schema.json": RefactorDecisionFileSchema,
   "schemas/runtime/archctx-capabilities.schema.json": ArchctxCapabilitiesSchema,
   "schemas/runtime/architecture-debt-delta.schema.json": ArchitectureDebtDeltaReportSchema,
@@ -51,6 +53,7 @@ export const CONTRACT_SCHEMA_REGISTRY: Readonly<Record<string, TSchema>> = {
   "schemas/runtime/capability-dependencies.schema.json": CapabilityDependenciesSchema,
   "schemas/runtime/cli-check.schema.json": CliCheckOutputSchema,
   "schemas/runtime/cli-help.schema.json": CliHelpOutputSchema,
+  "schemas/runtime/contract-drift-packet.schema.json": ContractDriftPacketV1Schema,
   "schemas/runtime/dependency-constraint-evaluation.schema.json": DependencyConstraintEvaluationSchema,
   "schemas/runtime/docs-anchors.schema.json": DocsAnchorsReportSchema,
   "schemas/runtime/doctor-code-facts.schema.json": DoctorCodeFactsSchema,

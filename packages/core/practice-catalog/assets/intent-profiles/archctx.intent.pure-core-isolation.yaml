@@ -1,0 +1,56 @@
+schemaVersion: "archcontext.intent-profile/v1"
+id: "archctx.intent.pure-core-isolation"
+title: "Pure Core Isolation"
+description: "Keep pure domain and core modules isolated from filesystem, process, network, and host runtime imports."
+sourceKind: "builtin"
+appliesTo:
+  nodeKinds:
+    - "capability"
+    - "component"
+    - "domain"
+  layers:
+    - "core"
+    - "domain"
+  pathGlobs:
+    - "src/core/**"
+    - "packages/core/**"
+invariants:
+  - id: "inv.pure-core-isolation.forbid-io"
+    kind: "forbid_io_in_pure_core"
+    severity: "error"
+    title: "Forbid host I/O, process, network, and runtime imports in pure core"
+    description: "Pure core modules must remain deterministic and side-effect free without importing filesystem, network, process, or host runtime modules."
+    parameters:
+      corePathGlobs:
+        - "src/core/**"
+        - "packages/core/**"
+      forbiddenSpecifiers:
+        - "node:fs"
+        - "node:fs/promises"
+        - "fs"
+        - "fs/promises"
+        - "node:child_process"
+        - "child_process"
+        - "node:net"
+        - "net"
+        - "node:http"
+        - "http"
+        - "node:https"
+        - "https"
+        - "node:dgram"
+        - "dgram"
+        - "node:tls"
+        - "tls"
+        - "node:worker_threads"
+        - "worker_threads"
+        - "node:sqlite"
+        - "@archcontext/local-runtime"
+        - "@archcontext/surfaces"
+remediationTemplates:
+  agent:
+    directive: "Remove the side-effecting host or runtime import from the pure core module and inject pre-loaded data or a pure port interface from effects/local-runtime."
+    verificationCommand: "archctx checkpoint --changed-path <file> --json"
+  human:
+    summary: "Pure core module imported a filesystem, process, network, or host-runtime dependency."
+    rationale: "Keeping core pure ensures deterministic evaluation, fast in-memory tests, and safe portability across runtime hosts."
+    tradeOff: "Requires passing resolved data or port callbacks into core functions from an outer adapter layer."

@@ -25,6 +25,9 @@ import {
   type RecommendationLedgerRecordV1
 } from "@archcontext/core/architecture-ledger";
 import {
+  digestSuffix,
+  evidenceLifecycleOperations,
+  latestRecommendationsById,
   planRefactorRecommendationRun,
   refactorRecommendationRunLedgerPayload,
   type PlanRefactorRecommendationRunInput,
@@ -35,6 +38,7 @@ import { deriveObservationOutcomes } from "@archcontext/core/refactor-assessment
 import type { RegisteredRefactorAssessmentV1 } from "./refactor-assessment-registry";
 import type { RefactorDecisionSetV1 } from "./refactor-decisions";
 
+export { evidenceLifecycleOperations, latestRecommendationsById };
 export * from "./refactor-assessment-registry";
 
 export const REFACTOR_SCAN_EVENT_TYPE = "architecture.refactor.scan" as const;
@@ -240,54 +244,12 @@ export function previousRecommendationsFromAuthority(
   return [...fromLedger, ...fromGit];
 }
 
-export function latestRecommendationsById(recommendations: readonly RecommendationLedgerRecordV1[]): RecommendationLedgerRecordV1[] {
-  const latest = new Map<string, RecommendationLedgerRecordV1>();
-  for (const recommendation of recommendations) {
-    const current = latest.get(recommendation.recommendationId);
-    if (!current || recommendation.updatedAt.localeCompare(current.updatedAt) >= 0) latest.set(recommendation.recommendationId, recommendation);
-  }
-  return [...latest.values()].sort((left, right) =>
-    right.updatedAt.localeCompare(left.updatedAt) || left.recommendationId.localeCompare(right.recommendationId)
-  );
-}
-
 function observationMetricsOf(recommendation: RecommendationLedgerRecordV1): Record<string, number | null> | null {
   if (!("category" in recommendation) || recommendation.category !== "structural_observation") return null;
   const metrics = (recommendation.payload as { metrics?: unknown }).metrics;
   return metrics !== null && typeof metrics === "object" && !Array.isArray(metrics)
     ? { ...(metrics as Record<string, number | null>) }
     : null;
-}
-
-export function evidenceLifecycleOperations(
-  previous: EvidenceStateAtCursorV1,
-  items: readonly EvidenceItemV2[],
-  bindings: readonly EvidenceBindingV1[]
-): EvidenceLifecycleOperationV1[] {
-  const currentItems = new Map(previous.evidenceItems.map((item) => [item.evidenceId, item]));
-  const currentBindings = new Map(previous.evidenceBindings.map((binding) => [binding.bindingId, binding]));
-  const operations: EvidenceLifecycleOperationV1[] = [];
-  for (const item of [...items].sort((left, right) => left.evidenceId.localeCompare(right.evidenceId))) {
-    const existing = currentItems.get(item.evidenceId);
-    if (!existing) {
-      operations.push({ target: "item", action: "create", evidenceId: item.evidenceId, value: item });
-      continue;
-    }
-    const previousDigest = evidenceLifecycleValueDigest(existing);
-    if (previousDigest === evidenceLifecycleValueDigest(item)) continue;
-    operations.push({ target: "item", action: "update", evidenceId: item.evidenceId, previousDigest, value: item });
-  }
-  for (const binding of [...bindings].sort((left, right) => left.bindingId.localeCompare(right.bindingId))) {
-    const existing = currentBindings.get(binding.bindingId);
-    if (!existing) {
-      operations.push({ target: "binding", action: "create", bindingId: binding.bindingId, value: binding });
-      continue;
-    }
-    const previousDigest = evidenceLifecycleValueDigest(existing);
-    if (previousDigest === evidenceLifecycleValueDigest(binding)) continue;
-    operations.push({ target: "binding", action: "update", bindingId: binding.bindingId, previousDigest, value: binding });
-  }
-  return operations;
 }
 
 function withDerivedObservationOutcomes(plan: RefactorRecommendationRunPlan): RefactorRecommendationRunPlan {
@@ -307,8 +269,4 @@ function withDerivedObservationOutcomes(plan: RefactorRecommendationRunPlan): Re
     } as RecommendationV3;
   });
   return { ...plan, recommendations };
-}
-
-function digestSuffix(digest: string): string {
-  return digest.replace(/^sha256:/, "").slice(0, 16);
 }

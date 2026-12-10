@@ -7,7 +7,7 @@ import {
 import type { ArchitectureBookBudgetReadback, ArchitectureBookScoredSubject } from "@archcontext/core/architecture-ledger";
 import { digestJson, type CodeFactsPort, type Json, type ModelStorePort, type NormalizedCodeContext, type NormalizedEdge, type NormalizedSymbol, type ObservedEvidence, type PracticeGuidanceResultV1, type WorkspaceRef } from "@archcontext/contracts";
 import type { ArchitecturePosture } from "@archcontext/core/architecture-domain";
-import { loadPracticeCatalog } from "@archcontext/core/practice-catalog";
+import { compileIntentProfiles, hasIntentConfiguration, loadPracticeCatalog } from "@archcontext/core/practice-catalog";
 import { matchPracticesForTask } from "@archcontext/core/practice-engine";
 import { detectArchitecturePressure, type PressureSignal } from "@archcontext/core/pressure-engine";
 import { computeRefactorConfidence, decidePosture, type RefactorConfidence } from "@archcontext/core/refactor-decision";
@@ -208,6 +208,17 @@ export async function compileTaskContext(input: {
     maxMatches: Math.min(5, Math.max(3, input.budget.maxItems)),
     ...(input.tokenizer === undefined ? {} : { tokenizer: input.tokenizer })
   });
+  const compiledIntents = hasIntentConfiguration(input.workspace.root)
+    ? compileIntentProfiles(input.workspace.root)
+    : undefined;
+  const intentConstraints = compiledIntents?.prepareGuidanceBullets ?? [];
+  const intentRealConstraints = compiledIntents?.activeProfiles.flatMap((profile) =>
+    profile.invariants
+      .filter((invariant) => invariant.severity === "error" || invariant.severity === "critical")
+      .map((invariant) => `${profile.id}:${invariant.id}`)
+  ) ?? [];
+  const activeIntentProfileIds = compiledIntents?.activeProfiles.map((profile) => profile.id) ?? [];
+
   let context: Omit<CompiledTaskContext, "extensions"> = {
     schemaVersion: "archcontext.task-context/v1" as const,
     task: input.task,
@@ -223,13 +234,14 @@ export async function compileTaskContext(input: {
       coverage: confidence.coverage
     },
     relevantNodes: codeContext.symbols.map((symbol) => symbol.id).slice(0, input.budget.maxItems),
-    constraints: practiceGuidance.constraints,
+    constraints: unique([...intentConstraints, ...practiceGuidance.constraints]),
     decisions: practiceGuidance.decisions,
-    realConstraints: practiceGuidance.realConstraints,
+    realConstraints: unique([...intentRealConstraints, ...practiceGuidance.realConstraints]),
     unknowns: unique([...practiceGuidance.unknowns, ...readinessUnknowns]),
     recommendedTargetState: {
       practiceCatalogDigest: practiceGuidance.catalogDigest,
-      topPracticeIds: practiceGuidance.matches.map((match) => match.practiceId)
+      topPracticeIds: practiceGuidance.matches.map((match) => match.practiceId),
+      ...(activeIntentProfileIds.length > 0 ? { activeIntentProfiles: activeIntentProfileIds } : {})
     } as Record<string, Json>,
     requiredCheckpoints: unique(["before-task-complete", ...practiceGuidance.requiredCheckpoints]),
     resources: [...resources, ...practiceGuidance.resources],
@@ -241,9 +253,9 @@ export async function compileTaskContext(input: {
     context = {
       ...context,
       relevantNodes: context.relevantNodes.slice(0, Math.max(1, Math.floor(input.budget.maxItems / 2))),
-      constraints: trimmedPracticeGuidance.constraints,
+      constraints: unique([...intentConstraints.slice(0, input.budget.maxItems), ...trimmedPracticeGuidance.constraints]),
       decisions: trimmedPracticeGuidance.decisions,
-      realConstraints: trimmedPracticeGuidance.realConstraints,
+      realConstraints: unique([...intentRealConstraints.slice(0, input.budget.maxItems), ...trimmedPracticeGuidance.realConstraints]),
       unknowns: unique([...trimmedPracticeGuidance.unknowns, ...readinessUnknowns]),
       requiredCheckpoints: unique(["before-task-complete", ...trimmedPracticeGuidance.requiredCheckpoints]),
       resources: [...resources, ...trimmedPracticeGuidance.resources],
@@ -272,6 +284,16 @@ export async function compileTaskContext(input: {
     architectureLedgerQueryDigest: ledgerReadback ? digestJson(ledgerReadback as unknown as Json) : undefined,
     architectureLedgerResultCount: ledgerReadback?.subjects.length,
     codeFactsMode: ledgerReadback ? (codeFacts ? "ledger-first" : "ledger-only") : "codegraph",
+    ...(compiledIntents && compiledIntents.activeProfiles.length > 0
+      ? {
+          intentCatalogDigest: compiledIntents.catalogDigest,
+          intentProfiles: compiledIntents.activeProfiles.map((profile) => ({
+            id: profile.id,
+            title: profile.title,
+            sourceKind: profile.sourceKind
+          }))
+        }
+      : {}),
     maxBytes: input.budget.maxBytes
   });
 }
@@ -417,6 +439,8 @@ function finalizeContext(
     landscapeDigest?: string;
     activeRepositories?: string[];
     crossRepoRelations?: string[];
+    intentCatalogDigest?: string;
+    intentProfiles?: { id: string; title: string; sourceKind: string }[];
     maxBytes: number;
   }
 ): CompiledTaskContext {
@@ -435,7 +459,9 @@ function finalizeContext(
       codeFactsMode: digests.codeFactsMode,
       landscapeDigest: digests.landscapeDigest,
       activeRepositories: digests.activeRepositories,
-      crossRepoRelations: digests.crossRepoRelations
+      crossRepoRelations: digests.crossRepoRelations,
+      ...(digests.intentCatalogDigest === undefined ? {} : { intentCatalogDigest: digests.intentCatalogDigest }),
+      ...(digests.intentProfiles === undefined ? {} : { intentProfiles: digests.intentProfiles })
     }
   };
   return finalizeContextBudgetMetadata(withMetadata as unknown as CompiledTaskContext, digests.maxBytes);
