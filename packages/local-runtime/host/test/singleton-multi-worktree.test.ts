@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { ARCHCONTEXT_PRODUCT_VERSION, FailureError } from "@archcontext/contracts";
 import { initializeArchContextModel } from "../../storage/model-store-yaml/src/index";
 import { daemonControlPaths, runtimeStatePaths } from "../../storage/runtime-state-paths/src/index";
 import {
@@ -14,6 +16,7 @@ import {
   resolveHostRequestScope,
   shutdownSingletonHost
 } from "../src/index";
+import { compareProductVersions } from "../src/client";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../../..");
 const CLI_ENTRY = join(REPO_ROOT, "packages/surfaces/cli/src/main.ts");
@@ -93,6 +96,70 @@ function runCliSubprocess(cwd: string, stateRoot: string, args: string[]): Promi
       resolvePromise({ code: code ?? 1, stdout, stderr });
     });
   });
+}
+
+/**
+ * A daemon of another product version that owns the state root: it holds the daemon lock,
+ * publishes the connection file and answers ping. On shutdown it drops the connection file at
+ * once but keeps the lock for `drainMs`, as a real daemon does while it drains.
+ */
+async function startForeignDaemon(stateRoot: string, productVersion: string | undefined, drainMs = 0) {
+  const control = daemonControlPaths(stateRoot);
+  mkdirSync(control.daemonDir, { recursive: true, mode: 0o700 });
+  const token = "foreign-daemon-token";
+  const methods: string[] = [];
+  let lockReleasedAt: number | undefined;
+  const server = createServer((socket) => {
+    let buffer = "";
+    socket.on("data", (chunk: Buffer) => {
+      buffer += chunk.toString("utf8");
+      for (let index = buffer.indexOf("\n"); index !== -1; index = buffer.indexOf("\n")) {
+        const request = JSON.parse(buffer.slice(0, index)) as { id: string; method: string };
+        buffer = buffer.slice(index + 1);
+        methods.push(request.method);
+        const result = request.method === "host.ping"
+          ? { ok: true, pid: process.pid, state: "Ready", ...(productVersion !== undefined ? { productVersion } : {}) }
+          : { ok: true, pid: process.pid, state: "Draining" };
+        socket.write(`${JSON.stringify({ id: request.id, ok: true, result })}\n`);
+        if (request.method === "host.shutdown") {
+          rmSync(control.daemonConnectionPath, { force: true });
+          setTimeout(() => {
+            server.close();
+            rmSync(control.daemonSocketPath, { force: true });
+            rmSync(control.daemonLockPath, { force: true });
+            lockReleasedAt = Date.now();
+          }, drainMs);
+        }
+      }
+    });
+  });
+  await new Promise<void>((resolveListen) => server.listen(control.daemonSocketPath, resolveListen));
+  writeFileSync(control.daemonLockPath, JSON.stringify({
+    kind: "daemon",
+    pid: process.pid,
+    token,
+    stateRoot,
+    socketPath: control.daemonSocketPath,
+    acquiredAt: new Date().toISOString()
+  }));
+  writeFileSync(control.daemonConnectionPath, JSON.stringify({
+    schemaVersion: "archcontext.daemon-connection/v1",
+    pid: process.pid,
+    socketPath: control.daemonSocketPath,
+    stateRoot,
+    startedAt: new Date().toISOString(),
+    state: "Ready",
+    protocolVersion: 1,
+    token,
+    idleTimeoutMs: 900_000,
+    maxOpenRepos: 16
+  }));
+  return {
+    control,
+    methods,
+    lockReleasedAt: () => lockReleasedAt,
+    close: () => new Promise<void>((resolveClose) => server.close(() => resolveClose()))
+  };
 }
 
 afterEach(async () => {
@@ -385,4 +452,67 @@ describe("machine-wide singleton archctxd host & shared pools", () => {
     expect(server.getState()).toBe("Hibernated");
     expect(server.stateTransitions).toEqual(["Hibernated", "Starting", "Ready", "Draining", "Hibernated"]);
   }, 30_000);
+});
+
+describe("daemon product version rollover", () => {
+  test("product versions compare by semver precedence", () => {
+    expect(compareProductVersions("0.21.0", "0.20.9")).toBeGreaterThan(0);
+    expect(compareProductVersions("0.9.0", "0.10.0")).toBeLessThan(0);
+    expect(compareProductVersions("0.21.0-beta.2", "0.21.0")).toBeLessThan(0);
+    expect(compareProductVersions("0.21.0-beta.2", "0.21.0-beta.11")).toBeLessThan(0);
+    expect(compareProductVersions("0.21.0-alpha", "0.21.0-alpha.1")).toBeLessThan(0);
+    expect(compareProductVersions("0.21.0-1", "0.21.0-alpha")).toBeLessThan(0);
+    expect(compareProductVersions("0.21.0+build.7", "0.21.0")).toBe(0);
+    expect(() => compareProductVersions("0.21", "0.21.0")).toThrow("Not a semantic version: 0.21");
+  });
+
+  test("a client replaces an older daemon only after the old daemon releases the lock", async () => {
+    for (const olderVersion of ["0.20.0", undefined]) {
+      const stateRoot = join(makeTempDir("archctx-version-older-"), "state");
+      stateRootsToStop.push(stateRoot);
+      const foreign = await startForeignDaemon(stateRoot, olderVersion, 300);
+      const client = new HostClient({ stateRoot, env: { ...process.env, ARCHCONTEXT_STATE_DIR: stateRoot } });
+      try {
+        const ping = await client.connect();
+        expect(foreign.methods).toEqual(["host.ping", "host.shutdown"]);
+        expect(ping.productVersion).toBe(ARCHCONTEXT_PRODUCT_VERSION);
+        expect(ping.pid).not.toBe(process.pid);
+        expect(Date.parse(ping.startedAt)).toBeGreaterThanOrEqual(foreign.lockReleasedAt()!);
+      } finally {
+        client.close();
+      }
+    }
+  }, 30_000);
+
+  test("a client fails with a coded error and leaves a newer or unreadable daemon running", async () => {
+    for (const [daemonVersion, reasonCode] of [["99.0.0", "daemon-version-newer"], ["dev-build", "runtime-version-unsupported"]] as const) {
+      const stateRoot = join(makeTempDir("archctx-version-newer-"), "state");
+      const foreign = await startForeignDaemon(stateRoot, daemonVersion);
+      const client = new HostClient({ stateRoot, connectTimeoutMs: 2_000 });
+      try {
+        const error = await client.connect().then(() => undefined, (caught: unknown) => caught);
+        expect(error).toBeInstanceOf(FailureError);
+        expect(error).toMatchObject({ code: "AC_RUNTIME_VERSION_UNSUPPORTED", reasonCode, retryable: false });
+        expect(foreign.methods).toEqual(["host.ping"]);
+        expect(readDaemonConnectionFile(foreign.control.daemonConnectionPath)?.pid).toBe(process.pid);
+        expect(existsSync(foreign.control.daemonLockPath)).toBe(true);
+      } finally {
+        client.close();
+        await foreign.close();
+      }
+    }
+  });
+
+  test("on Linux a zombie or dead PID that still answers signal 0 is not alive", () => {
+    const stat = (state: string, comm = "archctxd") => () => `${process.pid} (${comm}) ${state} 1 1 1 0 -1`;
+    expect(isProcessAlive(process.pid, "linux", stat("Z"))).toBe(false);
+    expect(isProcessAlive(process.pid, "linux", stat("X"))).toBe(false);
+    expect(isProcessAlive(process.pid, "linux", stat("S"))).toBe(true);
+    // The command name may itself contain ") Z"; the state follows the last parenthesis.
+    expect(isProcessAlive(process.pid, "linux", stat("S", "evil) Z"))).toBe(true);
+    // An unreadable /proc entry keeps the signal-0 answer, and other platforms never read /proc.
+    const unreadable = () => { throw new Error("ENOENT"); };
+    expect(isProcessAlive(process.pid, "linux", unreadable)).toBe(true);
+    expect(isProcessAlive(process.pid, "darwin", stat("Z"))).toBe(true);
+  });
 });

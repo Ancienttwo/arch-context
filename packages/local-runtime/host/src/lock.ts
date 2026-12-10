@@ -50,13 +50,22 @@ export interface OwnedDaemonLock {
 
 const STALE_UNREADABLE_MS = 5_000;
 
-export function isProcessAlive(pid: number): boolean {
+function readProcStat(pid: number): string {
+  return readFileSync(`/proc/${pid}/stat`, "utf8");
+}
+
+export function isProcessAlive(
+  pid: number,
+  platform: NodeJS.Platform = process.platform,
+  readStat: (pid: number) => string = readProcStat
+): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
-    if (process.platform === "linux") {
+    // On Linux an exited child that its parent has not reaped still answers kill(pid, 0).
+    if (platform === "linux") {
       try {
-        const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+        const stat = readStat(pid);
         const closeParen = stat.lastIndexOf(")");
         if (closeParen !== -1) {
           const state = stat.slice(closeParen + 1).trimStart()[0];

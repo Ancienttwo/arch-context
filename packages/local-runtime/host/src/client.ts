@@ -39,6 +39,7 @@ import {
   ensurePrivateDaemonDir,
   isProcessAlive,
   readDaemonConnectionFile,
+  readDaemonLockRecord,
   tryAcquireBootstrapLock,
   type OwnedDaemonLock
 } from "./lock";
@@ -249,10 +250,57 @@ class SocketRpcConnection {
   }
 }
 
+const SEMVER_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+
+function parseSemver(version: string): { core: [number, number, number]; prerelease: string[] } | undefined {
+  const match = SEMVER_PATTERN.exec(version);
+  if (!match) return undefined;
+  return {
+    core: [Number(match[1]), Number(match[2]), Number(match[3])],
+    prerelease: match[4] === undefined ? [] : match[4].split(".")
+  };
+}
+
+/** Semantic Versioning 2.0.0 precedence: negative when `left` is older, positive when newer. */
+export function compareProductVersions(left: string, right: string): number {
+  const a = parseSemver(left);
+  const b = parseSemver(right);
+  if (!a || !b) throw new Error(`Not a semantic version: ${a ? right : left}`);
+  for (let index = 0; index < 3; index += 1) {
+    if (a.core[index] !== b.core[index]) return a.core[index]! - b.core[index]!;
+  }
+  if (a.prerelease.length === 0 || b.prerelease.length === 0) {
+    return b.prerelease.length - a.prerelease.length;
+  }
+  for (let index = 0; index < Math.min(a.prerelease.length, b.prerelease.length); index += 1) {
+    const x = a.prerelease[index]!;
+    const y = b.prerelease[index]!;
+    if (x === y) continue;
+    const xNumeric = /^\d+$/.test(x);
+    const yNumeric = /^\d+$/.test(y);
+    if (xNumeric && yNumeric) return Number(x) - Number(y);
+    if (xNumeric !== yNumeric) return xNumeric ? -1 : 1;
+    return x < y ? -1 : 1;
+  }
+  return a.prerelease.length - b.prerelease.length;
+}
+
+/**
+ * Order of a live daemon against this client. A daemon from before 0.21.0 reports no
+ * `productVersion` and is older. A version that is not semver fails closed: the client
+ * cannot prove the daemon is older, so it must not shut it down.
+ */
+function daemonVersionOrder(daemonVersion: string | undefined): number {
+  if (daemonVersion === undefined) return -1;
+  if (!parseSemver(daemonVersion)) {
+    throw new FailureError("AC_RUNTIME_VERSION_UNSUPPORTED", "runtime-version-unsupported", {}, { retryable: false });
+  }
+  return compareProductVersions(daemonVersion, ARCHCONTEXT_PRODUCT_VERSION);
+}
+
 async function openAndPingSocket(
   metadata: DaemonConnectionMetadata,
-  timeoutMs: number,
-  options?: { allowVersionMismatch?: boolean }
+  timeoutMs: number
 ): Promise<{ conn: SocketRpcConnection; ping: HostPingResult }> {
   const socket = await new Promise<Socket>((resolveConnect, rejectConnect) => {
     const timer = setTimeout(() => {
@@ -280,12 +328,6 @@ async function openAndPingSocket(
     const ping = await conn.call({ method: "host.ping" }, Math.min(timeoutMs, 2_000)) as HostPingResult;
     if (!ping || ping.ok !== true || ping.state === "Draining") {
       throw new Error("Host daemon is draining or unhealthy");
-    }
-    if (!options?.allowVersionMismatch && ping.productVersion !== ARCHCONTEXT_PRODUCT_VERSION) {
-      try {
-        await conn.call({ method: "host.shutdown" }, Math.min(timeoutMs, 1_500));
-      } catch {}
-      throw new Error(`Host daemon version mismatch (${ping.productVersion ?? "legacy"} !== ${ARCHCONTEXT_PRODUCT_VERSION})`);
     }
     return { conn, ping };
   } catch (error) {
@@ -400,7 +442,7 @@ export class HostClient {
       return;
     }
     try {
-      const { conn } = await openAndPingSocket(meta, 2_000, { allowVersionMismatch: true });
+      const { conn } = await openAndPingSocket(meta, 2_000);
       try {
         await conn.call({ method: "host.shutdown" }, 2_000);
       } finally {
@@ -447,14 +489,8 @@ export class HostClient {
     // Fast path: live connection file and connectable socket.
     const fastMeta = readDaemonConnectionFile(paths.daemonConnectionPath);
     if (fastMeta && isProcessAlive(fastMeta.pid) && fastMeta.state !== "Draining") {
-      try {
-        const res = await openAndPingSocket(fastMeta, Math.max(500, deadline - Date.now()));
-        this.connection = res.conn;
-        this.lastPing = res.ping;
-        return res;
-      } catch {
-        // Fall through to atomic lock / recovery / spawn.
-      }
+      const res = await this.attachDaemon(paths, fastMeta, deadline);
+      if (res) return res;
     }
 
     let bootstrapLock: OwnedDaemonLock | undefined;
@@ -463,14 +499,16 @@ export class HostClient {
     while (Date.now() < deadline) {
       const existing = readDaemonConnectionFile(paths.daemonConnectionPath);
       if (existing && isProcessAlive(existing.pid) && existing.state !== "Draining") {
+        let res: { conn: SocketRpcConnection; ping: HostPingResult } | undefined;
         try {
-          const res = await openAndPingSocket(existing, Math.max(500, deadline - Date.now()));
-          this.connection = res.conn;
-          this.lastPing = res.ping;
+          res = await this.attachDaemon(paths, existing, deadline);
+        } catch (error) {
+          bootstrapLock?.release();
+          throw error;
+        }
+        if (res) {
           bootstrapLock?.release();
           return res;
-        } catch {
-          // Daemon may still be finishing listen/drain; retry below.
         }
       }
 
@@ -482,16 +520,19 @@ export class HostClient {
           // Double-check under lock before spawning.
           const raceMeta = readDaemonConnectionFile(paths.daemonConnectionPath);
           if (raceMeta && isProcessAlive(raceMeta.pid) && raceMeta.state !== "Draining") {
+            let res: { conn: SocketRpcConnection; ping: HostPingResult } | undefined;
             try {
-              const res = await openAndPingSocket(raceMeta, Math.max(500, deadline - Date.now()));
-              this.connection = res.conn;
-              this.lastPing = res.ping;
+              res = await this.attachDaemon(paths, raceMeta, deadline);
+            } catch (error) {
+              ownedLock.release();
+              throw error;
+            }
+            if (res) {
               ownedLock.release();
               bootstrapLock = undefined;
               return res;
-            } catch {
-              // Stale or dead socket; clean up while holding bootstrap lock.
             }
+            // Stale or dead socket; clean up while holding bootstrap lock.
           }
           cleanupStaleConnectionAndSocket(paths);
           spawnedExitError = undefined;
@@ -512,12 +553,8 @@ export class HostClient {
         // Another daemon may have won the race if exit was runtime-writer-owned; verify once.
         const fallbackMeta = readDaemonConnectionFile(paths.daemonConnectionPath);
         if (fallbackMeta && isProcessAlive(fallbackMeta.pid) && fallbackMeta.state !== "Draining") {
-          try {
-            const res = await openAndPingSocket(fallbackMeta, 1_000);
-            this.connection = res.conn;
-            this.lastPing = res.ping;
-            return res;
-          } catch {}
+          const res = await this.attachDaemon(paths, fallbackMeta, Math.min(deadline, Date.now() + 1_000));
+          if (res) return res;
         }
         throw new Error(`Singleton archctxd host failed during startup: ${spawnedExitError}`);
       }
@@ -527,6 +564,52 @@ export class HostClient {
 
     bootstrapLock?.release();
     throw new FailureError("AC_RUNTIME_UNAVAILABLE", "runtime-not-running");
+  }
+
+  /**
+   * Attach to a live daemon of the same product version. A daemon older than this client is
+   * shut down, and the client waits until it gives up the daemon lock, so the next spawn can
+   * claim it. A newer daemon is never shut down: a global and a repo-local archctx share one
+   * per-user state root, and the older client must not evict the newer daemon.
+   * Returns undefined when the caller should continue with recovery or spawn.
+   */
+  private async attachDaemon(
+    paths: ReturnType<typeof daemonControlPaths>,
+    meta: DaemonConnectionMetadata,
+    deadline: number
+  ): Promise<{ conn: SocketRpcConnection; ping: HostPingResult } | undefined> {
+    let res: { conn: SocketRpcConnection; ping: HostPingResult };
+    try {
+      res = await openAndPingSocket(meta, Math.max(500, deadline - Date.now()));
+    } catch {
+      // Daemon may still be finishing listen/drain.
+      return undefined;
+    }
+    let order: number;
+    try {
+      order = daemonVersionOrder(res.ping.productVersion);
+    } catch (error) {
+      res.conn.close();
+      throw error;
+    }
+    if (order === 0) {
+      this.connection = res.conn;
+      this.lastPing = res.ping;
+      return res;
+    }
+    if (order > 0) {
+      res.conn.close();
+      throw new FailureError("AC_RUNTIME_VERSION_UNSUPPORTED", "daemon-version-newer");
+    }
+    try {
+      await res.conn.call({ method: "host.shutdown" }, Math.min(1_500, Math.max(500, deadline - Date.now())));
+    } catch {
+      // The daemon may close the socket as it starts to drain.
+    } finally {
+      res.conn.close();
+    }
+    await waitForDaemonLockRelease(paths, meta.pid, deadline);
+    return undefined;
   }
 
   private spawnDaemonChild(
@@ -573,6 +656,18 @@ export class HostClient {
         try { closeSync(logFd); } catch {}
       }
     }
+  }
+}
+
+async function waitForDaemonLockRelease(
+  paths: ReturnType<typeof daemonControlPaths>,
+  pid: number,
+  deadline: number
+): Promise<void> {
+  while (Date.now() < deadline) {
+    const holder = readDaemonLockRecord(paths.daemonLockPath);
+    if (holder?.pid !== pid || !isProcessAlive(pid)) return;
+    await sleepMs(POLL_INTERVAL_MS);
   }
 }
 
