@@ -645,6 +645,17 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
     expect(dirty.blockers).toEqual(clean.blockers);
   });
 
+  test("incremental drift rejects a changed path that is not repository-relative POSIX", () => {
+    const root = setupIntentRepoFixture(["cloudflare-serverless-low-cost"]);
+    let rejected: unknown;
+    try {
+      readIncrementalContractDrift(root, { changedPaths: ["src/workers/index.ts", "../outside.ts"] });
+    } catch (error) {
+      rejected = error;
+    }
+    expect(rejected).toMatchObject({ code: "AC_SCHEMA_INVALID", reasonCode: "changed-path-invalid" });
+  });
+
   test("Scenario 2: cloudflare-serverless-low-cost red -> repair -> green across checkpoint --verify-green, debt --delta, check, context, prepare, MODEL_PARSE_FAILURE, and <50ms warm latency", async () => {
     const root = setupIntentRepoFixture(["cloudflare-serverless-low-cost"]);
     // 1,000-line TS file inside edge worker for realistic incremental benchmark
@@ -715,14 +726,14 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
       expect(daemonStatusAfterCheckpoint.running).toBe(true);
       expect(typeof daemonStatusAfterCheckpoint.pid).toBe("number");
 
-      // 2. archctx debt --delta --json (same singleton host PID), --changed, and --base <sha> --json
+      // 2. archctx debt --delta --json (same singleton host PID), --changed-path, and --base <sha> --json
       const debtDeltaDirect = await runCli("debt", ["--delta", "--json"], root);
       expect(debtDeltaDirect.ok, JSON.stringify(debtDeltaDirect)).toBe(true);
       expect(publishedSchemaIssues("runtime/contract-drift-packet.schema.json", debtDeltaDirect.data)).toEqual([]);
       expect((debtDeltaDirect.data as any).light).toBe("red");
       expect(inspectSingletonDaemonStatus(stateDir).pid).toBe(daemonStatusAfterCheckpoint.pid);
 
-      const debtChangedRed = await runCli("debt", ["--changed", "src/workers/checkout.ts", "--json"], root);
+      const debtChangedRed = await runCli("debt", ["--changed-path", "src/workers/checkout.ts", "--json"], root);
       expect(debtChangedRed.ok).toBe(true);
       expect(debtChangedRed.data).toEqual(checkpointRed.data);
 

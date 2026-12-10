@@ -19,7 +19,7 @@ export interface CliFlagSpec {
  */
 export const CLI_COMMAND_FLAGS: Readonly<Record<string, CliFlagSpec & { subcommands?: Readonly<Record<string, CliFlagSpec>> }>> = {
   "check": { value: ["--base", "--changed", "--changed-path"], boolean: ["--slice"] },
-  "debt": { value: ["--changed", "--changed-path", "--base"], boolean: ["--complete", "--delta"] },
+  "debt": { value: ["--changed-path", "--base"], boolean: ["--complete", "--delta"] },
   "agent-context": { value: ["--expected-worktree-digest", "--id", "--task-session-id"], boolean: ["--approved"] },
   "apply": { value: ["--expected-worktree-digest", "--id"], boolean: ["--approved"] },
   "checkpoint": { value: ["--changed-path"], boolean: ["--verify-green"] },

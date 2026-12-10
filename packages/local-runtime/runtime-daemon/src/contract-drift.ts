@@ -239,9 +239,11 @@ export function readIncrementalContractDrift(
   root: string,
   options: ReadIncrementalContractDriftOptions = {}
 ): ContractDriftPacketV1 | undefined {
-  const explicitPaths = [...new Set(options.changedPaths ?? [])]
-    .filter((filePath) => isRepoRelativePosixPath(filePath))
-    .sort();
+  const changedPaths = options.changedPaths ?? [];
+  if (changedPaths.some((filePath) => !isRepoRelativePosixPath(filePath))) {
+    throw new FailureError("AC_SCHEMA_INVALID", "changed-path-invalid");
+  }
+  const explicitPaths = [...new Set(changedPaths)].sort();
   const canUseWarmPacketCache =
     explicitPaths.length > 0 &&
     options.baseRef === undefined &&

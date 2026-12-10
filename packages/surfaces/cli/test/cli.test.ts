@@ -1807,7 +1807,7 @@ describe("archctx CLI", () => {
         const help = await cli(command!, ...args);
         expect(help, `${command} ${args.join(" ")}`).toMatchObject({ ok: true, requestId: "help", data: { command: `archctx ${command}` } });
       }
-      for (const [command, ...args] of [["checkpoint", "--bogus"], ["complete", "--json", "--strict"], ["status", "--verbose"], ["practices", "validate", "--stric"], ["sync", "--changed"], ["recommendations", "list", "--run-id", "x"]]) {
+      for (const [command, ...args] of [["checkpoint", "--bogus"], ["complete", "--json", "--strict"], ["status", "--verbose"], ["practices", "validate", "--stric"], ["sync", "--changed"], ["debt", "--delta", "--changed", "src/a.ts"], ["recommendations", "list", "--run-id", "x"]]) {
         const rejected = await cli(command!, ...args);
         expect(rejected.ok, `${command} ${args.join(" ")}`).toBe(false);
         expect(rejected.error, `${command} ${args.join(" ")}`).toMatchObject({ code: "AC_SCHEMA_INVALID", retryable: false });
