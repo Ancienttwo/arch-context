@@ -55,7 +55,8 @@ test("all registered producer reasons survive selected CLI adapters", async () =
       consentReason: "not-granted", searched: "recorded", decisionStatus: "accepted", disposition: "resolved",
       commandSuggestion: null, context7Kind: "timeout", repoPath: "packages/fixture/package.json", exportsSubpath: "./sub",
       modelValidationDiagnostics: [{ path: "docs/adr/ADR-0001-x.md", code: "schema-version-missing" }],
-      stateMachineIssues: [".archcontext/model/state-machines/order.yaml: regions[0].initial: state-machine-initial-unknown"]
+      stateMachineIssues: [".archcontext/model/state-machines/order.yaml: regions[0].initial: state-machine-initial-unknown"],
+      localPath: "/state/repositories/r/workspaces/w/local-cache-v2.sqlite.cache.lock"
     };
     // Dedicated recovery shapes are authorities, not ordinary summary facts.
     const recoveryIds = { requestId: "request.fixture", lookupKey: "sha256:" + "a".repeat(64), applyId: "sha256:" + "b".repeat(64), written: false };
