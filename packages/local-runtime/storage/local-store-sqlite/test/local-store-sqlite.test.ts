@@ -7,8 +7,8 @@ import { basename, dirname, join } from "node:path";
 import { digestJson, FailureError, type ArchitectureDebtReportV1 } from "@archcontext/contracts";
 import { createLandscape } from "@archcontext/core/architecture-domain";
 import { acquireLocalStoreWriterOwnership, localStoreWriterOwnershipPath, SqliteLocalStore, type ArchitectureDebtBaseCacheKey } from "../src/index";
-import { ownStartIdentity } from "../src/process-identity";
-import { acquireAdvisoryWriterLock, canonicalStorePath, STORE_WRITER_LOCK_SCHEMA_VERSION, type StoreWriterLockRecord } from "../src/writer-lock";
+import { createProcessIdentity, OWN_PROBE_RETRY_MS, ownStartIdentity, type ProcessProbeOps } from "../src/process-identity";
+import { acquireAdvisoryWriterLock, canonicalStorePath, publishExclusive as publishLockFileExclusive, STORE_WRITER_LOCK_SCHEMA_VERSION, type StoreWriterLockRecord } from "../src/writer-lock";
 
 const tempDirs: string[] = [];
 const openStores: SqliteLocalStore[] = [];
@@ -537,6 +537,7 @@ describe("@archcontext/local-runtime/local-store-sqlite discardable cache", () =
     let firstOwnership: { release(): void } | undefined;
     let injectedFirstRecovery = false;
     let contenderRmCalls = 0;
+    let contenderReplaceCalls = 0;
     let contenderError: unknown;
     try {
       acquireAdvisoryWriterLock({
@@ -556,6 +557,10 @@ describe("@archcontext/local-runtime/local-store-sqlite discardable cache", () =
             if (path === lockPath) contenderRmCalls += 1;
             rmSync(path, options);
           },
+          replace(path, payload) {
+            if (path === lockPath) contenderReplaceCalls += 1;
+            replaceFile(path, payload);
+          },
           sleepSync() {}
         }
       });
@@ -564,6 +569,8 @@ describe("@archcontext/local-runtime/local-store-sqlite discardable cache", () =
     }
     expect(firstOwnership).toBeDefined();
     expect(contenderRmCalls).toBe(0);
+    // A takeover writes the lock with replace(); the contender must not write A's live lock.
+    expect(contenderReplaceCalls).toBe(0);
     expect(contenderError).toBeInstanceOf(FailureError);
     expect(contenderError).toMatchObject({
       code: "AC_PRECONDITION_FAILED",
@@ -753,6 +760,56 @@ describe("@archcontext/local-runtime/local-store-sqlite discardable cache", () =
     expect(existsSync(lockPath)).toBe(false);
   });
 
+  test("a failed restore on release is reported and the same handle can retry it", () => {
+    const dbPath = makeTempDb("restore-fail.sqlite");
+    const lockPath = localStoreWriterOwnershipPath(dbPath);
+    const deadLock = JSON.stringify(deadLockRecord(dbPath, { storeFiles: { database: { dev: "1", ino: "2" }, wal: null, shm: null } }));
+    writeFileSync(lockPath, deadLock, "utf8");
+    let diskFull = false;
+    const ownership = acquireAdvisoryWriterLock({
+      lockPath,
+      databasePath: dbPath,
+      maxAttempts: 1,
+      admitDeadHolder() {},
+      ops: {
+        replace(path, payload) {
+          if (diskFull) throw errnoError("ENOSPC");
+          replaceFile(path, payload);
+        }
+      }
+    });
+    const held = readFileSync(lockPath, "utf8");
+    diskFull = true;
+    let caught: unknown;
+    try {
+      ownership.release();
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({ code: "AC_PRECONDITION_FAILED", reasonCode: "runtime-writer-lock-release-failed", retryable: true, details: { lockPath } });
+    expect((caught as Error).cause).toMatchObject({ code: "ENOSPC" });
+    expect(readFileSync(lockPath, "utf8")).toBe(held);
+    diskFull = false;
+    ownership.release();
+    expect(readFileSync(lockPath, "utf8")).toBe(deadLock);
+  });
+
+  test("link() errors of a filesystem without hard links name the requirement", () => {
+    const dbPath = makeTempDb("no-links.sqlite");
+    const lockPath = localStoreWriterOwnershipPath(dbPath);
+    // Node 24 on exFAT reports EISDIR (nodejs/node#65817).
+    for (const code of ["EPERM", "ENOTSUP", "EISDIR"]) {
+      let caught: unknown;
+      try {
+        publishLockFileExclusive(lockPath, "{}", () => { throw errnoError(code); });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toMatchObject({ code: "AC_PRECONDITION_FAILED", reasonCode: "runtime-writer-lock-filesystem-unsupported", details: { lockPath } });
+      expect(readdirSync(dirname(dbPath))).toEqual([]);
+    }
+  });
+
   test("a holder whose state cannot be proven is refused and its lock stays", () => {
     const dbPath = makeTempDb("unknown-holder.sqlite");
     const lockPath = localStoreWriterOwnershipPath(dbPath);
@@ -772,6 +829,67 @@ describe("@archcontext/local-runtime/local-store-sqlite discardable cache", () =
     expect(caught).toMatchObject({ code: "AC_PRECONDITION_FAILED", reasonCode: "runtime-writer-holder-unverified", retryable: true, details: { lockPath } });
     expect(readFileSync(lockPath, "utf8")).toBe(body);
     expect(readdirSync(dirname(dbPath))).toEqual(["unknown-holder.sqlite.cache.lock"]);
+  });
+
+  test("a delayed dead-guard cleanup and a third recovery leave exactly one owner", () => {
+    const dbPath = makeTempDb("interleaved.sqlite");
+    const lockPath = localStoreWriterOwnershipPath(dbPath);
+    const guardPath = `${lockPath}.reap`;
+    const deadGuard = JSON.stringify(deadLockRecord(dbPath, { token: "dead-guard" }));
+    writeFileSync(lockPath, JSON.stringify(deadLockRecord(dbPath)), "utf8");
+    writeFileSync(guardPath, deadGuard, "utf8");
+
+    const outcomes: Record<string, unknown> = {};
+    let interleaved = false;
+    const acquire = (name: string, run: () => { release(): void }) => {
+      try {
+        outcomes[name] = run();
+      } catch (error) {
+        outcomes[name] = error;
+      }
+    };
+    // B removes the dead guard, publishes its own and judges the lock dead. Then, before B takes over:
+    acquire("B", () => acquireAdvisoryWriterLock({
+      lockPath,
+      databasePath: dbPath,
+      maxAttempts: 3,
+      ops: { sleepSync() {} },
+      admitDeadHolder() {
+        if (interleaved) return;
+        interleaved = true;
+        // X read the dead guard before B removed it, and only now removes "it".
+        let staleReads = 0;
+        acquire("X", () => acquireAdvisoryWriterLock({
+          lockPath,
+          databasePath: dbPath,
+          maxAttempts: 1,
+          ops: {
+            readFileSync(path, encoding) {
+              if (path === guardPath && staleReads < 2) {
+                staleReads += 1;
+                return deadGuard;
+              }
+              return readFileSync(path, encoding);
+            },
+            sleepSync() {}
+          }
+        }));
+        // C finds no guard and takes over the dead lock.
+        acquire("C", () => acquireAdvisoryWriterLock({ lockPath, databasePath: dbPath, maxAttempts: 1, admitDeadHolder() {} }));
+      }
+    }));
+
+    expect(interleaved).toBe(true);
+    expect(outcomes.X).toMatchObject({ reasonCode: "runtime-writer-owned" });
+    expect(outcomes.C).not.toBeInstanceOf(Error);
+    expect(outcomes.B).toMatchObject({ reasonCode: "runtime-writer-owned" });
+    expect(JSON.parse(readFileSync(lockPath, "utf8"))).toMatchObject({ pid: process.pid, storeFiles: null });
+    // X moved B's live guard aside instead of unlinking it, and did not put it back.
+    const asides = readdirSync(dirname(dbPath)).filter((entry) => entry.startsWith(`${basename(guardPath)}.`) && entry.endsWith(".stale"));
+    expect(asides).toHaveLength(1);
+    expect(JSON.parse(readFileSync(join(dirname(dbPath), asides[0]!), "utf8"))).toMatchObject({ pid: process.pid });
+    (outcomes.C as { release(): void }).release();
+    expect(existsSync(lockPath)).toBe(false);
   });
 
   test("no acquisition takes the lock while a live recovery guard exists", () => {
@@ -857,5 +975,90 @@ describe("@archcontext/local-runtime/local-store-sqlite discardable cache", () =
     writeFileSync(localStoreWriterOwnershipPath(dbPath), lockBody);
     writeFileSync(`${dbPath}-journal`, "residual", "utf8");
     await expectUnprovenRefusal(dbPath);
+  });
+});
+
+function errnoError(code: string): NodeJS.ErrnoException {
+  return Object.assign(new Error(code), { code });
+}
+
+/** Probe operations for one pid; every call is counted. */
+function probeOps(platform: NodeJS.Platform, overrides: Partial<ProcessProbeOps>): ProcessProbeOps & { calls: { kill: number; spawn: number } } {
+  const calls = { kill: 0, spawn: 0 };
+  const base: ProcessProbeOps = {
+    platform,
+    kill() { calls.kill += 1; },
+    readFile(path) {
+      if (path === "/proc/sys/kernel/random/boot_id") return "boot\n";
+      throw errnoError("ENOENT");
+    },
+    spawn() {
+      calls.spawn += 1;
+      return { pid: 1, output: [], stdout: "", stderr: "", status: 1, signal: null };
+    },
+    now: () => 0
+  };
+  return Object.assign({ ...base, ...overrides }, { calls });
+}
+
+/** A /proc/<pid>/stat line with the given state and start ticks (field 22). */
+function procStat(state: string, startTicks: string): string {
+  return `4242 (writer) ${state} ${Array.from({ length: 18 }, () => "0").join(" ")} ${startTicks} 0`;
+}
+
+describe("process identity of a recorded lock holder", () => {
+  test("a live pid whose start time is hidden is unknown, never dead, on every platform", () => {
+    const eperm = () => { throw errnoError("EPERM"); };
+    // Linux with /proc mounted hidepid=2: another account's live process has no readable /proc entry.
+    const hidepid = createProcessIdentity(probeOps("linux", { kill: eperm }), 1);
+    expect(hidepid.recordedProcessState(4242, "linux:boot:100")).toBe("unknown");
+    expect(() => hidepid.processStartIdentity(4242)).toThrow("cannot probe the start time of process 4242");
+    for (const code of ["EACCES", "EPERM"]) {
+      const denied = createProcessIdentity(probeOps("linux", { readFile() { throw errnoError(code); } }), 1);
+      expect(denied.recordedProcessState(4242, "linux:boot:100")).toBe("unknown");
+    }
+    // ps that fails, and PowerShell that is denied or times out.
+    expect(createProcessIdentity(probeOps("darwin", { kill: eperm }), 1).recordedProcessState(4242, "ps:x")).toBe("unknown");
+    const timeout = { pid: 1, output: [], stdout: "", stderr: "", status: null, signal: "SIGTERM" as const, error: errnoError("ETIMEDOUT") };
+    expect(createProcessIdentity(probeOps("win32", { spawn: () => timeout }), 1).recordedProcessState(4242, "win32:1")).toBe("unknown");
+  });
+
+  test("a holder is dead only after ESRCH or a readable record of another process", () => {
+    const esrch = () => { throw errnoError("ESRCH"); };
+    expect(createProcessIdentity(probeOps("linux", { kill: esrch }), 1).recordedProcessState(4242, "linux:boot:100")).toBe("dead");
+    const stat = (text: string) => probeOps("linux", {
+      readFile: (path) => path.endsWith("boot_id") ? "boot\n" : text
+    });
+    expect(createProcessIdentity(stat(procStat("S", "100")), 1).recordedProcessState(4242, "linux:boot:100")).toBe("live");
+    expect(createProcessIdentity(stat(procStat("S", "200")), 1).recordedProcessState(4242, "linux:boot:100")).toBe("dead");
+    expect(createProcessIdentity(stat(procStat("Z", "100")), 1).recordedProcessState(4242, "linux:boot:100")).toBe("dead");
+    // The process exits between kill(pid, 0) and the /proc read: the second kill proves it.
+    let kills = 0;
+    const exits = probeOps("linux", { kill() { kills += 1; if (kills > 1) throw errnoError("ESRCH"); } });
+    expect(createProcessIdentity(exits, 1).recordedProcessState(4242, "linux:boot:100")).toBe("dead");
+  });
+
+  test("the own start identity is cached once conclusive and probed again after an inconclusive pause", () => {
+    let now = 0;
+    let status = 1;
+    const ops = probeOps("darwin", {
+      now: () => now,
+      spawn() {
+        ops.calls.spawn += 1;
+        return { pid: 1, output: [], stdout: status === 0 ? "Thu Dec 10 00:00:00 2026\n" : "", stderr: "", status, signal: null };
+      }
+    });
+    const identity = createProcessIdentity(ops, 77);
+    expect(() => identity.ownStartIdentity()).toThrow("cannot read its own process start time");
+    now = OWN_PROBE_RETRY_MS - 1;
+    expect(() => identity.ownStartIdentity()).toThrow();
+    expect(ops.calls.spawn).toBe(1);
+    status = 0;
+    now = OWN_PROBE_RETRY_MS;
+    expect(identity.ownStartIdentity()).toBe("ps:Thu Dec 10 00:00:00 2026");
+    now = OWN_PROBE_RETRY_MS * 10;
+    expect(identity.ownStartIdentity()).toBe("ps:Thu Dec 10 00:00:00 2026");
+    expect(identity.recordedProcessState(77, "ps:Thu Dec 10 00:00:00 2026")).toBe("live");
+    expect(ops.calls.spawn).toBe(2);
   });
 });

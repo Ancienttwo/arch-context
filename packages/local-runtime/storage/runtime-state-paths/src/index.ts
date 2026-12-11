@@ -88,20 +88,15 @@ function localStorePathOverride(env: Record<string, string | undefined>): string
   return override ? resolve(override) : undefined;
 }
 
-/**
- * Every local cache store path a daemon of this state root can serve: one per workspace state
- * directory, plus the ARCHCONTEXT_LOCAL_STORE_PATH override of this environment.
- */
-export function localCacheStorePaths(stateRoot: string, env: Record<string, string | undefined> = process.env): string[] {
-  const paths = new Set<string>();
+/** The local cache store path of every workspace state directory of `stateRoot`. */
+export function localCacheStorePaths(stateRoot: string): string[] {
+  const paths: string[] = [];
   const repositoriesDir = join(stateRoot, REPOSITORIES_DIR);
   for (const repository of safeReaddir(repositoriesDir)) {
     const worktreesDir = join(repositoriesDir, repository, WORKTREES_DIR);
-    for (const workspace of safeReaddir(worktreesDir)) paths.add(join(worktreesDir, workspace, LOCAL_CACHE_STORE_FILE));
+    for (const workspace of safeReaddir(worktreesDir)) paths.push(join(worktreesDir, workspace, LOCAL_CACHE_STORE_FILE));
   }
-  const override = localStorePathOverride(env);
-  if (override) paths.add(override);
-  return [...paths].sort();
+  return paths.sort();
 }
 
 function safeReaddir(dir: string): string[] {

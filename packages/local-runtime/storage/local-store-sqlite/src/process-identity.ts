@@ -1,10 +1,12 @@
-import { spawnSync } from "node:child_process";
+import { spawnSync, type SpawnSyncOptionsWithStringEncoding, type SpawnSyncReturns } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 /** `ps` answers in milliseconds. */
 const PS_PROBE_TIMEOUT_MS = 10_000;
 /** A cold `powershell.exe` start took up to 25 s on hosted Windows runners (docs/researches/20261012-windows-ci-flakes.md). */
 const POWERSHELL_PROBE_TIMEOUT_MS = 60_000;
+/** After an inconclusive probe of its own start time, a process waits this long before it probes again. */
+export const OWN_PROBE_RETRY_MS = 5_000;
 
 function readProcStat(pid: number): string {
   return readFileSync(`/proc/${pid}/stat`, "utf8");
@@ -35,86 +37,138 @@ export function isProcessAlive(
   }
 }
 
-/** One start-identity probe: the identity, proof that no such process exists, or no conclusion. */
-type StartIdentityProbe =
-  | { kind: "identity"; identity: string }
-  | { kind: "absent" }
-  | { kind: "inconclusive"; reason: string };
-
-let linuxBootId: string | undefined;
-
-function probeStartIdentity(pid: number, platform: NodeJS.Platform): StartIdentityProbe {
-  if (!Number.isInteger(pid) || pid <= 0) return { kind: "absent" };
-  if (platform === "linux") {
-    let stat: string;
-    try {
-      stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-      linuxBootId ??= readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { kind: "absent" };
-      return { kind: "inconclusive", reason: (error as Error).message };
-    }
-    // Field 22 (starttime); fields after the last ")" start at field 3.
-    const startTicks = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
-    if (!startTicks || !/^\d+$/.test(startTicks)) return { kind: "inconclusive", reason: "unreadable /proc start time" };
-    return { kind: "identity", identity: `linux:${linuxBootId}:${startTicks}` };
-  }
-  const windows = platform === "win32";
-  const probe = windows
-    ? spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().Ticks`], { encoding: "utf8", windowsHide: true, timeout: POWERSHELL_PROBE_TIMEOUT_MS })
-    : spawnSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", env: { LC_ALL: "C" }, timeout: PS_PROBE_TIMEOUT_MS });
-  if (probe.error) return { kind: "inconclusive", reason: probe.error.message };
-  const startTime = probe.stdout.trim().replace(/\s+/g, " ");
-  const valid = windows ? /^\d+$/.test(startTime) : startTime !== "";
-  if (probe.status === 0 && valid) return { kind: "identity", identity: `${windows ? "win32" : "ps"}:${startTime}` };
-  // A failed probe proves absence only when the process is gone. Otherwise, for example when
-  // Windows denies the StartTime of another account's process, it proves nothing.
-  if (isProcessAlive(pid, platform)) return { kind: "inconclusive", reason: `start time probe exited ${probe.status ?? "without a status"}` };
-  return { kind: "absent" };
-}
-
-let ownProbeResult: StartIdentityProbe | undefined;
-
-function ownProbe(): StartIdentityProbe {
-  // Probed once per process, success or failure, so this process never probes itself twice.
-  ownProbeResult ??= probeStartIdentity(process.pid, process.platform);
-  return ownProbeResult;
-}
-
-function probeFor(pid: number, platform: NodeJS.Platform): StartIdentityProbe {
-  return pid === process.pid && platform === process.platform ? ownProbe() : probeStartIdentity(pid, platform);
-}
-
-/**
- * An opaque value that names one process instance: the PID plus its start time (and boot ID on
- * Linux). A PID that the OS reuses after a crash or reboot gets a different value. Returns
- * undefined when no process has this PID. Throws when the probe reaches no conclusion, so a lock
- * owner is never judged without evidence.
- */
-export function processStartIdentity(pid: number, platform: NodeJS.Platform = process.platform): string | undefined {
-  const probe = probeFor(pid, platform);
-  if (probe.kind === "inconclusive") throw new Error(`archctx cannot probe the start time of process ${pid}: ${probe.reason}`);
-  return probe.kind === "identity" ? probe.identity : undefined;
+/** The operating-system calls a start-identity probe makes. Tests replace them. */
+export interface ProcessProbeOps {
+  platform: NodeJS.Platform;
+  kill(pid: number, signal: 0): void;
+  readFile(path: string): string;
+  spawn(command: string, args: string[], options: SpawnSyncOptionsWithStringEncoding): SpawnSyncReturns<string>;
+  now(): number;
 }
 
 export type RecordedProcessState = "live" | "dead" | "unknown";
 
-/**
- * The state of the process recorded as (pid, startIdentity). `dead` needs proof: no process has
- * the pid, or the process with the pid has another start identity. A probe that reaches no
- * conclusion gives `unknown`, never `dead`.
- */
-export function recordedProcessState(pid: number, startIdentity: string): RecordedProcessState {
-  if (!isProcessAlive(pid)) return "dead";
-  const probe = probeFor(pid, process.platform);
-  if (probe.kind === "absent") return "dead";
-  if (probe.kind === "inconclusive") return "unknown";
-  return probe.identity === startIdentity ? "live" : "dead";
+export interface ProcessIdentity {
+  /**
+   * An opaque value that names one process instance: the PID plus its start time (and boot ID on
+   * Linux). Undefined when no process has this PID. Throws when the probe reaches no conclusion.
+   */
+  processStartIdentity(pid: number): string | undefined;
+  /**
+   * The state of the process recorded as (pid, startIdentity). `dead` needs proof: kill(pid, 0)
+   * gives ESRCH, or a readable record shows that the process with the pid exited or has another
+   * start identity. When the pid exists but its start identity cannot be read, the state is
+   * `unknown`, never `dead`.
+   */
+  recordedProcessState(pid: number, startIdentity: string): RecordedProcessState;
+  /** This process's own start identity. */
+  ownStartIdentity(): string;
 }
 
-/** This process's own start identity, probed once. */
+type IdentityProbe =
+  | { kind: "identity"; identity: string }
+  | { kind: "exited" }
+  | { kind: "inconclusive"; reason: string };
+
+function errorCode(error: unknown): string | undefined {
+  return (error as NodeJS.ErrnoException | undefined)?.code;
+}
+
+export function createProcessIdentity(ops: ProcessProbeOps, ownPid: number = process.pid): ProcessIdentity {
+  let linuxBootId: string | undefined;
+  let own: { probe: IdentityProbe; at: number } | undefined;
+
+  /** kill(pid, 0): only ESRCH proves that no process has the pid. */
+  function pidExists(pid: number): boolean {
+    if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+    try {
+      ops.kill(pid, 0);
+      return true;
+    } catch (error) {
+      return errorCode(error) !== "ESRCH";
+    }
+  }
+
+  function probeIdentity(pid: number): IdentityProbe {
+    if (ops.platform === "linux") {
+      let stat: string;
+      try {
+        stat = ops.readFile(`/proc/${pid}/stat`);
+        linuxBootId ??= ops.readFile("/proc/sys/kernel/random/boot_id").trim();
+      } catch (error) {
+        // With /proc mounted hidepid=2, another account's live process gives ENOENT here.
+        return { kind: "inconclusive", reason: (error as Error).message };
+      }
+      const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      if (fields[0] === "Z" || fields[0] === "X") return { kind: "exited" };
+      // Field 22 (starttime); fields after the last ")" start at field 3.
+      const startTicks = fields[19];
+      if (!startTicks || !/^\d+$/.test(startTicks)) return { kind: "inconclusive", reason: "unreadable /proc start time" };
+      return { kind: "identity", identity: `linux:${linuxBootId}:${startTicks}` };
+    }
+    const windows = ops.platform === "win32";
+    const probe = windows
+      ? ops.spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().Ticks`], { encoding: "utf8", windowsHide: true, timeout: POWERSHELL_PROBE_TIMEOUT_MS })
+      : ops.spawn("/bin/ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", env: { LC_ALL: "C" }, timeout: PS_PROBE_TIMEOUT_MS });
+    if (probe.error) return { kind: "inconclusive", reason: probe.error.message };
+    const startTime = (probe.stdout ?? "").trim().replace(/\s+/g, " ");
+    const valid = windows ? /^\d+$/.test(startTime) : startTime !== "";
+    if (probe.status === 0 && valid) return { kind: "identity", identity: `${windows ? "win32" : "ps"}:${startTime}` };
+    return { kind: "inconclusive", reason: `start time probe exited ${probe.status ?? "without a status"}` };
+  }
+
+  function ownProbe(): IdentityProbe {
+    // A conclusive result stays; an inconclusive one is probed again only after a pause.
+    if (own && (own.probe.kind !== "inconclusive" || ops.now() - own.at < OWN_PROBE_RETRY_MS)) return own.probe;
+    own = { probe: probeIdentity(ownPid), at: ops.now() };
+    return own.probe;
+  }
+
+  /** The probe of a pid that exists; ESRCH, also after an inconclusive probe, proves the exit. */
+  function probe(pid: number): IdentityProbe | "absent" {
+    if (!pidExists(pid)) return "absent";
+    const result = pid === ownPid ? ownProbe() : probeIdentity(pid);
+    if (result.kind === "inconclusive" && !pidExists(pid)) return "absent";
+    return result;
+  }
+
+  return {
+    processStartIdentity(pid) {
+      const result = probe(pid);
+      if (result === "absent" || result.kind === "exited") return undefined;
+      if (result.kind === "inconclusive") throw new Error(`archctx cannot probe the start time of process ${pid}: ${result.reason}`);
+      return result.identity;
+    },
+    recordedProcessState(pid, startIdentity) {
+      const result = probe(pid);
+      if (result === "absent" || result.kind === "exited") return "dead";
+      if (result.kind === "inconclusive") return "unknown";
+      return result.identity === startIdentity ? "live" : "dead";
+    },
+    ownStartIdentity() {
+      const result = ownProbe();
+      if (result.kind !== "identity") throw new Error(`archctx cannot read its own process start time${result.kind === "inconclusive" ? `: ${result.reason}` : ""}`);
+      return result.identity;
+    }
+  };
+}
+
+const DEFAULT_PROCESS_IDENTITY = createProcessIdentity({
+  platform: process.platform,
+  kill: (pid, signal) => { process.kill(pid, signal); },
+  readFile: (path) => readFileSync(path, "utf8"),
+  spawn: (command, args, options) => spawnSync(command, args, options),
+  now: () => Date.now()
+});
+
+export function processStartIdentity(pid: number): string | undefined {
+  return DEFAULT_PROCESS_IDENTITY.processStartIdentity(pid);
+}
+
+export function recordedProcessState(pid: number, startIdentity: string): RecordedProcessState {
+  return DEFAULT_PROCESS_IDENTITY.recordedProcessState(pid, startIdentity);
+}
+
 export function ownStartIdentity(): string {
-  const probe = ownProbe();
-  if (probe.kind !== "identity") throw new Error(`archctx cannot read its own process start time${probe.kind === "inconclusive" ? `: ${probe.reason}` : ""}`);
-  return probe.identity;
+  return DEFAULT_PROCESS_IDENTITY.ownStartIdentity();
 }

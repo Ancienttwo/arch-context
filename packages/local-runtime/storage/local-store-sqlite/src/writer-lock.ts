@@ -46,7 +46,8 @@ export interface AdvisoryWriterLock {
   /**
    * Gives the lock up. For a lock with admitDeadHolder, a recovery of a dead holder that had bound
    * its files is undone until bindStoreFiles: the dead holder's record goes back in place byte for
-   * byte, so its residual files keep their provenance.
+   * byte, so its residual files keep their provenance. When that restore fails, it throws
+   * `runtime-writer-lock-release-failed` and the lock stays held, so a later call can retry.
    */
   release(): void;
 }
@@ -63,6 +64,7 @@ export interface WriterLockOps {
   readFileSync(path: string, encoding: BufferEncoding): string;
   lstatSync(path: string): { isFile(): boolean };
   rmSync(path: string, options: { force: boolean }): void;
+  renameSync(from: string, to: string): void;
   sleepSync(ms: number): void;
   now(): number;
   random(): number;
@@ -84,14 +86,19 @@ export interface AcquireAdvisoryWriterLockOptions {
 
 type LockInspection =
   | { status: "missing" }
-  | { status: "live"; record: StoreWriterLockRecord }
+  | { status: "live"; record: StoreWriterLockRecord; raw: string }
   | { status: "dead"; record: StoreWriterLockRecord; raw: string }
-  | { status: "unknown"; record: StoreWriterLockRecord }
+  | { status: "unknown"; record: StoreWriterLockRecord; raw: string }
   | { status: "unrecognized" };
 
-/** Errors of link(2) on a filesystem without hard links (FAT, exFAT, some SMB shares). */
-const NO_HARD_LINK_CODES = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"]);
+/**
+ * Errors of link(2) on a filesystem without hard links (FAT, exFAT, some SMB shares). Node 24 on
+ * exFAT reports EISDIR (nodejs/node#65817); link() of a regular file has no other EISDIR case.
+ */
+const NO_HARD_LINK_CODES = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EISDIR"]);
 const STAGING_SUFFIX = /^\.(\d+)\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
+/** `<guard>.<pid>.<uuid>.stale`: a live guard that a dead-guard removal moved aside. */
+const ASIDE_SUFFIX = /^\.(\d+)\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.stale$/;
 
 export function ensurePrivateDir(dir: string): void {
   const target = resolve(dir);
@@ -135,11 +142,12 @@ function stagingPath(path: string): string {
   return `${path}.${process.pid}.${randomUUID()}.tmp`;
 }
 
-function publishExclusive(path: string, payload: string): void {
+/** Creates `path` with the complete payload through link(2), or throws EEXIST. */
+export function publishExclusive(path: string, payload: string, link: (existing: string, target: string) => void = linkSync): void {
   const staged = stagingPath(path);
   writeFileSync(staged, payload, { encoding: "utf8", flag: "wx", mode: 0o600 });
   try {
-    linkSync(staged, path);
+    link(staged, path);
   } catch (error) {
     if (NO_HARD_LINK_CODES.has((error as NodeJS.ErrnoException).code ?? "")) {
       throw new FailureError("AC_PRECONDITION_FAILED", "runtime-writer-lock-filesystem-unsupported", { lockPath: path }, {}, { cause: error });
@@ -166,11 +174,12 @@ const DEFAULT_WRITER_LOCK_OPS: WriterLockOps = {
   startIdentity: ownStartIdentity,
   recordedProcessState,
   ensurePrivateDir,
-  publishExclusive,
+  publishExclusive: (path, payload) => publishExclusive(path, payload),
   replace,
   readFileSync: (path, encoding) => readFileSync(path, encoding),
   lstatSync: (path) => lstatSync(path),
   rmSync: (path, options) => rmSync(path, options),
+  renameSync: (from, to) => renameSync(from, to),
   sleepSync,
   now: () => Date.now(),
   random: () => Math.random(),
@@ -232,7 +241,7 @@ function inspectLockFile(path: string, storePath: string, ops: WriterLockOps): L
   if (!record) return { status: "unrecognized" };
   const state = ops.recordedProcessState(record.pid, record.startIdentity);
   if (state === "dead") return { status: "dead", record, raw };
-  return state === "live" ? { status: "live", record } : { status: "unknown", record };
+  return state === "live" ? { status: "live", record, raw } : { status: "unknown", record, raw };
 }
 
 /** The state of the writer lock at `lockPath` for the store at `databasePath`, read without a change. */
@@ -268,10 +277,44 @@ type ReapOutcome =
   | { kind: "refused"; error: FailureError }
   | { kind: "cleanup-failed"; error: unknown };
 
+function readRaw(path: string, ops: WriterLockOps): string | undefined {
+  try {
+    return ops.readFileSync(path, "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
 /**
- * Takes over a dead holder's lock under the `.reap` guard, so two recoveries never race. The
- * takeover replaces the dead record in one rename; the lock path is never empty, so no opener can
- * slip in. The new record keeps the dead holder's storeFiles until the store is admitted.
+ * Removes the dead guard judged from `deadRaw`, and only that guard: it is renamed aside, its
+ * bytes are compared, and only the same dead guard is unlinked. A guard that changed in the
+ * meantime belongs to a live recovery; it stays aside and is not put back, because putting it back
+ * could revive a guard whose owner already gave it up. That owner sees the loss before its
+ * takeover and retries; the staging sweep removes the aside file once its holder is dead.
+ */
+function removeDeadGuard(guardPath: string, deadRaw: string, ops: WriterLockOps): ReapOutcome {
+  const aside = `${guardPath}.${ops.pid}.${ops.randomUUID()}.stale`;
+  try {
+    ops.renameSync(guardPath, aside);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { kind: "contended" };
+    return { kind: "cleanup-failed", error };
+  }
+  if (readRaw(aside, ops) !== deadRaw) return { kind: "contended" };
+  try {
+    ops.rmSync(aside, { force: true });
+  } catch (error) {
+    return { kind: "cleanup-failed", error };
+  }
+  return { kind: "contended" };
+}
+
+/**
+ * Takes over a dead holder's lock under the `.reap` guard, so two recoveries never race. Right
+ * before the takeover the guard must still be this caller's and the lock must still be the exact
+ * dead record judged; otherwise the takeover is abandoned and acquisition retries. The takeover
+ * replaces the dead record in one rename; the lock path is never empty, so no opener can slip in.
+ * The new record keeps the dead holder's storeFiles until the store is admitted.
  */
 function tryTakeOverDeadLock(
   lockPath: string,
@@ -282,21 +325,16 @@ function tryTakeOverDeadLock(
 ): ReapOutcome {
   const guardPath = `${lockPath}.reap`;
   const guardToken = ops.randomUUID();
+  const guardRaw = JSON.stringify({ ...record, token: guardToken });
   try {
-    ops.publishExclusive(guardPath, JSON.stringify({ ...record, token: guardToken }));
+    ops.publishExclusive(guardPath, guardRaw);
   } catch (error) {
     if (error instanceof FailureError) return { kind: "refused", error };
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") return { kind: "cleanup-failed", error };
     const guard = inspectLockFile(guardPath, storePath, ops);
     if (guard.status === "unrecognized") return { kind: "refused", error: unrecognizedLock(guardPath) };
     if (guard.status === "unknown") return { kind: "refused", error: unverifiedHolder(guardPath) };
-    if (guard.status === "dead") {
-      try {
-        ops.rmSync(guardPath, { force: true });
-      } catch (cleanupError) {
-        if ((cleanupError as NodeJS.ErrnoException).code !== "ENOENT") return { kind: "cleanup-failed", error: cleanupError };
-      }
-    }
+    if (guard.status === "dead") return removeDeadGuard(guardPath, guard.raw, ops);
     return { kind: "contended" };
   }
 
@@ -306,6 +344,7 @@ function tryTakeOverDeadLock(
     if (current.status === "unknown") return { kind: "refused", error: unverifiedHolder(lockPath) };
     if (current.status !== "dead") return { kind: "contended" };
     if (admitDeadHolder) admitDeadHolder(current.record);
+    if (readRaw(guardPath, ops) !== guardRaw || readRaw(lockPath, ops) !== current.raw) return { kind: "contended" };
     // A store that admits residual files keeps the dead holder's bindings until it binds its own.
     const storeFiles = admitDeadHolder ? current.record.storeFiles : null;
     try {
@@ -321,7 +360,8 @@ function tryTakeOverDeadLock(
 
 /**
  * Removes staging files that a crash left beside the lock: `<lock>[.reap].<pid>.<uuid>.tmp` whose
- * complete record names this store and the same pid, which is provably dead. Any other file stays.
+ * complete record names this store and the same pid, which is provably dead, and set-aside guards
+ * whose holder is provably dead. Any other file stays.
  */
 function sweepStagingFiles(lockPath: string, storePath: string, ops: WriterLockOps): void {
   const dir = dirname(lockPath);
@@ -332,7 +372,15 @@ function sweepStagingFiles(lockPath: string, storePath: string, ops: WriterLockO
   } catch {
     return;
   }
+  const guardStem = `${basename(lockPath)}.reap`;
   for (const entry of entries) {
+    if (entry.startsWith(`${guardStem}.`) && ASIDE_SUFFIX.test(entry.slice(guardStem.length))) {
+      const path = join(dir, entry);
+      if (inspectLockFile(path, storePath, ops).status === "dead") {
+        try { ops.rmSync(path, { force: true }); } catch {}
+      }
+      continue;
+    }
     const stem = stems.find((candidate) => entry.startsWith(`${candidate}.`) && STAGING_SUFFIX.test(entry.slice(candidate.length)));
     if (!stem) continue;
     const filePid = Number(STAGING_SUFFIX.exec(entry.slice(stem.length))![1]);
@@ -426,14 +474,19 @@ export function acquireAdvisoryWriterLock(options: AcquireAdvisoryWriterLockOpti
     },
     release() {
       if (released) return;
-      released = true;
       if (recoveredRaw === undefined || recovered?.storeFiles == null || bound || !options.admitDeadHolder) {
+        released = true;
         removeOwnedFile(lockPath, storePath, record.token, ops);
         return;
       }
+      // A failed restore keeps this handle held, so the same process can call release() again.
       try {
-        if (parseLockRecord(ops.readFileSync(lockPath, "utf8"), storePath)?.token === record.token) ops.replace(lockPath, recoveredRaw);
-      } catch {}
+        const current = readRaw(lockPath, ops);
+        if (current !== undefined && parseLockRecord(current, storePath)?.token === record.token) ops.replace(lockPath, recoveredRaw);
+      } catch (error) {
+        throw new FailureError("AC_PRECONDITION_FAILED", "runtime-writer-lock-release-failed", { lockPath }, {}, { cause: error });
+      }
+      released = true;
     }
   };
 }

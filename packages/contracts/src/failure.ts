@@ -87,7 +87,7 @@ Object.assign(policies, {
 
   "ledger-worktree-claim-required": {code:"AC_PRECONDITION_FAILED", message:"Ledger write requires expectedWorktreeDigest.", facts:{}},
   "ledger-worktree-claim-changed": {code:"AC_PRECONDITION_FAILED", message:"Worktree digest changed before ledger write.", facts:{expectedWorktreeDigest:"sha256",actualWorktreeDigest:"sha256"}},
-  "rpc-version-mismatch": {code:"AC_RUNTIME_VERSION_UNSUPPORTED", message:"Runtime RPC version mismatch; run archctx daemon upgrade.",action:"upgrade-archctx-runtime",facts:{expected:"rpcVersion",received:"rpcVersion",action:"upgradeAction",upgradeCommand:"upgradeCommand"}},
+  "rpc-version-mismatch": {code:"AC_RUNTIME_VERSION_UNSUPPORTED", message:"Runtime RPC version mismatch; run archctx daemon stop, then rerun the command to start the installed version.",action:"upgrade-archctx-runtime",facts:{expected:"rpcVersion",received:"rpcVersion",action:"upgradeAction",upgradeCommand:"upgradeCommand"}},
   "semantic-model-directory-invalid": {"code": "AC_PRECONDITION_FAILED", "message": "semantic-model-directory-invalid.", "facts": {}},
   "semantic-model-entry-not-regular": {"code": "AC_PRECONDITION_FAILED", "message": "semantic-model-entry-not-regular.", "facts": {}},
   "accepted-committed-change-not-utf8": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-not-utf8.", "facts": {}},
@@ -185,6 +185,7 @@ Object.assign(policies, {
   "runtime-writer-lock-stale-cleanup-failed": {"code": "AC_PRECONDITION_FAILED", "message": "local-store-writer-lock-stale-cleanup-failed: stale writer lock could not be removed.", "facts": {}},
   "runtime-writer-holder-unverified": {"code": "AC_PRECONDITION_FAILED", "message": "archctx cannot prove whether the process recorded in the store writer lock still runs, for example because the operating system denies its start time. archctx leaves the lock in place. Retry; if this persists, stop that process or inspect the file named in lockPath.", "facts": {"lockPath": "localPath"}, "action": "inspect-diagnostics", "retryable": true},
   "runtime-writer-lock-filesystem-unsupported": {"code": "AC_PRECONDITION_FAILED", "message": "The local store needs a filesystem with hard-link support (not FAT, exFAT or some SMB shares) for its writer lock. Move the state directory, or set ARCHCONTEXT_LOCAL_STORE_PATH, to such a filesystem.", "facts": {"lockPath": "localPath"}, "action": "inspect-diagnostics", "retryable": false},
+  "runtime-writer-lock-release-failed": {"code": "AC_PRECONDITION_FAILED", "message": "archctx could not put the crashed writer's lock record back when it gave the store up, for example because the disk is full. This process still holds the lock named in lockPath; free the space and retry, or stop the process.", "facts": {"lockPath": "localPath"}, "action": "inspect-diagnostics", "retryable": true},
   "runtime-writer-lock-unrecognized": {"code": "AC_PRECONDITION_FAILED", "message": "The store writer lock file is not a writer lock this archctx can prove. archctx leaves it in place. Stop the process that wrote it, or inspect the file named in lockPath and remove it yourself.", "facts": {"lockPath": "localPath"}, "action": "inspect-diagnostics", "retryable": false},
   "local-store-unproven-file": {"code": "AC_PRECONDITION_FAILED", "message": "Local store target is not an ArchContext SQLite cache; refusing to modify or delete it.", "facts": {}},
   "rpc-input-invalid": {"code": "AC_SCHEMA_INVALID", "message": "Runtime RPC input invalid.", "facts": {}},
@@ -399,7 +400,7 @@ function dataRecord(value: unknown): Record<string, PropertyDescriptor> {
 const localEnums: Readonly<Record<string, readonly string[]>> = {
   projectionInputField: ["headSha","worktreeDigest","sourceFiles"],
   upgradeAction: ["upgrade-archctx-runtime"],
-  upgradeCommand: ["archctx daemon upgrade"],
+  upgradeCommand: ["archctx daemon stop"],
   ownershipAction: ["remove-whole-file-outputs-and-reapply"],
   historyReadReason: ARCHITECTURE_HISTORY_READ_REASONS,
   projectionManifestPath: [ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH],

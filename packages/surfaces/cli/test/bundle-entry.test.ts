@@ -363,6 +363,42 @@ describe("archctx daemon stop (#699)", () => {
       rmSync(workspace, { recursive: true, force: true });
     }
   }, TEST_TIMEOUT_MS);
+
+  test("checks every store the daemon opened, also one of an override that the stopping shell lacks", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "archctx-bundle-daemon-stop-override-"));
+    const stateRoot = join(workspace, "state");
+    const repo = join(workspace, "repo");
+    const override = join(workspace, "override", "cache.sqlite");
+    const env: NodeJS.ProcessEnv = { ...process.env, ARCHCONTEXT_STATE_DIR: stateRoot };
+    delete env.ARCHCONTEXT_LOCAL_STORE_PATH;
+    try {
+      mkdirSync(repo, { recursive: true });
+      mkdirSync(dirname(override), { recursive: true });
+      writeFileSync(join(repo, "README.md"), "# override store\n", "utf8");
+      execFileSync("git", ["init", "-q"], { cwd: repo });
+      execFileSync("git", ["add", "."], { cwd: repo });
+      execFileSync("git", ["-c", "user.name=ArchContext Test", "-c", "user.email=archcontext@example.test", "commit", "-q", "-m", "fixture"], { cwd: repo });
+
+      expect((await runBundle(repo, ["status", "--json"], { env: { ...env, ARCHCONTEXT_LOCAL_STORE_PATH: override } })).ok).toBe(true);
+      const daemon = inspectSingletonDaemonStatus(stateRoot);
+      expect(existsSync(`${override}.cache.lock`)).toBe(true);
+      // A residual beside the override store that the daemon's clean close does not remove.
+      const residual = `${override}.cache.lock.reap`;
+      writeFileSync(residual, "residual", "utf8");
+
+      const stopped = await runBundle(repo, ["daemon", "stop", "--json"], { env, allowFailure: true, expectExitCode: 1 });
+      expect(stopped).toMatchObject({
+        ok: false,
+        requestId: "daemon.stop",
+        error: { reasonCode: "daemon-stop-unclean", details: { pid: daemon.pid, leftovers: [residual], leftoverCount: 1 } }
+      });
+      expect(isProcessAlive(daemon.pid!)).toBe(false);
+      expect(readFileSync(residual, "utf8")).toBe("residual");
+    } finally {
+      await shutdownSingletonHost(stateRoot).catch(() => undefined);
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  }, TEST_TIMEOUT_MS);
 });
 
 describe("Node engine range at the bundled entry (#322)", () => {

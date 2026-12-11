@@ -506,8 +506,10 @@ export class SingletonHostServer {
     }
 
     if (req.method === "host.shutdown") {
+      // The stores are listed before the drain, so a stop can check exactly what this host opened.
+      const localStorePaths = this.pool.localStorePaths();
       setTimeout(() => void this.drainAndStop("shutdown"), 10);
-      return { ok: true, pid: process.pid, state: "Draining" as const };
+      return { ok: true, pid: process.pid, state: "Draining" as const, localStorePaths };
     }
 
     if (req.method === "host.evictWorktree") {

@@ -124,7 +124,7 @@ archctx audit approve <run-id>
 
 - `ARCHCONTEXT_GH_ISSUES_TOKEN` must be a GitHub fine-grained personal access token scoped to **Issues: write only** — no Contents, no Pull requests, no other permission. That scope bounds a leaked or misused token to filing/editing issues; it cannot push code, read source, or touch anything else in the repository. `archctx audit approve` never falls back to an ambient `gh auth login` session; without this token it fails closed.
 - Publishing to a repository whose probed visibility is not `private` requires a second, explicit confirmation: the command fails with the exact `--confirm-public-repo <token>` value to rerun with, printed in both the error and a CLI warning.
-- If a run stops partway through publishing (a `gh` failure, a crash), rerun with `archctx audit approve <run-id> --resume`. Every filed issue carries a digest footer that the resume path checks before creating anything, so already-filed drafts are never re-published. If this is the first audit run after upgrading `archctx` and a command instead reports a stale or incompatible daemon, run `archctx daemon upgrade` first (see `docs/runbooks/local-product-lifecycle.md`).
+- If a run stops partway through publishing (a `gh` failure, a crash), rerun with `archctx audit approve <run-id> --resume`. Every filed issue carries a digest footer that the resume path checks before creating anything, so already-filed drafts are never re-published. If this is the first audit run after upgrading `archctx` and a command instead reports a stale or incompatible daemon, run `archctx daemon stop`, then rerun the command, which starts the installed version (see `docs/runbooks/local-product-lifecycle.md`).
 
 ## Verification
 

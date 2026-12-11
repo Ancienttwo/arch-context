@@ -18,7 +18,7 @@
     "daemon": {
       "packageName": "@archcontext/local-runtime",
       "version": "0.21.1",
-      "entrypoint": "archctx daemon start",
+      "entrypoint": "archctx",
       "rpcSchemaVersion": "archcontext.runtime-rpc/v2"
     }
   },

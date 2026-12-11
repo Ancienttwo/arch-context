@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ARCHCONTEXT_PRODUCT_VERSION, FailureError, type JsonEnvelope } from "@archcontext/contracts";
 import type { PracticeCatalogCommandInput } from "@archcontext/core/practice-catalog";
@@ -470,7 +470,7 @@ export class HostClient {
 
   async shutdown(): Promise<SingletonHostStopResult> {
     this.close();
-    return stopStateRootDaemon(this.stateRoot, this.env, DEFAULT_HOST_STOP_TIMEOUT_MS);
+    return stopStateRootDaemon(this.stateRoot, DEFAULT_HOST_STOP_TIMEOUT_MS);
   }
 
   close(): void {
@@ -933,20 +933,18 @@ function daemonHoldsLock(
 }
 
 /** Sends host.shutdown to the daemon of `stateRoot` and waits until it releases the state root. */
-async function stopStateRootDaemon(
-  stateRoot: string,
-  env: Record<string, string | undefined>,
-  timeoutMs: number
-): Promise<SingletonHostStopResult> {
+async function stopStateRootDaemon(stateRoot: string, timeoutMs: number): Promise<SingletonHostStopResult> {
   const paths = daemonControlPaths(stateRoot);
   const meta = readDaemonConnectionFile(paths.daemonConnectionPath);
   let daemon: Pick<DaemonConnectionMetadata, "pid" | "startIdentity"> | undefined;
+  // The stores the daemon opened, as its shutdown reply lists them.
+  let openedStores: string[] = [];
   if (meta && isConnectionRecordLive(meta)) {
     daemon = meta;
     try {
       const { conn } = await openAndPingSocket(meta, 2_000);
       try {
-        await conn.call({ method: "host.shutdown" }, 2_000);
+        openedStores = shutdownReplyStores(await conn.call({ method: "host.shutdown" }, 2_000));
       } finally {
         conn.close();
       }
@@ -966,26 +964,35 @@ async function stopStateRootDaemon(
   while (Date.now() < exitDeadline && isConnectionRecordLive(daemon)) {
     await sleepMs(10);
   }
-  const leftovers = uncleanStopLeftovers(paths, daemon, stateRoot, env);
+  const leftovers = uncleanStopLeftovers(paths, daemon, stateRoot, openedStores);
   return leftovers.length > 0 ? { outcome: "unclean", pid: daemon.pid, leftovers } : { outcome: "stopped", pid: daemon.pid };
+}
+
+/** The absolute store paths of a `host.shutdown` reply; a reply without a valid list names none. */
+function shutdownReplyStores(reply: unknown): string[] {
+  const listed = (reply as { localStorePaths?: unknown } | null)?.localStorePaths;
+  if (!Array.isArray(listed)) return [];
+  return listed.filter((path): path is string => typeof path === "string" && isAbsolute(path));
 }
 
 /**
  * Files that prove the stopped daemon did not finish its graceful path: its own lock or connection
- * record, which the graceful path removes, and residual files of any cache store of this state root.
+ * record, which the graceful path removes, and residual files of the cache stores it opened (its
+ * shutdown reply) or that live in the state root.
  */
 function uncleanStopLeftovers(
   paths: ReturnType<typeof daemonControlPaths>,
   daemon: Pick<DaemonConnectionMetadata, "pid" | "startIdentity">,
   stateRoot: string,
-  env: Record<string, string | undefined>
+  openedStores: readonly string[]
 ): string[] {
   const leftovers: string[] = [];
   const lock = readDaemonLockRecord(paths.daemonLockPath);
   if (lock?.pid === daemon.pid && lock.startIdentity === daemon.startIdentity) leftovers.push(paths.daemonLockPath);
   const connection = readDaemonConnectionFile(paths.daemonConnectionPath);
   if (connection?.pid === daemon.pid && connection.startIdentity === daemon.startIdentity) leftovers.push(paths.daemonConnectionPath);
-  for (const storePath of localCacheStorePaths(stateRoot, env)) leftovers.push(...localStoreResidualFiles(storePath));
+  const stores = new Set([...localCacheStorePaths(stateRoot), ...openedStores]);
+  for (const storePath of [...stores].sort()) leftovers.push(...localStoreResidualFiles(storePath));
   return leftovers;
 }
 
@@ -998,7 +1005,7 @@ export async function shutdownSingletonHost(
     : (stateRootOrOptions ?? {});
   const env = options.env ?? process.env;
   const stateRoot = resolve(options.stateRoot ?? defaultArchContextStateRoot(env).path);
-  return stopStateRootDaemon(stateRoot, env, DEFAULT_HOST_STOP_TIMEOUT_MS);
+  return stopStateRootDaemon(stateRoot, DEFAULT_HOST_STOP_TIMEOUT_MS);
 }
 
 export function inspectSingletonDaemonStatus(

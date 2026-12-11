@@ -403,8 +403,11 @@ export class SqliteLocalStore implements RuntimeLocalStore {
     } catch (error) {
       try { db?.close(); } catch {}
       if (acquiredHere) {
-        ownership.release();
-        this.writerOwnership = undefined;
+        // A failed release keeps the ownership for a later close(); the open error stays the cause.
+        try {
+          ownership.release();
+          this.writerOwnership = undefined;
+        } catch {}
       }
       throw error;
     }
@@ -562,7 +565,9 @@ export class SqliteLocalStore implements RuntimeLocalStore {
   close(): void {
     try { this.db?.close(); } finally {
       this.db = undefined;
-      try { this.writerOwnership?.release(); } finally { this.writerOwnership = undefined; }
+      // A failed release keeps the ownership, so a later close() retries it.
+      this.writerOwnership?.release();
+      this.writerOwnership = undefined;
     }
   }
 }

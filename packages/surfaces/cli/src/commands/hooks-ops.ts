@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import {
   digestJson,
   errorEnvelope,
@@ -344,23 +344,27 @@ export async function runDaemonCommand(args: string[]): Promise<JsonEnvelope | F
   if (result.outcome === "timeout") {
     return toEnvelope("daemon.stop", new FailureError("AC_RUNTIME_UNAVAILABLE", "daemon-stop-timeout", { pid: result.pid }), "cli");
   }
-  if (result.outcome === "unclean") {
-    const leftovers = leftoversWithinBudget(result.leftovers);
-    return toEnvelope("daemon.stop", new FailureError("AC_PRECONDITION_FAILED", "daemon-stop-unclean", { pid: result.pid, leftovers, leftoverCount: result.leftovers.length }), "cli");
-  }
+  if (result.outcome === "unclean") return toEnvelope("daemon.stop", daemonStopUncleanFailure(result.pid, result.leftovers), "cli");
   return okEnvelope("daemon.stop", { stateRoot, ...result });
 }
 
-/** The first leftovers that fit the failure details budget; leftoverCount still counts all of them. */
-function leftoversWithinBudget(leftovers: readonly string[]): string[] {
-  const kept: string[] = [];
+/**
+ * The `daemon-stop-unclean` failure. `leftovers` names the first paths that the failure contract
+ * accepts (absolute, at most 1,024 UTF-8 bytes, one line) and that fit its budget; `leftoverCount`
+ * counts every leftover, so a path left out still counts.
+ */
+export function daemonStopUncleanFailure(pid: number, leftovers: readonly string[]): FailureError {
+  const named: string[] = [];
   let bytes = 0;
-  for (const path of leftovers.slice(0, 8)) {
-    bytes += Buffer.byteLength(JSON.stringify(path));
-    if (bytes > 4096) break;
-    kept.push(path);
+  for (const path of leftovers) {
+    if (named.length === 8) break;
+    if (!isAbsolute(path) || Buffer.byteLength(path) > 1024 || /[\0\r\n]/.test(path)) continue;
+    const size = Buffer.byteLength(JSON.stringify(path));
+    if (bytes + size > 4096) break;
+    bytes += size;
+    named.push(path);
   }
-  return kept;
+  return new FailureError("AC_PRECONDITION_FAILED", "daemon-stop-unclean", { pid, leftovers: named, leftoverCount: leftovers.length });
 }
 
 function doctorSqlite(cwd: string) {

@@ -102,6 +102,8 @@ export class SharedHostPool {
   private readonly repoPool = new Map<string, RepoPoolEntry>();
   private readonly worktrees = new Map<string, HostWorktreeCursorInfo>();
   private readonly workspaceDaemons = new Map<string, PooledWorkspaceDaemon>();
+  /** Every local cache store this host opened, for the stop check after it exits. */
+  private readonly openedLocalStorePaths = new Set<string>();
   private readonly inFlightStarts = new Map<string, Promise<PooledWorkspaceDaemon>>();
   private wasmPreloadPromise: Promise<void> | undefined;
   private wasmPreloaded = false;
@@ -248,6 +250,7 @@ export class SharedHostPool {
         pendingStart = (async () => {
           await this.evictIdleWorkspaceDaemonsIfFull();
           const { createStartedProductionDaemon } = await loadRuntimeDaemonModule();
+          this.openedLocalStorePaths.add(localStorePath);
           const daemon = await createStartedProductionDaemon({ root: cursor.workspaceRoot, localStorePath });
           const entry: PooledWorkspaceDaemon = {
             key,
@@ -360,6 +363,10 @@ export class SharedHostPool {
       wasmPreloaded: this.isWasmPreloaded(),
       totalEvictions: this.totalEvictions
     };
+  }
+
+  localStorePaths(): string[] {
+    return [...this.openedLocalStorePaths].sort();
   }
 
   async closeAll(): Promise<void> {

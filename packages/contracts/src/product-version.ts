@@ -109,7 +109,7 @@ export function productVersionManifest(): ProductVersionManifest {
       daemon: {
         packageName: "@archcontext/local-runtime",
         version: ARCHCONTEXT_PRODUCT_VERSION,
-        entrypoint: "archctx daemon start",
+        entrypoint: "archctx",
         rpcSchemaVersion: LOCAL_RUNTIME_RPC_SCHEMA_VERSION
       }
     },
