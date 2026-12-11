@@ -4,19 +4,23 @@ import { join, resolve } from "node:path";
 import {
   digestJson,
   errorEnvelope,
+  FailureError,
   isRepoRelativePosixPath,
   okEnvelope,
   productVersionManifest,
-  type Json
+  toEnvelope,
+  type FailureEnvelope,
+  type Json,
+  type JsonEnvelope
 } from "@archcontext/contracts";
 import { manifestDecisionDiagnostics, repositoryFingerprint } from "@archcontext/core/architecture-domain";
-import { inspectSingletonDaemonStatus } from "@archcontext/local-runtime/host";
+import { inspectSingletonDaemonStatus, shutdownSingletonHost } from "@archcontext/local-runtime/host";
 import { inspectBuiltinRepositoryCodeFacts, retiredCodeFactsProviderWarnings } from "@archcontext/local-runtime/builtin-code-facts";
 import { localEgressStatus } from "@archcontext/local-runtime/egress";
 import { localEgressAdmission, withLocalEgress } from "@archcontext/local-runtime/egress-admission";
 import { findRepositoryRoot, readHeadSha } from "@archcontext/local-runtime/git-adapter";
-import { defaultLocalStorePath, localStoreWriterOwnershipPath, runtimeStatePaths } from "@archcontext/local-runtime/local-store-sqlite";
-import { readAgentHost, readFlag, readRepeatedFlag } from "../cli-flags";
+import { defaultArchContextStateRoot, defaultLocalStorePath, localStoreWriterOwnershipPath, runtimeStatePaths } from "@archcontext/local-runtime/local-store-sqlite";
+import { projectionWriterStrayToken, readAgentHost, readFlag, readRepeatedFlag } from "../cli-flags";
 import type { AgentHost } from "../cli-types";
 import { diagnostics } from "../local-hardening";
 import { runSyncCheckpointDebt } from "./check";
@@ -325,6 +329,22 @@ function doctorGit(cwd: string) {
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
+}
+
+/**
+ * `archctx daemon stop` stops the singleton daemon of the current state root (`ARCHCONTEXT_STATE_DIR`
+ * or the OS user-data root), for every worktree it serves. It never starts a daemon.
+ */
+export async function runDaemonCommand(args: string[]): Promise<JsonEnvelope | FailureEnvelope> {
+  if (args[0] !== "stop" || projectionWriterStrayToken(args.slice(1), []) !== undefined) {
+    return errorEnvelope("daemon", "AC_SCHEMA_INVALID", "daemon has one subcommand: archctx daemon stop");
+  }
+  const stateRoot = defaultArchContextStateRoot(process.env).path;
+  const result = await shutdownSingletonHost({ stateRoot });
+  if (result.outcome === "timeout") {
+    return toEnvelope("daemon.stop", new FailureError("AC_RUNTIME_UNAVAILABLE", "daemon-stop-timeout", { pid: result.pid }), "cli");
+  }
+  return okEnvelope("daemon.stop", { stateRoot, ...result });
 }
 
 function doctorSqlite(cwd: string) {

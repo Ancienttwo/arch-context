@@ -120,7 +120,7 @@ export const CLI_HELP_COMMANDS = [
   "capabilities", "projection", "init", "index", "sync", "validate", "check", "model",
   "context", "status", "repo", "landscape", "recommendations", "refactor", "scan", "decide",
   "explore", "prepare", "practices", "checkpoint", "hook", "hooks", "plan", "apply", "hash",
-  "review", "complete", "manifest", "install", "uninstall", "doctor", "update",
+  "review", "complete", "manifest", "install", "uninstall", "doctor", "daemon", "update",
   "paths", "export", "resolve", "impact", "verify", "history", "flows",
   "state-machines", "deps", "constraints", "debt"
 ] as const;
@@ -170,6 +170,7 @@ export const CLI_HELP_EXAMPLES = [
   "archctx paths",
   "archctx update --check",
   "archctx doctor --check-updates",
+  "archctx daemon stop",
   "archctx explore start --foreground",
   "archctx docs anchors --json",
   "archctx export native --worktree --json",
@@ -244,6 +245,14 @@ export function cliHelpEnvelope(command: string, args: string[]): JsonEnvelope {
       command: "archctx model",
       usage: "archctx model <validate|resolve|export|history|show> [options] [--json]",
       description: "Read-only model query and validation namespace."
+    });
+  case "daemon":
+    return okEnvelope("help", {
+      command: "archctx daemon stop",
+      usage: "archctx daemon stop [--json]",
+      description: "Stop the singleton archctxd of the current state root (ARCHCONTEXT_STATE_DIR, or the OS user-data root). The daemon serves every worktree under that state root, so all of them lose it. Other state roots keep their daemons.",
+      result: "data.outcome is stopped when the daemon drained in-flight requests, closed its stores and released the state root, or not-running when no daemon held it. It never starts a daemon. If the daemon still holds the state root at the deadline, the command fails with daemon-stop-timeout.",
+      writes: "none; the daemon removes its own connection and lock files as it stops"
     });
   case "plan":
     return okEnvelope("plan", CLI_PLAN_HELP as unknown as Json);

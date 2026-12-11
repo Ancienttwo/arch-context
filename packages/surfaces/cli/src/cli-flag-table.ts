@@ -26,6 +26,7 @@ export const CLI_COMMAND_FLAGS: Readonly<Record<string, CliFlagSpec & { subcomma
   "complete": { value: ["--head-sha", "--posture", "--task", "--task-session-id"], boolean: [] },
   "constraints": { value: [], boolean: [] },
   "context": { value: ["--max-symbols", "--name", "--path", "--task"], boolean: ["--landscape"] },
+  "daemon": { value: [], boolean: [], subcommands: { stop: { value: [], boolean: [] } } },
   "deps": { value: ["--edge-limit", "--from", "--import-node-limit", "--into"], boolean: [] },
   "doctor": { value: [], boolean: ["--check-updates"] },
   "explore": {

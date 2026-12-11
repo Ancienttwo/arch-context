@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ARCHCONTEXT_NODE_RANGE, stableYaml, type Json } from "@archcontext/contracts";
-import { shutdownSingletonHost } from "@archcontext/local-runtime/host";
+import { inspectSingletonDaemonStatus, isProcessAlive, shutdownSingletonHost } from "@archcontext/local-runtime/host";
+import { daemonControlPaths } from "@archcontext/local-runtime/runtime-state-paths";
 import { selectDarwinSqliteLibrary } from "../bin/bun-darwin-sqlite";
 
 /**
@@ -296,6 +297,70 @@ describe("bundled bin/archctx.mjs (#297)", () => {
       rmSync(repo, { recursive: true, force: true });
       rmSync(stateDir, { recursive: true, force: true });
       rmSync(dbDir, { recursive: true, force: true });
+    }
+  }, TEST_TIMEOUT_MS);
+});
+
+describe("archctx daemon stop (#699)", () => {
+  test("stops only the daemon of the current state root, leaves its stores without sidecars, and is idempotent", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "archctx-bundle-daemon-stop-"));
+    const rootA = join(workspace, "state-a");
+    const rootB = join(workspace, "state-b");
+    const envA = { ...process.env, ARCHCONTEXT_STATE_DIR: rootA };
+    const envB = { ...process.env, ARCHCONTEXT_STATE_DIR: rootB };
+    const repo = join(workspace, "repo");
+    const linked = join(workspace, "repo-linked");
+    const other = join(workspace, "other");
+    try {
+      for (const dir of [repo, other]) {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "README.md"), "# daemon stop\n", "utf8");
+        execFileSync("git", ["init", "-q"], { cwd: dir });
+        execFileSync("git", ["add", "."], { cwd: dir });
+        execFileSync("git", ["-c", "user.name=ArchContext Test", "-c", "user.email=archcontext@example.test", "commit", "-q", "-m", "fixture"], { cwd: dir });
+      }
+      execFileSync("git", ["worktree", "add", "-q", linked], { cwd: repo });
+
+      // Root A serves two worktrees of one repository; root B serves another repository.
+      const stores: string[] = [];
+      for (const cwd of [repo, linked]) {
+        expect((await runBundle(cwd, ["status", "--json"], { env: envA })).ok).toBe(true);
+        stores.push(String((await runBundle(cwd, ["paths", "--json"], { env: envA })).data?.localStorePath));
+      }
+      expect((await runBundle(other, ["status", "--json"], { env: envB })).ok).toBe(true);
+      const daemonA = inspectSingletonDaemonStatus(rootA);
+      const daemonB = inspectSingletonDaemonStatus(rootB);
+      expect(daemonA.running && daemonB.running).toBe(true);
+      expect(stores[0]).not.toBe(stores[1]);
+      for (const store of stores) expect(existsSync(`${store}.cache.lock`)).toBe(true);
+
+      const stopped = await runBundle(linked, ["daemon", "stop", "--json"], { env: envA });
+      expect(stopped).toMatchObject({ ok: true, requestId: "daemon.stop", data: { stateRoot: rootA, outcome: "stopped", pid: daemonA.pid } });
+      expect(inspectSingletonDaemonStatus(rootA).running).toBe(false);
+      expect(isProcessAlive(daemonA.pid!)).toBe(false);
+      for (const store of stores) {
+        expect(existsSync(store)).toBe(true);
+        for (const leftover of ["-wal", "-shm", "-journal", ".cache.lock"]) expect(existsSync(`${store}${leftover}`)).toBe(false);
+      }
+
+      // Root B keeps its daemon and still answers.
+      expect(inspectSingletonDaemonStatus(rootB)).toMatchObject({ running: true, pid: daemonB.pid });
+      expect((await runBundle(other, ["status", "--json"], { env: envB })).ok).toBe(true);
+      expect(inspectSingletonDaemonStatus(rootB).pid).toBe(daemonB.pid);
+
+      // A second stop succeeds and starts nothing.
+      const again = await runBundle(repo, ["daemon", "stop"], { env: envA });
+      expect(again).toMatchObject({ ok: true, requestId: "daemon.stop", data: { stateRoot: rootA, outcome: "not-running" } });
+      expect(inspectSingletonDaemonStatus(rootA).running).toBe(false);
+      expect(existsSync(daemonControlPaths(rootA).daemonConnectionPath)).toBe(false);
+
+      const unknown = await runBundle(repo, ["daemon", "start"], { env: envA, allowFailure: true, expectExitCode: 1 });
+      expect(unknown).toMatchObject({ ok: false, error: { code: "AC_SCHEMA_INVALID" } });
+      expect(inspectSingletonDaemonStatus(rootA).running).toBe(false);
+    } finally {
+      await shutdownSingletonHost(rootA).catch(() => undefined);
+      await shutdownSingletonHost(rootB).catch(() => undefined);
+      rmSync(workspace, { recursive: true, force: true });
     }
   }, TEST_TIMEOUT_MS);
 });

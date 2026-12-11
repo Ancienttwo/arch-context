@@ -16,6 +16,7 @@ import {
 } from "@archcontext/contracts";
 import { readFileSync } from "node:fs";
 import { publishedSchemaResolver } from "../../../../contracts/test/published-schemas";
+import { canonicalStorePath, STORE_WRITER_LOCK_SCHEMA_VERSION } from "../../../storage/local-store-sqlite/src/writer-lock";
 import {
   ARCHCONTEXT_CODE_FACTS_APPLICATION_ID,
   CODE_FACTS_STORE_SCHEMA_VERSION,
@@ -377,18 +378,26 @@ describe("ADR-0059 Slice S1 contracts & content-addressed SQLite store", () => {
     }
   });
 
-  test("acquireCodeFactsWriterLock recovers stale PID locks and bounds unremovable stale-lock failures (#661)", () => {
+  test("acquireCodeFactsWriterLock recovers dead-holder locks and refuses an unrecognised lock path without removal (#661)", () => {
     const scratch = mkdtempSync(join(tmpdir(), "archctx-cf-lock-"));
     try {
       const dbPath = join(scratch, "code-facts.sqlite");
       const lockPath = codeFactsWriterLockPath(dbPath);
-      writeFileSync(lockPath, JSON.stringify({ pid: 99999999, databasePath: dbPath, token: "stale" }), "utf8");
+      writeFileSync(lockPath, JSON.stringify({
+        schemaVersion: STORE_WRITER_LOCK_SCHEMA_VERSION,
+        pid: 99999999,
+        startIdentity: "ps:Thu Jan  1 00:00:00 1970",
+        token: "stale",
+        acquiredAt: "2026-12-01T00:00:00.000Z",
+        storePath: canonicalStorePath(dbPath),
+        storeFiles: null
+      }), "utf8");
       const recovered = acquireCodeFactsWriterLock(dbPath);
       expect(JSON.parse(readFileSync(lockPath, "utf8"))).toMatchObject({ pid: process.pid });
       recovered.release();
       expect(existsSync(lockPath)).toBe(false);
 
-      // Unremovable directory at lockPath must fail boundedly without recursive deletion.
+      // A directory at lockPath, however old, is refused without any removal attempt.
       const blockedDbPath = join(scratch, "blocked.sqlite");
       const blockedLockPath = codeFactsWriterLockPath(blockedDbPath);
       mkdirSync(blockedLockPath);
@@ -406,9 +415,9 @@ describe("ADR-0059 Slice S1 contracts & content-addressed SQLite store", () => {
       expect(caught).toBeInstanceOf(FailureError);
       expect(caught).toMatchObject({
         code: "AC_PRECONDITION_FAILED",
-        reasonCode: "runtime-writer-lock-stale-cleanup-failed"
+        reasonCode: "runtime-writer-lock-unrecognized",
+        details: { lockPath: blockedLockPath }
       });
-      expect((caught as Error).cause).toBeDefined();
       expect(readFileSync(sentinel, "utf8")).toBe("preserve");
       expect(existsSync(`${blockedLockPath}.reap`)).toBe(false);
     } finally {

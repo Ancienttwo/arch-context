@@ -12,11 +12,11 @@ import {
   cleanupStaleConnectionAndSocket,
   ensurePrivateDaemonDir,
   isLockOwnedByToken,
-  ownStartIdentity,
   removeConnectionIfOwned,
   writeDaemonConnectionAtomic,
   type OwnedDaemonLock
 } from "./lock";
+import { ownStartIdentity } from "../../storage/local-store-sqlite/src/process-identity";
 import type { DaemonControlPaths } from "./lock-types";
 import { canonicalHostPath, SharedHostPool } from "./pool";
 import {

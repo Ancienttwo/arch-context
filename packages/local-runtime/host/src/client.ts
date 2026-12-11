@@ -37,17 +37,18 @@ import {
   cleanupStaleConnectionAndSocket,
   ensurePrivateDaemonDir,
   isConnectionRecordLive,
-  isProcessAlive,
   readDaemonConnectionFile,
   readDaemonLockRecord,
   tryAcquireBootstrapLock,
   type OwnedDaemonLock
 } from "./lock";
+import { isProcessAlive, isRecordedProcessLive } from "../../storage/local-store-sqlite/src/process-identity";
 import {
   ARCHCONTEXT_DAEMON_BOOT_TOKEN_ENV,
   ARCHCONTEXT_DAEMON_HOST_ENV,
   ARCHCONTEXT_DAEMON_IDLE_TIMEOUT_ENV,
   ARCHCONTEXT_DAEMON_MAX_OPEN_REPOS_ENV,
+  DEFAULT_HOST_DRAIN_TIMEOUT_MS,
   HOST_PRODUCTION_COMPOSITION_REPORT,
   hostPolicyEnvDigest,
   serializeRpcMessage,
@@ -465,29 +466,9 @@ export class HostClient {
     return this.request("host.evictWorktree", scope);
   }
 
-  async shutdown(): Promise<void> {
-    const paths = daemonControlPaths(this.stateRoot);
-    const meta = readDaemonConnectionFile(paths.daemonConnectionPath);
-    if (!meta || !isConnectionRecordLive(meta)) {
-      this.close();
-      return;
-    }
-    try {
-      const { conn } = await openAndPingSocket(meta, 2_000);
-      try {
-        await conn.call({ method: "host.shutdown" }, 2_000);
-      } finally {
-        conn.close();
-      }
-    } catch {
-      // May close socket immediately during drain.
-    } finally {
-      this.close();
-    }
-    const deadline = Date.now() + 3_000;
-    while (Date.now() < deadline && isConnectionRecordLive(meta)) {
-      await sleepMs(10);
-    }
+  async shutdown(): Promise<SingletonHostStopResult> {
+    this.close();
+    return stopStateRootDaemon(this.stateRoot, DEFAULT_HOST_STOP_TIMEOUT_MS);
   }
 
   close(): void {
@@ -925,19 +906,70 @@ export async function connectSingletonHostRuntimeClient(
   return new HostRuntimeClient(client, cwd, options.env ?? process.env);
 }
 
+/**
+ * How a stop of one state root ended. `stopped`: the daemon drained, closed its stores and released
+ * the state root. `timeout`: it still held the state root at the deadline. `not-running`: no live
+ * daemon held the state root, and nothing was started.
+ */
+export type SingletonHostStopResult =
+  | { outcome: "not-running" }
+  | { outcome: "stopped" | "timeout"; pid: number };
+
+/** The host drain bound plus time to close stores, release the lock and exit. */
+const DEFAULT_HOST_STOP_TIMEOUT_MS = DEFAULT_HOST_DRAIN_TIMEOUT_MS + 5_000;
+const HOST_EXIT_GRACE_MS = 3_000;
+
+function daemonHoldsLock(
+  paths: ReturnType<typeof daemonControlPaths>,
+  daemon: Pick<DaemonConnectionMetadata, "pid" | "startIdentity">
+): boolean {
+  const holder = readDaemonLockRecord(paths.daemonLockPath);
+  return holder?.pid === daemon.pid && holder.startIdentity === daemon.startIdentity && isConnectionRecordLive(daemon);
+}
+
+/** Sends host.shutdown to the daemon of `stateRoot` and waits until it releases the state root. */
+async function stopStateRootDaemon(stateRoot: string, timeoutMs: number): Promise<SingletonHostStopResult> {
+  const paths = daemonControlPaths(stateRoot);
+  const meta = readDaemonConnectionFile(paths.daemonConnectionPath);
+  let daemon: Pick<DaemonConnectionMetadata, "pid" | "startIdentity"> | undefined;
+  if (meta && isConnectionRecordLive(meta)) {
+    daemon = meta;
+    try {
+      const { conn } = await openAndPingSocket(meta, 2_000);
+      try {
+        await conn.call({ method: "host.shutdown" }, 2_000);
+      } finally {
+        conn.close();
+      }
+    } catch {
+      // The host may close the socket as it starts to drain, or be draining already.
+    }
+  } else {
+    // A draining daemon removes its connection file first but holds the lock until its stores close.
+    const lock = readDaemonLockRecord(paths.daemonLockPath);
+    if (lock?.kind === "daemon" && isRecordedProcessLive(lock.pid, lock.startIdentity)) daemon = lock;
+  }
+  if (!daemon) return { outcome: "not-running" };
+  const deadline = Date.now() + timeoutMs;
+  await waitForDaemonLockRelease(paths, daemon, deadline);
+  if (daemonHoldsLock(paths, daemon)) return { outcome: "timeout", pid: daemon.pid };
+  const exitDeadline = Math.min(deadline, Date.now() + HOST_EXIT_GRACE_MS);
+  while (Date.now() < exitDeadline && isConnectionRecordLive(daemon)) {
+    await sleepMs(10);
+  }
+  return { outcome: "stopped", pid: daemon.pid };
+}
+
+/** Stops the singleton daemon of one state root. It never starts a daemon. */
 export async function shutdownSingletonHost(
   stateRootOrOptions?: string | ConnectHostClientOptions
-): Promise<void> {
+): Promise<SingletonHostStopResult> {
   const options: ConnectHostClientOptions = typeof stateRootOrOptions === "string"
     ? { stateRoot: stateRootOrOptions }
     : (stateRootOrOptions ?? {});
   const env = options.env ?? process.env;
   const stateRoot = resolve(options.stateRoot ?? defaultArchContextStateRoot(env).path);
-  const paths = daemonControlPaths(stateRoot);
-  const meta = readDaemonConnectionFile(paths.daemonConnectionPath);
-  if (!meta || !isConnectionRecordLive(meta)) return;
-  const client = new HostClient(options);
-  await client.shutdown();
+  return stopStateRootDaemon(stateRoot, DEFAULT_HOST_STOP_TIMEOUT_MS);
 }
 
 export function inspectSingletonDaemonStatus(

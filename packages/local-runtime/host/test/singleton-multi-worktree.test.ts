@@ -497,8 +497,12 @@ describe("machine-wide singleton archctxd host & shared pools", () => {
     const recoveredPid = recoveredClient.getDaemonPid()!;
     expect(recoveredPid).not.toBe(reusedPid);
     expect(readDaemonConnectionFile(control.daemonConnectionPath)?.pid).toBe(recoveredPid);
-    await recoveredClient.shutdown();
+    expect(await recoveredClient.shutdown()).toEqual({ outcome: "stopped", pid: recoveredPid });
     expect(isProcessAlive(recoveredPid)).toBe(false);
+    expect(existsSync(control.daemonLockPath)).toBe(false);
+    // A stop of a state root without a live daemon starts nothing.
+    expect(await shutdownSingletonHost(stateRoot)).toEqual({ outcome: "not-running" });
+    expect(existsSync(control.daemonConnectionPath)).toBe(false);
 
     // 3. Verify explicit lifecycle state transitions Hibernated -> Starting -> Ready -> Draining -> Hibernated.
     const serverStateRoot = join(workspace, "server-state");

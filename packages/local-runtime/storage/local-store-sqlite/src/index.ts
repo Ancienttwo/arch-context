@@ -5,7 +5,14 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ARCHCONTEXT_LOCAL_STORE_PATH_ENV, runtimeStatePaths } from "../../runtime-state-paths/src/index";
-import { acquireAdvisoryWriterLock, ensurePrivateDir } from "./writer-lock";
+import {
+  acquireAdvisoryWriterLock,
+  ensurePrivateDir,
+  storeFileIdentity,
+  type AdvisoryWriterLock,
+  type StoreFileIdentity,
+  type StoreWriterLockRecord
+} from "./writer-lock";
 export { ARCHCONTEXT_STATE_DIR_ENV, ARCHCONTEXT_LOCAL_STORE_PATH_ENV, defaultArchContextStateRoot, runtimeStatePaths, type RuntimeStatePaths } from "../../runtime-state-paths/src/index";
 
 const runtimeRequire = createRequire(import.meta.url);
@@ -61,9 +68,7 @@ export interface PersistedRepositorySession {
   updatedAt: string;
 }
 
-export interface LocalStoreWriterOwnership {
-  release(): void;
-}
+export type LocalStoreWriterOwnership = AdvisoryWriterLock;
 
 export interface RuntimeLocalStore extends LocalStorePort {
   readArchitectureDebtBase(key: ArchitectureDebtBaseCacheKey): Promise<ArchitectureDebtReportV1 | undefined>;
@@ -96,13 +101,17 @@ export function localStoreWriterOwnershipPath(databasePath: string): string {
   return `${databasePath}.cache.lock`;
 }
 
-/** Acquires an exclusive advisory lock file via atomic O_CREAT|O_EXCL (`wx`) with bounded stale-PID cleanup. */
+/**
+ * Takes the store's writer lock. A dead holder's lock is recovered only when every residual
+ * sidecar beside the store is one that holder recorded; otherwise the lock and files stay as they are.
+ */
 export function acquireLocalStoreWriterOwnership(databasePath: string): LocalStoreWriterOwnership {
   return acquireAdvisoryWriterLock({
     lockPath: localStoreWriterOwnershipPath(databasePath),
     databasePath,
     maxAttempts: LOCK_ATTEMPTS,
-    retryMs: LOCK_RETRY_MS
+    retryMs: LOCK_RETRY_MS,
+    admitDeadHolder: (record) => { assertResidualSidecarsAdmitted(databasePath, record); }
   });
 }
 
@@ -123,6 +132,8 @@ function openSqliteDatabaseSync(databasePath: string): SqliteDatabase {
   if (process.versions.bun) {
     const bunSqlite = runtimeRequire("bun:sqlite");
     const db = new bunSqlite.Database(databasePath);
+    // Bun on macOS links the system SQLite, which keeps -wal and -shm after the last close.
+    if (databasePath !== ":memory:") db.fileControl(bunSqlite.constants.SQLITE_FCNTL_PERSIST_WAL, 0);
     return { exec: (s) => db.exec(s), prepare: (s) => db.query(s), close: () => { db.clearQueryCache(); db.close(); } };
   }
   if (process.versions.node) {
@@ -215,33 +226,58 @@ function classifyLocalStoreDatabase(db: SqliteDatabase): {
   return { kind: "proven-v2", applicationId };
 }
 
-function assertAbsentSidecars(databasePath: string): void {
-  for (const suffix of ["-wal", "-shm", "-journal"] as const) {
-    try {
-      lstatSync(`${databasePath}${suffix}`);
-      throw new FailureError("AC_PRECONDITION_FAILED", "local-store-unproven-file");
-    } catch (error) {
-      if (error instanceof FailureError) throw error;
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        throw new FailureError("AC_PRECONDITION_FAILED", "local-store-unproven-file");
-      }
-    }
+function unprovenFile(): FailureError {
+  return new FailureError("AC_PRECONDITION_FAILED", "local-store-unproven-file");
+}
+
+/** The identity of a regular sidecar file, null when absent; any other file type is refused. */
+function sidecarIdentity(path: string): StoreFileIdentity | null {
+  try {
+    if (!lstatSync(path).isFile()) throw unprovenFile();
+    return storeFileIdentity(path);
+  } catch (error) {
+    if (error instanceof FailureError) throw error;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw unprovenFile();
   }
 }
 
-function assertProvenOrAbsentLocalStore(databasePath: string): "absent" | "proven-v2" {
+function sameFile(left: StoreFileIdentity | null, right: StoreFileIdentity | null): boolean {
+  return left !== null && right !== null && left.dev === right.dev && left.ino === right.ino;
+}
+
+/**
+ * Residual `-wal`/`-shm` files are admitted only as the crash leftovers of the dead writer whose
+ * lock recorded exactly these files beside exactly this database. `-journal` is never admitted.
+ * Returns whether a `-wal` is present.
+ */
+function assertResidualSidecarsAdmitted(databasePath: string, recovered: StoreWriterLockRecord | undefined): boolean {
+  if (sidecarIdentity(`${databasePath}-journal`) !== null) throw unprovenFile();
+  const wal = sidecarIdentity(`${databasePath}-wal`);
+  const shm = sidecarIdentity(`${databasePath}-shm`);
+  if (wal === null && shm === null) return false;
+  const files = recovered?.storeFiles;
+  if (!files || !sameFile(files.database, storeFileIdentity(databasePath))) throw unprovenFile();
+  if (wal !== null && !sameFile(files.wal, wal)) throw unprovenFile();
+  if (shm !== null && !sameFile(files.shm, shm)) throw unprovenFile();
+  return wal !== null;
+}
+
+function assertProvenOrAbsentLocalStore(databasePath: string, recovered: StoreWriterLockRecord | undefined): "absent" | "proven-v2" {
   let stat;
   try {
     stat = lstatSync(databasePath);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      assertAbsentSidecars(databasePath);
+      for (const suffix of ["-wal", "-shm", "-journal"] as const) {
+        if (sidecarIdentity(`${databasePath}${suffix}`) !== null) throw unprovenFile();
+      }
       return "absent";
     }
-    throw new FailureError("AC_PRECONDITION_FAILED", "local-store-unproven-file");
+    throw unprovenFile();
   }
   if (!stat.isFile() || stat.size < SQLITE_MAGIC_HEADER.length) {
-    throw new FailureError("AC_PRECONDITION_FAILED", "local-store-unproven-file");
+    throw unprovenFile();
   }
   const header = Buffer.alloc(SQLITE_MAGIC_HEADER.length);
   let fd: number | undefined;
@@ -249,62 +285,38 @@ function assertProvenOrAbsentLocalStore(databasePath: string): "absent" | "prove
     fd = openSync(databasePath, "r");
     const bytesRead = readSync(fd, header, 0, header.length, 0);
     if (bytesRead < header.length || header.toString("ascii") !== SQLITE_MAGIC_HEADER) {
-      throw new FailureError("AC_PRECONDITION_FAILED", "local-store-unproven-file");
+      throw unprovenFile();
     }
   } catch (error) {
     if (error instanceof FailureError) throw error;
-    throw new FailureError("AC_PRECONDITION_FAILED", "local-store-unproven-file");
+    throw unprovenFile();
   } finally {
     if (fd !== undefined) {
       try { closeSync(fd); } catch {}
     }
   }
 
-  try {
-    lstatSync(`${databasePath}-journal`);
-    throw new FailureError("AC_PRECONDITION_FAILED", "local-store-unproven-file");
-  } catch (error) {
-    if (error instanceof FailureError) throw error;
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-      throw new FailureError("AC_PRECONDITION_FAILED", "local-store-unproven-file");
-    }
-  }
+  const hasWal = assertResidualSidecarsAdmitted(databasePath, recovered);
 
-  const walPath = `${databasePath}-wal`;
-  const shmPath = `${databasePath}-shm`;
-  let hasWal = false;
-  for (const [sidecarPath, isWal] of [[walPath, true], [shmPath, false]] as const) {
-    try {
-      const sidecarStat = lstatSync(sidecarPath);
-      if (!sidecarStat.isFile()) {
-        throw new FailureError("AC_PRECONDITION_FAILED", "local-store-unproven-file");
-      }
-      if (isWal) hasWal = true;
-    } catch (error) {
-      if (error instanceof FailureError) throw error;
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        throw new FailureError("AC_PRECONDITION_FAILED", "local-store-unproven-file");
-      }
-    }
-  }
-
+  // The admitted WAL is replayed into a staged copy first, so the real files change only when the
+  // replayed store is a proven v2 cache.
   let scratch: string | undefined;
   let probeDb: SqliteDatabase | undefined;
   try {
     scratch = mkdtempSync(join(realpathSync(tmpdir()), "archctx-store-probe-"));
     const stagedDb = join(scratch, "store.sqlite");
     copyFileSync(databasePath, stagedDb, fsConstants.COPYFILE_FICLONE);
-    if (hasWal) copyFileSync(walPath, `${stagedDb}-wal`, fsConstants.COPYFILE_FICLONE);
+    if (hasWal) copyFileSync(`${databasePath}-wal`, `${stagedDb}-wal`, fsConstants.COPYFILE_FICLONE);
     probeDb = openSqliteDatabaseSync(stagedDb);
     probeDb.exec("PRAGMA query_only = ON;");
     const classified = classifyLocalStoreDatabase(probeDb);
     if (classified.kind !== "proven-v2") {
-      throw new FailureError("AC_PRECONDITION_FAILED", "local-store-unproven-file");
+      throw unprovenFile();
     }
     return "proven-v2";
   } catch (error) {
     if (error instanceof FailureError) throw error;
-    throw new FailureError("AC_PRECONDITION_FAILED", "local-store-unproven-file");
+    throw unprovenFile();
   } finally {
     try { probeDb?.close(); } catch {}
     if (scratch !== undefined) rmSync(scratch, { recursive: true, force: true, maxRetries: 3 });
@@ -342,18 +354,41 @@ export class SqliteLocalStore implements RuntimeLocalStore {
     this.writerOwnership = acquireLocalStoreWriterOwnership(this.databasePath);
   }
 
+  /** Every file-backed connection runs under this store's writer lock, which records its files. */
   private connection(): SqliteDatabase {
     if (this.db) return this.db;
-    const probeState = this.databasePath === ":memory:" ? "absent" : assertProvenOrAbsentLocalStore(this.databasePath);
-    const allowEmpty = this.databasePath === ":memory:" || probeState === "absent";
-    const db = openSqliteDatabaseSync(this.databasePath);
+    if (this.databasePath === ":memory:") {
+      const db = openSqliteDatabaseSync(this.databasePath);
+      this.initSchema(db, true);
+      this.db = db;
+      return db;
+    }
+    const acquiredHere = this.writerOwnership === undefined;
+    this.acquireWriterOwnership();
+    const ownership = this.writerOwnership!;
+    let db: SqliteDatabase | undefined;
     try {
-      this.initSchema(db, allowEmpty);
+      const probeState = assertProvenOrAbsentLocalStore(this.databasePath, ownership.recovered);
+      db = openSqliteDatabaseSync(this.databasePath);
+      this.initSchema(db, probeState === "absent");
+      // A read in WAL mode opens -wal and -shm, so the lock can record them.
+      db.prepare("SELECT count(*) AS objects FROM sqlite_master").get();
+      const database = storeFileIdentity(this.databasePath);
+      if (database === null) throw unprovenFile();
+      ownership.bindStoreFiles({
+        database,
+        wal: storeFileIdentity(`${this.databasePath}-wal`),
+        shm: storeFileIdentity(`${this.databasePath}-shm`)
+      });
     } catch (error) {
-      try { db.close(); } catch {}
+      try { db?.close(); } catch {}
+      if (acquiredHere) {
+        ownership.release();
+        this.writerOwnership = undefined;
+      }
       throw error;
     }
-    if (this.databasePath !== ":memory:" && process.platform !== "win32" && existsSync(this.databasePath)) {
+    if (process.platform !== "win32" && existsSync(this.databasePath)) {
       try { chmodSync(this.databasePath, 0o600); } catch {}
     }
     this.db = db;

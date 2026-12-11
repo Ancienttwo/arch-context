@@ -25,8 +25,6 @@ export {
   cleanupStaleConnectionAndSocket,
   isConnectionRecordLive,
   isLockOwnedByToken,
-  isProcessAlive,
-  processStartIdentity,
   readDaemonConnectionFile,
   readDaemonLockRecord,
   releaseLockIfOwned,
@@ -36,6 +34,8 @@ export {
   type DaemonLockRecord,
   type OwnedDaemonLock
 } from "./lock";
+
+export { isProcessAlive, processStartIdentity } from "../../storage/local-store-sqlite/src/process-identity";
 
 export type { DaemonControlPaths } from "./lock-types";
 
@@ -60,7 +60,8 @@ export {
   inspectSingletonDaemonStatus,
   resolveHostRequestScope,
   shutdownSingletonHost,
-  type ConnectHostClientOptions
+  type ConnectHostClientOptions,
+  type SingletonHostStopResult
 } from "./client";
 
 export { runSingletonHostFromEnv } from "./daemon-entry";

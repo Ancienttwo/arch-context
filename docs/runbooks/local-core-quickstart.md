@@ -67,25 +67,19 @@ The host entrypoint is `archctx mcp`. It talks to the same repository daemon thr
 
 ## Stop The Local Daemon
 
-Stop the daemon for the current repository when the session is done:
+Stop the daemon when the session is done:
 
 ```bash
 archctx daemon stop
 ```
 
-Stopping the daemon removes transient connection and lock files from the reported runtime state directory. It does not delete `.archcontext/model`, generated projections, or retained local runtime state.
+One `archctxd` serves every repository and worktree under one state root: `ARCHCONTEXT_STATE_DIR` when it is set, otherwise the OS user-data root. `archctx daemon stop` stops that daemon, so the stop applies to every worktree under the state root, not only to the current repository. Daemons of other state roots keep running. The current directory does not select a daemon.
 
-The daemon also exits on its own after 30 minutes without a completed request, so an unattended repository does not accumulate a background process indefinitely. Override the idle window with `archctx daemon start --idle-timeout-ms <ms>` or the `ARCHCONTEXT_DAEMON_IDLE_TIMEOUT_MS` environment variable; `0` disables idle exit and keeps the daemon running until an explicit `archctx daemon stop`.
+The command waits until the daemon finishes its in-flight requests, closes its stores and releases the state root. It then prints `data.outcome: "stopped"` with the daemon `pid`. When no daemon holds the state root, it prints `data.outcome: "not-running"` and exits 0. It never starts a daemon. When the daemon still holds the state root at the deadline, the command fails with `daemon-stop-timeout`; run it again.
 
-A daemon whose worktree was deleted also exits after one idle window: the idle check closes every session whose root no longer exists. To see or stop such a daemon before that, list every daemon under the state root and stop one by its state directory or storage workspace id:
+A stopped daemon removes its connection and lock files and leaves no `-wal`, `-shm` or `.cache.lock` file beside the local cache stores. Stopping does not delete `.archcontext/model`, generated projections, or retained local runtime state.
 
-```bash
-archctx daemon list
-archctx daemon stop --state-dir <stateDir from daemon list>
-archctx daemon stop --workspace-id <storageWorkspaceId from daemon list>
-```
-
-`daemon list` reads only the control files under the state root (`ARCHCONTEXT_STATE_DIR`, or the OS user-data root), so it also shows daemons whose worktree is gone: each entry reports `root`, `rootExists`, `pid`, `pidAlive` and, when a live process holds the lock without a connection file, `lockOwnerPid`. `daemon stop` accepts at most one of `--state-dir` or `--workspace-id`; without either it stops the daemon of the current repository. Neither option reads the worktree, but the shell's own working directory must still exist: Node.js cannot start in a deleted directory, so `cd` somewhere else first.
+The daemon also exits on its own after 15 minutes without a request. Set `ARCHCONTEXT_DAEMON_IDLE_TIMEOUT_MS` to a positive number of milliseconds to change that window for the next daemon that starts.
 
 ## Optional LLM Advisory
 

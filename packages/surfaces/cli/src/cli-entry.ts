@@ -47,6 +47,7 @@ import { runExploreCommand, runPracticesCommand, runRecommendationsCommand, runR
 import {
   doctorManifest,
   doctorReport,
+  runDaemonCommand,
   runHookCommand,
   runHooksCommand,
   runtimePathsReport,
@@ -133,7 +134,7 @@ export async function runCli(command = "help", args: string[] = [], cwd = proces
   }
 }
 
-const GRAMMAR_SKIP_COMMANDS = new Set(["help", "--version", "capabilities", "paths", "install", "uninstall", "hooks", "update", "doctor"]);
+const GRAMMAR_SKIP_COMMANDS = new Set(["help", "--version", "capabilities", "paths", "install", "uninstall", "hooks", "update", "doctor", "daemon"]);
 
 function isDaemonHostRoutedCommand(command: string, args: string[], deps: CliRuntimeDeps): boolean {
   if (Object.keys(deps).length > 0) return false;
@@ -258,6 +259,7 @@ async function runCliUnchecked(command = "help", args: string[] = [], cwd: strin
     case "install": return okEnvelope("install", { marker: installMarker((readFlag(args, "--host") as any) ?? "generic") });
     case "uninstall": return okEnvelope("uninstall", { content: uninstallMarker(readFlag(args, "--content") ?? "", (readFlag(args, "--host") as any) ?? "generic") });
     case "doctor": return okEnvelope("doctor", await doctorReport(cwd, args) as unknown as Json);
+    case "daemon": return runDaemonCommand(args);
     case "update": {
       if (!args.includes("--check")) return errorEnvelope("update", "AC_CAPABILITY_UNSUPPORTED", "update only supports read-only checks; run archctx update --check");
       return okEnvelope("update.check", updateCheckReport({ checkUpdates: true }) as unknown as Json);
