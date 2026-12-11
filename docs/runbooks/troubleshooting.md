@@ -26,4 +26,4 @@ Rerun `archctx prepare --task "<task>"` and repeat the checkpoint before applyin
 
 ## Privacy audit failure
 
-Run `archctx privacy-audit` and `bun run verify`. Remove any cloud route or schema that accepts private content payloads.
+Run `bun run verify`. Remove any cloud route or schema that accepts private content payloads.

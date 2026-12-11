@@ -87,19 +87,6 @@ If the runtime daemon is unavailable, the hook should still return success with
 archctx hook enqueue --event post-edit --path src/app.ts --format json
 ```
 
-If the queue is saturated, inspect local state before retrying:
-
-```bash
-archctx jobs stats --format json
-archctx jobs list --status queued,running,expired --format json
-```
-
-If stale jobs are present after branch switches, cancel them explicitly:
-
-```bash
-archctx jobs cancel <job-id> --status expired --reason stale-branch-switch
-```
-
 ## Verification
 
 Minimum AL4 checks:
