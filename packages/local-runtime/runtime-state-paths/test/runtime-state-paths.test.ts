@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { createCommittedGitRepo, git } from "../../local-store-sqlite/test/git-fixtures";
 import { daemonControlPaths, runtimeStatePaths } from "../src/index";
 
@@ -37,12 +37,9 @@ test("runtime state paths use an OS/user-data root with singleton daemon paths a
       const posixPaths = daemonControlPaths(stateRoot, "linux");
       expect(posixPaths.daemonSocketPath).toBe(join(stateRoot, "daemon", "archctxd.sock"));
       const longStateRoot = join(stateRoot, "nested-".repeat(20) + "deep");
-      const longPosix = daemonControlPaths(longStateRoot, "darwin");
+      const longPosix = daemonControlPaths(longStateRoot, "darwin", 4242);
       expect(Buffer.byteLength(longPosix.daemonSocketPath, "utf8")).toBeLessThanOrEqual(100);
-      expect(longPosix.daemonSocketPath.endsWith(".sock")).toBe(true);
-      if (process.platform !== "win32") {
-        expect(longPosix.daemonSocketPath).toContain(`/archctxd-${process.getuid!()}-`);
-      }
+      expect(basename(longPosix.daemonSocketPath)).toMatch(/^archctxd-4242-[0-9a-f]{16}\.sock$/);
     } finally {
       rmSync(root, { recursive: true, force: true });
       rmSync(stateRoot, { recursive: true, force: true });
