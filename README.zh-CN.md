@@ -16,7 +16,6 @@ ArchContext 是嵌入 Agentic Coding Runtime 的软件架构控制循环。它�
 
 - ChangeSet apply 全程 fail-closed：无效 model 会被拒绝并回滚，而不是照常提交；文件写入意图会先于任何破坏性 rename 写入 journal；draft 的 precondition 会比对宣告的 HEAD/worktree/model base digest；ledger append 与 journal commit 共享同一个 SQLite transaction（`PRAGMA synchronous=FULL`）。
 - `.archcontext/` 下的写入由 realpath 父目录解析围堵，symlink 写入目标无法逃出仓库范围；ledger 持久化层执行统一的 privacy gate，secret 样式、raw diff 或自由文本 payload 会在落库前被拒绝。
-- `ledger project` 与 rollback 和其他写入一样走同一条 ChangeSet journal；ledger 到 YAML 的 round trip 会保留 schema 宣告字段，而不是把它们塞进不透明的 `metadata` blob。
 - ledger 的 state、replay、FTS 与 snapshot 均按完整的 worktree cursor（repository、worktree、branch、HEAD、digest）分区，append 时强制执行 base/resulting graph digest 的 CAS；崩溃恢复按 journal entry 逐条隔离，启动时的 cleanup 工作量每次运行都有界。
 
 ## Practice Assets 信任边界
