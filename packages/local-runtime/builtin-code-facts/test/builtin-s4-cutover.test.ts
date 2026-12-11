@@ -17,6 +17,7 @@ import {
   loadNativeModelFromArchContext,
   resolveArchitectureDocumentationLayout
 } from "@archcontext/core/projection-engine";
+import { shutdownSingletonHost } from "@archcontext/local-runtime/host";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
 import { createStartedProductionDaemon } from "@archcontext/local-runtime/runtime-daemon";
 import { defaultCodeFactsStorePath } from "@archcontext/local-runtime/code-facts-store";
@@ -24,6 +25,7 @@ import { runCli } from "../../../surfaces/cli/src/main";
 import { resolveCodeFactsProviderId, resolveEffectiveRepositoryProvider } from "../src/index";
 
 const tempDirs: string[] = [];
+const hostStateRoots: string[] = [];
 
 function makeTempDir(prefix: string): string {
   const dir = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
@@ -54,7 +56,12 @@ async function withIsolatedStateDir<T>(stateDir: string, fn: () => Promise<T>): 
   }
 }
 
-afterEach(() => {
+afterEach(async () => {
+  // `runCli` routes through the singleton archctxd that it spawns into the test state root. That
+  // detached process keeps the state files open (Windows refuses to remove them) until it exits.
+  for (const stateRoot of hostStateRoots.splice(0)) {
+    await shutdownSingletonHost(stateRoot);
+  }
   for (const dir of tempDirs.splice(0)) {
     try {
       execFileSync("git", ["worktree", "prune"], { cwd: dir, stdio: "ignore" });
@@ -68,6 +75,7 @@ afterEach(() => {
 function createMultiCapabilityFixtureRepo(): { root: string; stateDir: string } {
   const root = makeTempDir("archctx-s4-repo-");
   const stateDir = makeTempDir("archctx-s4-state-");
+  hostStateRoots.push(stateDir);
 
   git(root, "init", "--quiet");
   initializeArchContextModel(root, "S4 Builtin Cutover App", { noHooks: true, noSkills: true });

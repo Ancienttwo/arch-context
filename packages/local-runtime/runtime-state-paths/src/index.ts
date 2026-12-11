@@ -92,14 +92,15 @@ const POSIX_SOCKET_MAX_BYTES = 100;
  */
 export function daemonControlPaths(
   stateRoot: string,
-  platform: NodeJS.Platform = process.platform
+  platform: NodeJS.Platform = process.platform,
+  uid: number | undefined = process.getuid?.()
 ): Pick<RuntimeStatePaths, "daemonDir" | "daemonConnectionPath" | "daemonLockPath" | "daemonLogPath" | "daemonSocketPath"> {
   const resolvedStateRoot = resolve(stateRoot);
   const daemonDir = join(resolvedStateRoot, DAEMON_DIR);
   const stateHash = createHash("sha256").update(canonicalExistingAncestorPath(resolvedStateRoot)).digest("hex").slice(0, 16);
   const daemonSocketPath = platform === "win32"
     ? `\\\\.\\pipe\\archctxd-${stateHash}`
-    : resolvePosixDaemonSocketPath(daemonDir, stateHash);
+    : resolvePosixDaemonSocketPath(daemonDir, stateHash, uid);
   return {
     daemonDir,
     daemonConnectionPath: join(daemonDir, "archctxd.json"),
@@ -109,13 +110,13 @@ export function daemonControlPaths(
   };
 }
 
-function resolvePosixDaemonSocketPath(daemonDir: string, stateHash: string): string {
+function resolvePosixDaemonSocketPath(daemonDir: string, stateHash: string, uid: number | undefined): string {
   const preferred = join(daemonDir, "archctxd.sock");
   if (Buffer.byteLength(preferred, "utf8") <= POSIX_SOCKET_MAX_BYTES) return preferred;
   // A temp directory is shared by local users: the uid separates their names, and the daemon and
   // client refuse a socket that another user owns.
-  if (typeof process.getuid !== "function") throw new Error("a POSIX daemon socket path requires a user id");
-  const name = `archctxd-${process.getuid()}-${stateHash}.sock`;
+  if (uid === undefined) throw new Error("a POSIX daemon socket path requires a user id");
+  const name = `archctxd-${uid}-${stateHash}.sock`;
   const fallback = join(tmpdir(), name);
   if (Buffer.byteLength(fallback, "utf8") <= POSIX_SOCKET_MAX_BYTES) return fallback;
   return `/tmp/${name}`;
