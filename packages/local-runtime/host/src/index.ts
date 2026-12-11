@@ -1,5 +1,4 @@
 export {
-  ARCHCONTEXT_DAEMON_BOOT_TOKEN_ENV,
   ARCHCONTEXT_DAEMON_HOST_ENV,
   ARCHCONTEXT_DAEMON_IDLE_TIMEOUT_ENV,
   ARCHCONTEXT_DAEMON_MAX_OPEN_REPOS_ENV,
@@ -23,17 +22,11 @@ export {
 export {
   claimDaemonLock,
   cleanupStaleConnectionAndSocket,
-  isConnectionRecordLive,
-  isLockOwnedByToken,
-  isProcessAlive,
-  processStartIdentity,
+  isDaemonLockHeld,
   readDaemonConnectionFile,
-  readDaemonLockRecord,
-  releaseLockIfOwned,
   removeConnectionIfOwned,
-  tryAcquireBootstrapLock,
-  writeDaemonConnectionAtomic,
-  type DaemonLockRecord,
+  publishDaemonConnection,
+  socketAnswers,
   type OwnedDaemonLock
 } from "./lock";
 
@@ -60,7 +53,8 @@ export {
   inspectSingletonDaemonStatus,
   resolveHostRequestScope,
   shutdownSingletonHost,
-  type ConnectHostClientOptions
+  type ConnectHostClientOptions,
+  type SingletonHostStopResult
 } from "./client";
 
 export { runSingletonHostFromEnv } from "./daemon-entry";

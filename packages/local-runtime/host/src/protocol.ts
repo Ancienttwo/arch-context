@@ -12,7 +12,6 @@ export const DEFAULT_MAX_OPEN_REPOS = 16;
 export const DEFAULT_HOST_DRAIN_TIMEOUT_MS = 30_000;
 
 export const ARCHCONTEXT_DAEMON_HOST_ENV = "ARCHCONTEXT_DAEMON_HOST";
-export const ARCHCONTEXT_DAEMON_BOOT_TOKEN_ENV = "ARCHCONTEXT_DAEMON_BOOT_TOKEN";
 export const ARCHCONTEXT_DAEMON_IDLE_TIMEOUT_ENV = "ARCHCONTEXT_DAEMON_IDLE_TIMEOUT_MS";
 export const ARCHCONTEXT_DAEMON_MAX_OPEN_REPOS_ENV = "ARCHCONTEXT_DAEMON_MAX_OPEN_REPOS";
 
@@ -24,8 +23,6 @@ export interface HostRequestScope {
 export interface DaemonConnectionMetadata {
   schemaVersion: "archcontext.daemon-connection/v1";
   pid: number;
-  /** `processStartIdentity(pid)` of the daemon, so a reused PID never reads as this daemon. */
-  startIdentity: string;
   socketPath: string;
   stateRoot: string;
   startedAt: string;

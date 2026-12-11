@@ -10,7 +10,7 @@ import {
 } from "./schema-kit";
 
 export const ARCHCONTEXT_PRODUCT_NAME = "archctx" as const;
-export const ARCHCONTEXT_PRODUCT_VERSION = "0.21.0" as const;
+export const ARCHCONTEXT_PRODUCT_VERSION = "0.21.1" as const;
 export const ARCHCONTEXT_PACKAGE_MANAGER = "bun@1.4.5" as const;
 export const ARCHCONTEXT_NODE_RANGE = ">=22.22 <27" as const;
 export const LOCAL_RUNTIME_RPC_SCHEMA_VERSION = "archcontext.runtime-rpc/v2" as const;
@@ -109,7 +109,7 @@ export function productVersionManifest(): ProductVersionManifest {
       daemon: {
         packageName: "@archcontext/local-runtime",
         version: ARCHCONTEXT_PRODUCT_VERSION,
-        entrypoint: "archctx daemon start",
+        entrypoint: "archctx",
         rpcSchemaVersion: LOCAL_RUNTIME_RPC_SCHEMA_VERSION
       }
     },

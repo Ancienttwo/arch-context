@@ -3,7 +3,9 @@ import { existsSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { CodeFactsBlobStore } from "../../code-facts/code-facts-store/src/index";
 import type { ArchctxDaemon } from "../runtime-daemon/src/index";
+import { CODE_FACTS_STORE_FILE } from "../../storage/runtime-state-paths/src/index";
 import {
+  createCodedError,
   DEFAULT_MAX_OPEN_REPOS,
   type HostRequestScope,
   type HostWorktreeCursorInfo
@@ -102,6 +104,12 @@ export class SharedHostPool {
   private readonly repoPool = new Map<string, RepoPoolEntry>();
   private readonly worktrees = new Map<string, HostWorktreeCursorInfo>();
   private readonly workspaceDaemons = new Map<string, PooledWorkspaceDaemon>();
+  /** Every local cache store this host opened, recorded before the open, for the stop check. */
+  private readonly openedLocalStorePaths = new Set<string>();
+  /** Every code-facts store this host admitted, for the same check. */
+  private readonly admittedCodeFactsPaths = new Set<string>();
+  /** After closeAll the pool admits no repository and opens no store, so both lists are final. */
+  private closed = false;
   private readonly inFlightStarts = new Map<string, Promise<PooledWorkspaceDaemon>>();
   private wasmPreloadPromise: Promise<void> | undefined;
   private wasmPreloaded = false;
@@ -172,10 +180,11 @@ export class SharedHostPool {
   }
 
   async acquireRepoPoolEntry(scope: HostRequestScope, options: { openStore?: boolean } = {}): Promise<RepoPoolEntry> {
+    if (this.closed) throw poolClosed();
     const repositoryAnchor = canonicalHostPath(scope.repositoryAnchor);
     const workspaceRoot = canonicalHostPath(scope.workspaceRoot);
     const storageRepositoryId = stableStorageId("repo", repositoryAnchor);
-    const databasePath = join(this.stateRoot, "repositories", storageRepositoryId, "code-facts.sqlite");
+    const databasePath = join(this.stateRoot, "repositories", storageRepositoryId, CODE_FACTS_STORE_FILE);
     const now = Date.now();
 
     let entry = this.repoPool.get(storageRepositoryId);
@@ -193,6 +202,7 @@ export class SharedHostPool {
         try { oldest?.store?.close(); } catch {}
         if (oldest) this.totalEvictions += 1;
       }
+      this.admittedCodeFactsPaths.add(databasePath);
       entry = {
         storageRepositoryId,
         repositoryAnchor,
@@ -206,12 +216,14 @@ export class SharedHostPool {
     if (options.openStore !== false && !entry.store && existsSync(entry.databasePath)) {
       try {
         const { CodeFactsBlobStore } = await loadCodeFactsStore();
+        if (this.closed) throw poolClosed();
         entry.store = CodeFactsBlobStore.openReadOnly(entry.databasePath);
       } catch {
         // Store may be mid-init or unproven; caller handles readiness checks.
         entry.store = undefined;
       }
     }
+    if (this.closed) throw poolClosed();
     return entry;
   }
 
@@ -234,6 +246,7 @@ export class SharedHostPool {
     localStorePath: string,
     run: (daemon: ArchctxDaemon, workspaceRoot: string) => Promise<T>
   ): Promise<T> {
+    if (this.closed) throw poolClosed();
     const cursor = this.touchWorktree(scope);
     await this.acquireRepoPoolEntry(scope, { openStore: false });
     const key = `${cursor.workspaceRoot}\0${localStorePath}`;
@@ -248,7 +261,13 @@ export class SharedHostPool {
         pendingStart = (async () => {
           await this.evictIdleWorkspaceDaemonsIfFull();
           const { createStartedProductionDaemon } = await loadRuntimeDaemonModule();
+          if (this.closed) throw poolClosed();
+          this.openedLocalStorePaths.add(localStorePath);
           const daemon = await createStartedProductionDaemon({ root: cursor.workspaceRoot, localStorePath });
+          if (this.closed) {
+            await daemon.stop();
+            throw poolClosed();
+          }
           const entry: PooledWorkspaceDaemon = {
             key,
             workspaceRoot: cursor.workspaceRoot,
@@ -362,16 +381,54 @@ export class SharedHostPool {
     };
   }
 
+  codeFactsStorePaths(): string[] {
+    return [...this.admittedCodeFactsPaths].sort();
+  }
+
+  localStorePaths(): string[] {
+    return [...this.openedLocalStorePaths].sort();
+  }
+
+  /** Closes every store and refuses new ones. Every close runs; their errors are thrown together. */
   async closeAll(): Promise<void> {
+    this.closed = true;
+    const errors: unknown[] = [];
     for (const [, entry] of [...this.workspaceDaemons.entries()]) {
-      await entry.daemon.stop().catch(() => undefined);
+      try {
+        await entry.daemon.stop();
+      } catch (error) {
+        errors.push(error);
+      }
     }
     this.workspaceDaemons.clear();
 
     for (const [, repoEntry] of [...this.repoPool.entries()]) {
-      try { repoEntry.store?.close(); } catch {}
+      try {
+        repoEntry.store?.close();
+      } catch (error) {
+        errors.push(error);
+      }
     }
     this.repoPool.clear();
     this.worktrees.clear();
+    if (this.admittedCodeFactsPaths.size > 0) {
+      try {
+        const { settleCodeFactsSidecars } = await loadCodeFactsStore();
+        for (const path of this.admittedCodeFactsPaths) {
+          try {
+            settleCodeFactsSidecars(path);
+          } catch (error) {
+            errors.push(error);
+          }
+        }
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    if (errors.length > 0) throw new AggregateError(errors, "closing the host pool failed");
   }
+}
+
+function poolClosed(): Error {
+  return createCodedError("AC_PRECONDITION_FAILED", "runtime-not-running", "archctxd is draining", true);
 }

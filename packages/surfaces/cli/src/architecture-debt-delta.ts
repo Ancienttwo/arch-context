@@ -92,39 +92,44 @@ async function syncDetachedWorktreeFacts(worktree: string, signal?: AbortSignal)
   }
 }
 
-async function readBaseDebt(root: string, cachePath: string, key: ArchitectureDebtBaseCacheKey, signal?: AbortSignal): Promise<ArchitectureDebtReportV1> {
+/** Each cache access holds the store's writer lock only for that access, not for the measurement. */
+async function withDebtCache<T>(cachePath: string, run: (store: SqliteLocalStore) => Promise<T>): Promise<T> {
   const store = new SqliteLocalStore(cachePath);
   try {
-    const cached = existsSync(cachePath) ? await store.readArchitectureDebtBase(key) : undefined;
-    if (cached !== undefined) return cached;
-    signal?.throwIfAborted();
-    const report = await withDetachedGitWorktree(root, key.baseSha, async worktree => {
-      signal?.throwIfAborted();
-      if (!existsSync(join(worktree, ".archcontext/manifest.yaml"))) {
-        return readDebtForDelta(worktree, key.measurementProfile);
-      }
-      if (key.measurementProfile === "complete") {
-        await syncDetachedWorktreeFacts(worktree, signal);
-        signal?.throwIfAborted();
-        return readDebtForDelta(worktree, "complete");
-      }
-      const editTime = readDebtForDelta(worktree, "edit-time");
-      if (hasCodeFactsGap(editTime)) {
-        await syncDetachedWorktreeFacts(worktree, signal);
-        signal?.throwIfAborted();
-        return readDebtForDelta(worktree, "edit-time");
-      }
-      return editTime;
-    });
-    signal?.throwIfAborted();
-    if (report.checks.every(check => check.coverage === "complete" || check.reasonCodes.every(reason =>
-      ["not-evaluated", "deferred-to-complete", "not-enabled", "model-not-adopted"].includes(reason)))) {
-      await store.saveArchitectureDebtBase(key, report);
-    }
-    return report;
+    return await run(store);
   } finally {
     store.close();
   }
+}
+
+async function readBaseDebt(root: string, cachePath: string, key: ArchitectureDebtBaseCacheKey, signal?: AbortSignal): Promise<ArchitectureDebtReportV1> {
+  const cached = existsSync(cachePath) ? await withDebtCache(cachePath, (store) => store.readArchitectureDebtBase(key)) : undefined;
+  if (cached !== undefined) return cached;
+  signal?.throwIfAborted();
+  const report = await withDetachedGitWorktree(root, key.baseSha, async worktree => {
+    signal?.throwIfAborted();
+    if (!existsSync(join(worktree, ".archcontext/manifest.yaml"))) {
+      return readDebtForDelta(worktree, key.measurementProfile);
+    }
+    if (key.measurementProfile === "complete") {
+      await syncDetachedWorktreeFacts(worktree, signal);
+      signal?.throwIfAborted();
+      return readDebtForDelta(worktree, "complete");
+    }
+    const editTime = readDebtForDelta(worktree, "edit-time");
+    if (hasCodeFactsGap(editTime)) {
+      await syncDetachedWorktreeFacts(worktree, signal);
+      signal?.throwIfAborted();
+      return readDebtForDelta(worktree, "edit-time");
+    }
+    return editTime;
+  });
+  signal?.throwIfAborted();
+  if (report.checks.every(check => check.coverage === "complete" || check.reasonCodes.every(reason =>
+    ["not-evaluated", "deferred-to-complete", "not-enabled", "model-not-adopted"].includes(reason)))) {
+    await withDebtCache(cachePath, (store) => store.saveArchitectureDebtBase(key, report));
+  }
+  return report;
 }
 
 /** Reports are already sorted. Only an opposing check with complete coverage proves absence. */

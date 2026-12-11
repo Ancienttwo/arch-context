@@ -1,22 +1,26 @@
 import { spawnSync } from "node:child_process";
 import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import {
   digestJson,
   errorEnvelope,
+  FailureError,
   isRepoRelativePosixPath,
   okEnvelope,
   productVersionManifest,
-  type Json
+  toEnvelope,
+  type FailureEnvelope,
+  type Json,
+  type JsonEnvelope
 } from "@archcontext/contracts";
 import { manifestDecisionDiagnostics, repositoryFingerprint } from "@archcontext/core/architecture-domain";
-import { inspectSingletonDaemonStatus } from "@archcontext/local-runtime/host";
+import { inspectSingletonDaemonStatus, shutdownSingletonHost } from "@archcontext/local-runtime/host";
 import { inspectBuiltinRepositoryCodeFacts, retiredCodeFactsProviderWarnings } from "@archcontext/local-runtime/builtin-code-facts";
 import { localEgressStatus } from "@archcontext/local-runtime/egress";
 import { localEgressAdmission, withLocalEgress } from "@archcontext/local-runtime/egress-admission";
 import { findRepositoryRoot, readHeadSha } from "@archcontext/local-runtime/git-adapter";
-import { defaultLocalStorePath, localStoreWriterOwnershipPath, runtimeStatePaths } from "@archcontext/local-runtime/local-store-sqlite";
-import { readAgentHost, readFlag, readRepeatedFlag } from "../cli-flags";
+import { defaultArchContextStateRoot, defaultLocalStorePath, isLocalStoreWriterOwned, localStoreWriterOwnershipPath, runtimeStatePaths } from "@archcontext/local-runtime/local-store-sqlite";
+import { projectionWriterStrayToken, readAgentHost, readFlag, readRepeatedFlag } from "../cli-flags";
 import type { AgentHost } from "../cli-types";
 import { diagnostics } from "../local-hardening";
 import { runSyncCheckpointDebt } from "./check";
@@ -327,11 +331,47 @@ function doctorGit(cwd: string) {
   }
 }
 
+/**
+ * `archctx daemon stop` stops the singleton daemon of the current state root (`ARCHCONTEXT_STATE_DIR`
+ * or the OS user-data root), for every worktree it serves. It never starts a daemon.
+ */
+export async function runDaemonCommand(args: string[]): Promise<JsonEnvelope | FailureEnvelope> {
+  if (args[0] !== "stop" || projectionWriterStrayToken(args.slice(1), []) !== undefined) {
+    return errorEnvelope("daemon", "AC_SCHEMA_INVALID", "daemon has one subcommand: archctx daemon stop");
+  }
+  const stateRoot = defaultArchContextStateRoot(process.env).path;
+  const result = await shutdownSingletonHost({ stateRoot });
+  if (result.outcome === "timeout") {
+    return toEnvelope("daemon.stop", new FailureError("AC_RUNTIME_UNAVAILABLE", "daemon-stop-timeout", result.pid === undefined ? {} : { pid: result.pid }), "cli");
+  }
+  if (result.outcome === "unclean") return toEnvelope("daemon.stop", daemonStopUncleanFailure(result.pid, result.leftovers), "cli");
+  return okEnvelope("daemon.stop", { stateRoot, ...result });
+}
+
+/**
+ * The `daemon-stop-unclean` failure. `leftovers` names the first paths that the failure contract
+ * accepts (absolute, at most 1,024 UTF-8 bytes, one line) and that fit its budget; `leftoverCount`
+ * counts every leftover, so a path left out still counts.
+ */
+export function daemonStopUncleanFailure(pid: number | undefined, leftovers: readonly string[]): FailureError {
+  const named: string[] = [];
+  let bytes = 0;
+  for (const path of leftovers) {
+    if (named.length === 8) break;
+    if (!isAbsolute(path) || Buffer.byteLength(path) > 1024 || /[\0\r\n]/.test(path)) continue;
+    const size = Buffer.byteLength(JSON.stringify(path));
+    if (bytes + size > 4096) break;
+    bytes += size;
+    named.push(path);
+  }
+  return new FailureError("AC_PRECONDITION_FAILED", "daemon-stop-unclean", { ...(pid === undefined ? {} : { pid }), leftovers: named, leftoverCount: leftovers.length });
+}
+
 function doctorSqlite(cwd: string) {
   const paths = runtimeStatePaths(cwd);
   const path = paths.localStorePath;
   const writerLockPath = localStoreWriterOwnershipPath(path);
-  return { path, exists: existsSync(path), writerLockPath, writerLocked: existsSync(writerLockPath), migrations: productVersionManifest().runtime.sqliteMigrations };
+  return { path, exists: existsSync(path), writerLockPath, writerLocked: isLocalStoreWriterOwned(path), migrations: productVersionManifest().runtime.sqliteMigrations };
 }
 
 function doctorPermissions(cwd: string) {

@@ -84,6 +84,8 @@ try {
   const pathsAfterUpgrade = await runArchctx(upgradedBin, ["paths"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
   assert(pathsAfterUpgrade.data?.localStorePath === pathsBeforeUpgrade.data?.localStorePath, "reinstall upgrade must retain runtime store path");
 
+  const stopped = await runArchctx(upgradedBin, ["daemon", "stop"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
+  assert(stopped.ok === true && stopped.data?.outcome === "stopped", "the daemon must stop cleanly before uninstall");
   await run("npm", ["uninstall", "--no-audit", "--no-fund", releasePackageName], { cwd: installDir, env: process.env }, PROCESS_TIMEOUT_MS);
   assert(!existsSync(upgradedBin), "archctx bin must be removed after uninstall");
   assert(existsSync(pathsBeforeUpgrade.data?.localStorePath), "uninstall must retain user runtime state outside package install dir");

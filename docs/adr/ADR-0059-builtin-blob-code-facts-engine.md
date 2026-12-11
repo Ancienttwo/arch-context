@@ -47,7 +47,7 @@ ArchContext will replace `@colbymchenry/codegraph` with a built-in, content-addr
    <OS-user-data>/repositories/<storage-repository-id>/code-facts.sqlite
    ```
    where `<storage-repository-id>` is derived from the canonical Git common directory.
-3. **Single-writer, zero-copy concurrent readers.** Writes (`sync`, `prepare`, lazy blob population) serialize through the `archctxd` single-writer boundary ([ADR-0005](ADR-0005-single-writer-runtime-daemon.md)) or a repository-scoped `code-facts.write.lock` PID/identity lock under the user-data partition when running daemonless. In-process readers open `code-facts.sqlite` directly via `new DatabaseSync(dbPath, { readOnly: true })` with zero file copying; WAL sidecars live lawfully in the mutable user-data partition rather than inside user checkouts.
+3. **Single-writer, zero-copy concurrent readers.** Writes (`sync`, `prepare`, lazy blob population) serialize through the `archctxd` single-writer boundary ([ADR-0005](ADR-0005-single-writer-runtime-daemon.md)) or the OS file lock on a repository-scoped `code-facts.sqlite.writer.lockdb` under the user-data partition when running daemonless. In-process readers open `code-facts.sqlite` directly via `new DatabaseSync(dbPath, { readOnly: true })` with zero file copying; WAL sidecars live lawfully in the mutable user-data partition rather than inside user checkouts.
 
 ### 2.2 Content-Addressed SQLite Schema (L1 Blob Store)
 

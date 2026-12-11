@@ -72,7 +72,7 @@ export function runtimeStatePaths(root = process.cwd(), env: Record<string, stri
     repositoryStateDir,
     workspaceStateDir,
     sharedCacheDir: join(repositoryStateDir, "shared", "cache"),
-    localStorePath: env[ARCHCONTEXT_LOCAL_STORE_PATH_ENV] ?? join(workspaceStateDir, "local-cache-v2.sqlite"),
+    localStorePath: localStorePathOverride(env) ?? join(workspaceStateDir, LOCAL_CACHE_STORE_FILE),
     ...daemonControlPaths(stateRoot.path),
     legacyControlDir,
     legacyLocalStorePath: join(legacyControlDir, "runtime.sqlite")
@@ -80,6 +80,40 @@ export function runtimeStatePaths(root = process.cwd(), env: Record<string, stri
 }
 
 const REPOSITORIES_DIR = "repositories";
+const LOCAL_CACHE_STORE_FILE = "local-cache-v2.sqlite";
+export const CODE_FACTS_STORE_FILE = "code-facts.sqlite";
+
+/** The ARCHCONTEXT_LOCAL_STORE_PATH override as an absolute path, resolved once against the current directory. */
+function localStorePathOverride(env: Record<string, string | undefined>): string | undefined {
+  const override = env[ARCHCONTEXT_LOCAL_STORE_PATH_ENV];
+  return override ? resolve(override) : undefined;
+}
+
+/** The local cache store path of every workspace state directory of `stateRoot`. */
+export function localCacheStorePaths(stateRoot: string): string[] {
+  const paths: string[] = [];
+  const repositoriesDir = join(stateRoot, REPOSITORIES_DIR);
+  for (const repository of safeReaddir(repositoriesDir)) {
+    const worktreesDir = join(repositoriesDir, repository, WORKTREES_DIR);
+    for (const workspace of safeReaddir(worktreesDir)) paths.push(join(worktreesDir, workspace, LOCAL_CACHE_STORE_FILE));
+  }
+  return paths.sort();
+}
+
+/** The repository code-facts stores under a state root (`repositories/<id>/code-facts.sqlite`). */
+export function codeFactsStorePaths(stateRoot: string): string[] {
+  const repositoriesDir = join(stateRoot, REPOSITORIES_DIR);
+  return safeReaddir(repositoriesDir).map((repository) => join(repositoriesDir, repository, CODE_FACTS_STORE_FILE)).sort();
+}
+
+function safeReaddir(dir: string): string[] {
+  try {
+    return readdirSync(dir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT" || (error as NodeJS.ErrnoException).code === "ENOTDIR") return [];
+    throw error;
+  }
+}
 const WORKTREES_DIR = "worktrees";
 const DAEMON_DIR = "daemon";
 const POSIX_SOCKET_MAX_BYTES = 100;
@@ -104,7 +138,7 @@ export function daemonControlPaths(
   return {
     daemonDir,
     daemonConnectionPath: join(daemonDir, "archctxd.json"),
-    daemonLockPath: join(daemonDir, "archctxd.lock"),
+    daemonLockPath: join(daemonDir, "archctxd.lockdb"),
     daemonLogPath: join(daemonDir, "archctxd.log"),
     daemonSocketPath
   };

@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { digestJson, FailureError, type ArchitectureDebtReportV1 } from "@archcontext/contracts";
 import { createLandscape } from "@archcontext/core/architecture-domain";
-import { acquireLocalStoreWriterOwnership, localStoreWriterOwnershipPath, SqliteLocalStore, type ArchitectureDebtBaseCacheKey } from "../src/index";
-import { acquireAdvisoryWriterLock } from "../src/writer-lock";
+import { acquireLocalStoreWriterOwnership, localStoreResidualFiles, localStoreWriterOwnershipPath, SqliteLocalStore, type ArchitectureDebtBaseCacheKey } from "../src/index";
+import { assertStoreFileAdmissible, ensureLockFile } from "../src/os-lock";
 
 const tempDirs: string[] = [];
 const openStores: SqliteLocalStore[] = [];
@@ -20,6 +21,102 @@ function makeTempDb(name = "runtime.sqlite"): string {
   const dir = mkdtempSync(join(tmpdir(), "archctx-sqlite-cache-"));
   tempDirs.push(dir);
   return join(dir, name);
+}
+
+const STORE_MODULE = join(import.meta.dir, "../src/index.ts");
+
+/**
+ * Runs a writer in a child process that writes `entries` and then dies by SIGKILL, so its lock,
+ * -wal and -shm stay behind exactly as a crashed archctxd leaves them.
+ */
+function crashWriter(dbPath: string, entries: Record<string, unknown>): void {
+  const marker = `${dbPath}.written`;
+  const script = `
+    const { writeFileSync } = await import("node:fs");
+    const { SqliteLocalStore } = await import(${JSON.stringify(STORE_MODULE)});
+    const store = new SqliteLocalStore(${JSON.stringify(dbPath)});
+    for (const [key, value] of Object.entries(${JSON.stringify(entries)})) await store.writeCacheEntry("ns", key, value);
+    writeFileSync(${JSON.stringify(marker)}, "");
+    process.kill(process.pid, "SIGKILL");
+  `;
+  expectKilled(spawnSync(process.execPath, ["-e", script], { encoding: "utf8" }));
+  expect(existsSync(marker)).toBe(true);
+  rmSync(marker);
+}
+
+/** Runs raw SQL on `dbPath` in WAL mode in a child that then dies by SIGKILL, leaving its WAL. */
+function crashRawWriter(dbPath: string, sql: string): void {
+  const script = `
+    const { Database } = require("bun:sqlite");
+    const db = new Database(${JSON.stringify(dbPath)});
+    db.exec("PRAGMA journal_mode = WAL;");
+    db.exec(${JSON.stringify(sql)});
+    process.kill(process.pid, "SIGKILL");
+  `;
+  expectKilled(spawnSync(process.execPath, ["-e", script], { encoding: "utf8" }));
+}
+
+function expectKilled(result: ReturnType<typeof spawnSync>): void {
+  // Windows has no signals: TerminateProcess ends the child with a non-zero exit code instead.
+  if (process.platform === "win32") expect(result.status === null || result.status === 0).toBe(false);
+  else expect(result.signal).toBe("SIGKILL");
+}
+
+const OS_LOCK_MODULE = join(import.meta.dir, "../src/os-lock.ts");
+
+/** Tries the store's writer lock from another process: "owner" (taken and released) or the refusal reason. */
+function acquireInChild(dbPath: string): string {
+  const script = `
+    const { acquireLocalStoreWriterOwnership } = await import(${JSON.stringify(STORE_MODULE)});
+    try { acquireLocalStoreWriterOwnership(${JSON.stringify(dbPath)}).release(); console.log("owner"); }
+    catch (error) { console.log(error.reasonCode ?? error.message); }
+  `;
+  return spawnSync(process.execPath, ["-e", script], { encoding: "utf8" }).stdout.trim();
+}
+
+/** Starts a child process that takes the store's writer lock and keeps it until it is killed. */
+async function holdWriterLock(dbPath: string): Promise<ReturnType<typeof spawn>> {
+  const ready = `${dbPath}.holding`;
+  const script = `
+    const { writeFileSync } = await import("node:fs");
+    const { acquireLocalStoreWriterOwnership } = await import(${JSON.stringify(STORE_MODULE)});
+    globalThis.held = acquireLocalStoreWriterOwnership(${JSON.stringify(dbPath)});
+    writeFileSync(${JSON.stringify(ready)}, "");
+    setInterval(() => {}, 1000);
+  `;
+  const child = spawn(process.execPath, ["-e", script], { stdio: "ignore" });
+  const deadline = Date.now() + 20_000;
+  while (!existsSync(ready)) {
+    if (Date.now() > deadline || child.exitCode !== null) throw new Error("lock holder did not start");
+    await new Promise((resolveWait) => setTimeout(resolveWait, 20));
+  }
+  rmSync(ready);
+  return child;
+}
+
+function storeFileBytes(dbPath: string): Record<string, Buffer | undefined> {
+  const out: Record<string, Buffer | undefined> = {};
+  for (const suffix of ["", "-wal", "-shm", "-journal", ".writer.lockdb"]) {
+    const path = `${dbPath}${suffix}`;
+    out[suffix || "db"] = existsSync(path) ? readFileSync(path) : undefined;
+  }
+  return out;
+}
+
+/** The open is refused and the files stay as they were; the lock file is the only file it may add. */
+async function expectUnprovenRefusal(dbPath: string): Promise<void> {
+  const lockName = basename(localStoreWriterOwnershipPath(dbPath));
+  const before = { ...storeFileBytes(dbPath), ".writer.lockdb": undefined };
+  const entriesBefore = readdirSync(dirname(dbPath)).filter((name) => name !== lockName).sort();
+  const store = new SqliteLocalStore(dbPath);
+  openStores.push(store);
+  await expect(store.readCacheEntry("ns", "any")).rejects.toMatchObject({
+    code: "AC_PRECONDITION_FAILED",
+    reasonCode: "local-store-unproven-file"
+  });
+  store.close();
+  expect({ ...storeFileBytes(dbPath), ".writer.lockdb": undefined }).toEqual(before);
+  expect(readdirSync(dirname(dbPath)).filter((name) => name !== lockName).sort()).toEqual(entriesBefore);
 }
 
 describe("@archcontext/local-runtime/local-store-sqlite discardable cache", () => {
@@ -106,7 +203,8 @@ describe("@archcontext/local-runtime/local-store-sqlite discardable cache", () =
       expect(readFileSync(overlappingPath)).toEqual(dbBytesBefore);
       expect(readFileSync(walPath)).toEqual(walBytesBefore);
       expect(readFileSync(shmPath)).toEqual(shmBytesBefore);
-      expect(readdirSync(dirname(overlappingPath)).sort()).toEqual(["overlapping.sqlite", "overlapping.sqlite-shm", "overlapping.sqlite-wal"]);
+      // The writer lock comes first, so its lock file is the one file the refused open adds.
+      expect(readdirSync(dirname(overlappingPath)).sort()).toEqual(["overlapping.sqlite", "overlapping.sqlite-shm", "overlapping.sqlite-wal", "overlapping.sqlite.writer.lockdb"]);
     } finally {
       overlappingDb.close();
     }
@@ -254,7 +352,7 @@ describe("@archcontext/local-runtime/local-store-sqlite discardable cache", () =
         reasonCode: "local-store-unproven-file"
       });
       expect(readFileSync(targetPath)).toEqual(bytesBefore);
-      expect(readdirSync(dirname(targetPath)).sort()).toEqual([testCase.name]);
+      expect(readdirSync(dirname(targetPath)).sort()).toEqual([testCase.name, `${testCase.name}.writer.lockdb`]);
     }
   });
 
@@ -311,22 +409,26 @@ describe("@archcontext/local-runtime/local-store-sqlite discardable cache", () =
     expect(await store.readLandscape(landscape.id)).toEqual(landscape);
   });
 
-  test("acquireLocalStoreWriterOwnership uses O_EXCL lock with stale-PID recovery and ignores legacy .writer.lock", () => {
+  test("the writer lock is an OS lock: a second acquirer is refused, a release frees it, and the lock file stays", () => {
     const dbPath = makeTempDb("locked.sqlite");
-    writeFileSync(`${dbPath}.writer.lock`, "", "utf8");
     const lockPath = localStoreWriterOwnershipPath(dbPath);
+    // Files of earlier lock formats prove nothing and stay untouched.
+    writeFileSync(`${dbPath}.writer.lock`, "", "utf8");
+    writeFileSync(`${dbPath}.cache.lock`, JSON.stringify({ pid: process.pid }), "utf8");
     const first = acquireLocalStoreWriterOwnership(dbPath);
     expect(existsSync(lockPath)).toBe(true);
-    expect(() => acquireLocalStoreWriterOwnership(dbPath)).toThrow();
+    // No descriptor of the held lock file is opened here: closing one would drop the lock.
+    expect(() => acquireLocalStoreWriterOwnership(dbPath)).toThrow(expect.objectContaining({ reasonCode: "runtime-writer-owned" }));
+    expect(acquireInChild(dbPath)).toBe("runtime-writer-owned");
     first.release();
-    expect(existsSync(lockPath)).toBe(false);
-
-    writeFileSync(lockPath, JSON.stringify({ pid: 99999999, databasePath: dbPath, token: "stale" }), "utf8");
-    const recovered = acquireLocalStoreWriterOwnership(dbPath);
-    const body = JSON.parse(readFileSync(lockPath, "utf8")) as { pid: number };
-    expect(body.pid).toBe(process.pid);
-    recovered.release();
-    expect(existsSync(lockPath)).toBe(false);
+    first.release();
+    const lockBytes = readFileSync(lockPath);
+    expect(acquireInChild(dbPath)).toBe("owner");
+    const second = acquireLocalStoreWriterOwnership(dbPath);
+    second.release();
+    expect(readFileSync(lockPath)).toEqual(lockBytes);
+    expect(readFileSync(`${dbPath}.cache.lock`, "utf8")).toBe(JSON.stringify({ pid: process.pid }));
+    expect(readdirSync(dirname(dbPath)).sort()).toEqual(["locked.sqlite.cache.lock", "locked.sqlite.writer.lock", "locked.sqlite.writer.lockdb"]);
   });
 
   test("preserves existing parent directory mode while tightening newly created directories (#660)", async () => {
@@ -339,19 +441,15 @@ describe("@archcontext/local-runtime/local-store-sqlite discardable cache", () =
     mkdirSync(sharedDir, { mode: 0o775 });
     chmodSync(sharedDir, 0o775);
     const customDbPath = join(sharedDir, "custom.sqlite");
-    const ownership = acquireLocalStoreWriterOwnership(customDbPath);
-    try {
-      expect(statSync(sharedDir).mode & 0o777).toBe(0o775);
-      expect(statSync(localStoreWriterOwnershipPath(customDbPath)).mode & 0o777).toBe(0o600);
-      const store = new SqliteLocalStore(customDbPath);
-      openStores.push(store);
-      await store.writeCacheEntry("ns", "k", { ok: true });
-      store.close();
-      expect(statSync(sharedDir).mode & 0o777).toBe(0o775);
-      expect(statSync(customDbPath).mode & 0o777).toBe(0o600);
-    } finally {
-      ownership.release();
-    }
+    const store = new SqliteLocalStore(customDbPath);
+    openStores.push(store);
+    store.acquireWriterOwnership();
+    expect(statSync(sharedDir).mode & 0o777).toBe(0o775);
+    expect(statSync(localStoreWriterOwnershipPath(customDbPath)).mode & 0o777).toBe(0o600);
+    await store.writeCacheEntry("ns", "k", { ok: true });
+    store.close();
+    expect(statSync(sharedDir).mode & 0o777).toBe(0o775);
+    expect(statSync(customDbPath).mode & 0o777).toBe(0o600);
 
     // 2. Pre-existing 0775 parent directory also keeps its mode when an incompatible file is refused.
     const refusedDir = join(baseDir, "shared-refused");
@@ -382,138 +480,242 @@ describe("@archcontext/local-runtime/local-store-sqlite discardable cache", () =
     expect(statSync(nestedParent).mode & 0o777).toBe(0o700);
   });
 
-  test("bounds stale-lock cleanup failures with backoff, preserves cause, and prevents concurrent stale takeover revocation (#661)", () => {
-    const dbPath = makeTempDb("stale-fail.sqlite");
+  test("refuses a lock file that is not an archctx lock database and leaves it in place", async () => {
+    const dbPath = makeTempDb("foreign-lock.sqlite");
     const lockPath = localStoreWriterOwnershipPath(dbPath);
-    const reapPath = `${lockPath}.reap`;
-
-    // 1. Persistent rmSync failure counts toward maxAttempts with backoff and surfaces a classifiable error + cause.
-    writeFileSync(lockPath, JSON.stringify({ pid: 99999999, databasePath: dbPath, token: "stale" }), "utf8");
-    const simulatedError = Object.assign(new Error("permission denied"), { code: "EACCES" });
-    let rmAttempts = 0;
-    const sleeps: number[] = [];
-    let caught: unknown;
-    try {
-      acquireAdvisoryWriterLock({
-        lockPath,
-        databasePath: dbPath,
-        maxAttempts: 4,
-        retryMs: 15,
-        ops: {
-          rmSync(path, options) {
-            if (path === lockPath) {
-              rmAttempts += 1;
-              throw simulatedError;
-            }
-            rmSync(path, options);
-          },
-          sleepSync(ms) { sleeps.push(ms); },
-          random: () => 0.5
-        }
+    const seed = new SqliteLocalStore(dbPath);
+    await seed.writeCacheEntry("ns", "k", { v: 1 });
+    seed.close();
+    for (const body of [JSON.stringify({ pid: 99999999, token: "foreign" }), "not a lock"]) {
+      writeFileSync(lockPath, body, "utf8");
+      const before = storeFileBytes(dbPath);
+      const store = new SqliteLocalStore(dbPath);
+      openStores.push(store);
+      await expect(store.readCacheEntry("ns", "k")).rejects.toMatchObject({
+        code: "AC_PRECONDITION_FAILED",
+        reasonCode: "runtime-writer-lock-unrecognized",
+        details: { lockPath }
       });
-    } catch (error) {
-      caught = error;
+      store.close();
+      expect(storeFileBytes(dbPath)).toEqual(before);
+      expect(localStoreResidualFiles.bind(undefined, dbPath)).toThrow(expect.objectContaining({ reasonCode: "runtime-writer-lock-unrecognized" }));
     }
-    expect(caught).toBeInstanceOf(FailureError);
-    expect(caught).toMatchObject({
-      code: "AC_PRECONDITION_FAILED",
-      reasonCode: "runtime-writer-lock-stale-cleanup-failed",
-      cause: simulatedError
-    });
-    expect(rmAttempts).toBe(4);
-    expect(sleeps).toEqual([22, 22, 22]);
-    expect(existsSync(reapPath)).toBe(false);
-    expect(JSON.parse(readFileSync(lockPath, "utf8"))).toMatchObject({ pid: 99999999, token: "stale" });
+    rmSync(lockPath);
+    mkdirSync(lockPath);
+    expect(() => acquireLocalStoreWriterOwnership(dbPath)).toThrow(expect.objectContaining({ reasonCode: "runtime-writer-lock-unrecognized" }));
+    expect(statSync(lockPath).isDirectory()).toBe(true);
+  });
 
-    // 2. Transient rmSync failure backs off and recovers once cleanup succeeds.
-    let transientFailures = 0;
-    const transientSleeps: number[] = [];
-    const recovered = acquireAdvisoryWriterLock({
-      lockPath,
-      databasePath: dbPath,
-      maxAttempts: 4,
-      retryMs: 10,
-      ops: {
-        rmSync(path, options) {
-          if (path === lockPath && transientFailures < 2) {
-            transientFailures += 1;
-            throw Object.assign(new Error("busy"), { code: "EBUSY" });
-          }
-          rmSync(path, options);
-        },
-        sleepSync(ms) { transientSleeps.push(ms); },
-        random: () => 0
+  test("a holder in another process keeps the lock until SIGKILL, and then the next opener takes it", async () => {
+    const dbPath = makeTempDb("killed-holder.sqlite");
+    const holder = await holdWriterLock(dbPath);
+    try {
+      const contender = new SqliteLocalStore(dbPath);
+      openStores.push(contender);
+      await expect(contender.writeCacheEntry("ns", "k", { v: 1 })).rejects.toMatchObject({ reasonCode: "runtime-writer-owned" });
+      expect(localStoreResidualFiles(dbPath)).toEqual([]);
+      const exited = new Promise((resolveExit) => holder.once("exit", resolveExit));
+      holder.kill("SIGKILL");
+      await exited;
+      await contender.writeCacheEntry("ns", "k", { v: 1 });
+      expect(await contender.readCacheEntry("ns", "k")).toEqual({ v: 1 });
+    } finally {
+      holder.kill("SIGKILL");
+    }
+  });
+
+  test("processes racing for a free lock leave exactly one owner", async () => {
+    // A third connection holds RESERVED while both racers start, so both read the file (SHARED)
+    // before either can lock it. A racer that set exclusive locking mode before BEGIN keeps its
+    // SHARED lock while it waits; when both waits end together, both give up. That ordering left
+    // no owner in about 1 of 12 rounds here, so 40 rounds miss it rarely.
+    const waitFor = async (paths: string[]) => {
+      const deadline = Date.now() + 15_000;
+      while (!paths.every((path) => existsSync(path)) && Date.now() < deadline) await new Promise((resolveWait) => setTimeout(resolveWait, 5));
+    };
+    for (let round = 0; round < 40; round += 1) {
+      const dir = mkdtempSync(join(tmpdir(), "archctx-lock-race-"));
+      tempDirs.push(dir);
+      const lockPath = join(dir, "race.lockdb");
+      ensureLockFile(lockPath);
+      const lockBytes = readFileSync(lockPath);
+      const go = join(dir, "go");
+      const done = join(dir, "done");
+      const contenders = [0, 1].map((index) => ({ ready: join(dir, `ready-${index}`), result: join(dir, `result-${index}`) }));
+      const children = contenders.map(({ ready, result }) => spawn(process.execPath, ["-e", `
+        const { existsSync, writeFileSync } = await import("node:fs");
+        const { acquireOsLock } = await import(${JSON.stringify(OS_LOCK_MODULE)});
+        writeFileSync(${JSON.stringify(ready)}, "");
+        while (!existsSync(${JSON.stringify(go)})) {}
+        const lock = acquireOsLock(${JSON.stringify(lockPath)});
+        writeFileSync(${JSON.stringify(result)}, lock ? "owner" : "busy");
+        // The owner holds until both racers have reported, so a slow racer cannot take a released lock.
+        if (lock) while (!existsSync(${JSON.stringify(done)})) await new Promise((resolveHold) => setTimeout(resolveHold, 10));
+      `], { stdio: "ignore" }));
+      await waitFor(contenders.map(({ ready }) => ready));
+      const blocker = new Database(lockPath);
+      blocker.exec("BEGIN IMMEDIATE");
+      writeFileSync(go, "");
+      await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+      blocker.exec("ROLLBACK");
+      blocker.close();
+      await waitFor(contenders.map(({ result }) => result));
+      const outcomes = contenders.map(({ result }) => existsSync(result) ? readFileSync(result, "utf8") : "no-result");
+      writeFileSync(done, "");
+      await Promise.all(children.map((child) => child.exitCode !== null ? undefined : new Promise((resolveExit) => child.once("exit", resolveExit))));
+      expect(outcomes.sort()).toEqual(["busy", "owner"]);
+      expect(readFileSync(lockPath)).toEqual(lockBytes);
+    }
+  }, 120_000);
+
+  test("a store path that names a lock file is refused, and the held lock survives the attempt", async () => {
+    const dbPath = makeTempDb("guarded.sqlite");
+    const lockPath = localStoreWriterOwnershipPath(dbPath);
+    const holder = acquireLocalStoreWriterOwnership(dbPath);
+    try {
+      for (const target of [lockPath, `${dirname(dbPath)}/other.lockdb`]) {
+        const store = new SqliteLocalStore(target);
+        openStores.push(store);
+        await expect(store.writeCacheEntry("ns", "k", { v: 1 })).rejects.toMatchObject({ reasonCode: "local-store-unproven-file" });
+        store.close();
       }
-    });
-    expect(transientFailures).toBe(2);
-    expect(transientSleeps).toEqual([10, 10]);
-    expect(JSON.parse(readFileSync(lockPath, "utf8"))).toMatchObject({ pid: process.pid });
-    recovered.release();
-    expect(existsSync(lockPath)).toBe(false);
-
-    // 3. Concurrent stale recovery: contender B sees stale lock before contender A wins, then must not unlink A's live lock.
-    writeFileSync(lockPath, JSON.stringify({ pid: 99999999, databasePath: dbPath, token: "stale" }), "utf8");
-    let firstOwnership: { release(): void } | undefined;
-    let injectedFirstRecovery = false;
-    let contenderRmCalls = 0;
-    let contenderError: unknown;
-    try {
-      acquireAdvisoryWriterLock({
-        lockPath,
-        databasePath: dbPath,
-        maxAttempts: 2,
-        retryMs: 5,
-        ops: {
-          openSync(path, flags, mode) {
-            if (path === reapPath && !injectedFirstRecovery) {
-              injectedFirstRecovery = true;
-              firstOwnership = acquireLocalStoreWriterOwnership(dbPath);
-            }
-            return openSync(path, flags, mode);
-          },
-          rmSync(path, options) {
-            if (path === lockPath) contenderRmCalls += 1;
-            rmSync(path, options);
-          },
-          sleepSync() {}
-        }
-      });
-    } catch (error) {
-      contenderError = error;
+      // The attempt opened no descriptor of the held lock file, so another process is still refused.
+      expect(acquireInChild(dbPath)).toBe("runtime-writer-owned");
+    } finally {
+      holder.release();
     }
-    expect(firstOwnership).toBeDefined();
-    expect(contenderRmCalls).toBe(0);
-    expect(contenderError).toBeInstanceOf(FailureError);
-    expect(contenderError).toMatchObject({
+    const stateRoot = dirname(dbPath);
+    expect(() => assertStoreFileAdmissible(join(stateRoot, "daemon", "archctxd.json"), { ARCHCONTEXT_STATE_DIR: stateRoot })).toThrow(
+      expect.objectContaining({ reasonCode: "local-store-unproven-file" })
+    );
+    expect(() => assertStoreFileAdmissible(join(stateRoot, "store.sqlite"), { ARCHCONTEXT_STATE_DIR: stateRoot })).not.toThrow();
+  });
+
+  test("a SQLite database at the lock path that is not an archctx lock is refused, every file unchanged", () => {
+    const listing = (dir: string) => Object.fromEntries(readdirSync(dir).sort().map((name) => [name, readFileSync(join(dir, name))]));
+    const cases: Array<[string, (lockPath: string) => void]> = [
+      ["a WAL database with its residual WAL", (lockPath) => crashRawWriter(lockPath, "CREATE TABLE t(x); INSERT INTO t VALUES (1);")],
+      ["a WAL database without sidecars", (lockPath) => {
+        crashRawWriter(lockPath, "CREATE TABLE t(x); INSERT INTO t VALUES (1);");
+        const seed = new Database(lockPath);
+        seed.close();
+        for (const suffix of ["-wal", "-shm"]) rmSync(`${lockPath}${suffix}`, { force: true });
+      }],
+      ["a rollback database without the lock marker", (lockPath) => {
+        const seed = new Database(lockPath);
+        seed.exec("CREATE TABLE t(x); PRAGMA user_version = 1;");
+        seed.close();
+      }],
+      // SQLite would create -wal and -shm to open a WAL database, even read-only.
+      ["a lock database switched to WAL mode", (lockPath) => {
+        ensureLockFile(lockPath);
+        const seed = new Database(lockPath);
+        seed.exec("PRAGMA journal_mode = WAL");
+        seed.close();
+        for (const suffix of ["-wal", "-shm"]) rmSync(`${lockPath}${suffix}`, { force: true });
+      }],
+      // SQLite would roll back a hot journal, which writes the lock database.
+      ["a lock database with a journal beside it", (lockPath) => {
+        ensureLockFile(lockPath);
+        writeFileSync(`${lockPath}-journal`, "residual", "utf8");
+      }]
+    ];
+    for (const [name, plant] of cases) {
+      const dbPath = makeTempDb(`foreign-${name.replace(/\W+/g, "-")}.sqlite`);
+      const lockPath = localStoreWriterOwnershipPath(dbPath);
+      plant(lockPath);
+      const before = listing(dirname(dbPath));
+      expect(() => acquireLocalStoreWriterOwnership(dbPath)).toThrow(expect.objectContaining({ reasonCode: "runtime-writer-lock-unrecognized", details: { lockPath } }));
+      expect(listing(dirname(dbPath))).toEqual(before);
+    }
+  });
+
+  test("a concurrent writer gets runtime-writer-owned and the holder keeps working", async () => {
+    const dbPath = makeTempDb("concurrent.sqlite");
+    const holder = new SqliteLocalStore(dbPath);
+    openStores.push(holder);
+    await holder.writeCacheEntry("ns", "holder", { ok: true });
+    const lockBefore = statSync(localStoreWriterOwnershipPath(dbPath));
+    const contender = new SqliteLocalStore(dbPath);
+    openStores.push(contender);
+    await expect(contender.writeCacheEntry("ns", "contender", { ok: false })).rejects.toMatchObject({
       code: "AC_PRECONDITION_FAILED",
       reasonCode: "runtime-writer-owned"
     });
-    expect(existsSync(lockPath)).toBe(true);
-    expect(JSON.parse(readFileSync(lockPath, "utf8"))).toMatchObject({ pid: process.pid });
-    firstOwnership!.release();
-    expect(existsSync(lockPath)).toBe(false);
+    const lockAfter = statSync(localStoreWriterOwnershipPath(dbPath));
+    expect([lockAfter.size, lockAfter.mtimeMs]).toEqual([lockBefore.size, lockBefore.mtimeMs]);
+    expect(acquireInChild(dbPath)).toBe("runtime-writer-owned");
+    expect(await holder.readCacheEntry("ns", "holder")).toEqual({ ok: true });
+    expect(await holder.readCacheEntry("ns", "contender")).toBeUndefined();
+  });
 
-    // 4. Real filesystem: unremovable directory at lock path fails boundedly without recursive deletion.
-    const blockedDbPath = makeTempDb("dir-lock.sqlite");
-    const blockedLockPath = localStoreWriterOwnershipPath(blockedDbPath);
-    mkdirSync(blockedLockPath);
-    const sentinel = join(blockedLockPath, "keep.txt");
-    writeFileSync(sentinel, "do-not-delete", "utf8");
-    const oldTime = new Date(Date.now() - 10_000);
-    utimesSync(blockedLockPath, oldTime, oldTime);
-    let realFsError: unknown;
-    try {
-      acquireLocalStoreWriterOwnership(blockedDbPath);
-    } catch (error) {
-      realFsError = error;
+  test("a clean close leaves no -wal or -shm beside the store", async () => {
+    const dbPath = makeTempDb("clean.sqlite");
+    const store = new SqliteLocalStore(dbPath);
+    openStores.push(store);
+    await store.writeCacheEntry("ns", "k", { ok: true });
+    expect(existsSync(`${dbPath}-wal`)).toBe(true);
+    store.close();
+    expect(readdirSync(dirname(dbPath)).sort()).toEqual(["clean.sqlite", "clean.sqlite.writer.lockdb"]);
+    expect(localStoreResidualFiles(dbPath)).toEqual([]);
+  });
+
+  test("admits and replays the residual WAL of a writer that died holding the lock", async () => {
+    const dbPath = makeTempDb("crashed.sqlite");
+    crashWriter(dbPath, { first: { n: 1 }, second: { n: 2 } });
+    expect(statSync(`${dbPath}-wal`).size).toBeGreaterThan(0);
+    expect(existsSync(`${dbPath}-shm`)).toBe(true);
+    expect(localStoreResidualFiles(dbPath)).toEqual([`${dbPath}-wal`, `${dbPath}-shm`]);
+
+    const store = new SqliteLocalStore(dbPath);
+    openStores.push(store);
+    expect(await store.readCacheEntry("ns", "first")).toEqual({ n: 1 });
+    expect(await store.readCacheEntry("ns", "second")).toEqual({ n: 2 });
+    store.close();
+    expect(readdirSync(dirname(dbPath)).sort()).toEqual(["crashed.sqlite", "crashed.sqlite.writer.lockdb"]);
+  });
+
+  test("link() errors of a filesystem without hard links name the requirement", () => {
+    const dbPath = makeTempDb("no-links.sqlite");
+    const lockPath = localStoreWriterOwnershipPath(dbPath);
+    // Node 24 on exFAT reports EISDIR (nodejs/node#65817).
+    for (const code of ["EPERM", "ENOTSUP", "EISDIR"]) {
+      let caught: unknown;
+      try {
+        ensureLockFile(lockPath, () => { throw errnoError(code); });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toMatchObject({ code: "AC_PRECONDITION_FAILED", reasonCode: "runtime-writer-lock-filesystem-unsupported", details: { lockPath } });
+      expect(readdirSync(dirname(dbPath))).toEqual([]);
     }
-    expect(realFsError).toBeInstanceOf(FailureError);
-    expect(realFsError).toMatchObject({
-      code: "AC_PRECONDITION_FAILED",
-      reasonCode: "runtime-writer-lock-stale-cleanup-failed"
-    });
-    expect((realFsError as Error).cause).toBeDefined();
-    expect(readFileSync(sentinel, "utf8")).toBe("do-not-delete");
-    expect(existsSync(`${blockedLockPath}.reap`)).toBe(false);
+  });
+
+
+
+  test("refuses a residual WAL whose replay is not a v2 cache and leaves every file unchanged", async () => {
+    const dbPath = makeTempDb("victim.sqlite");
+    const seed = new SqliteLocalStore(dbPath);
+    await seed.writeCacheEntry("ns", "own", { owner: "victim" });
+    seed.close();
+    crashRawWriter(dbPath, "DROP TABLE external_docs_cache;");
+    expect(statSync(`${dbPath}-wal`).size).toBeGreaterThan(0);
+    await expectUnprovenRefusal(dbPath);
+  });
+
+  test("refuses sidecars without a database, and a -journal beside one", async () => {
+    const dbPath = makeTempDb("orphan.sqlite");
+    crashWriter(dbPath, { k: { v: 1 } });
+    const moved = `${dbPath}.moved`;
+    renameSync(dbPath, moved);
+    await expectUnprovenRefusal(dbPath);
+
+    renameSync(moved, dbPath);
+    writeFileSync(`${dbPath}-journal`, "residual", "utf8");
+    await expectUnprovenRefusal(dbPath);
   });
 });
+
+function errnoError(code: string): NodeJS.ErrnoException {
+  return Object.assign(new Error(code), { code });
+}

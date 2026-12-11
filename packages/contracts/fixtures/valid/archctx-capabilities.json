@@ -2,7 +2,7 @@
   "schemaVersion": "archcontext.capabilities/v1",
   "package": {
     "name": "archctx",
-    "version": "0.21.0"
+    "version": "0.21.1"
   },
   "protocols": {
     "projectionRequest": "archcontext.projection-request/v1",
@@ -25,6 +25,7 @@
     "cli-check-v1",
     "code-facts-unavailable-error-v1",
     "contract-drift-v1",
+    "daemon-stop-v1",
     "deps-calls-matrix-v1",
     "docs-anchors-v2",
     "flow-selector-check-v2",
@@ -61,6 +62,7 @@
     "refactor-scan-untracked-count-v1",
     "refactor-simulate-v1",
     "refactor-symbol-kill-list-v1",
-    "singleton-host-v1"
+    "singleton-host-v1",
+    "store-admission-v1"
   ]
 }

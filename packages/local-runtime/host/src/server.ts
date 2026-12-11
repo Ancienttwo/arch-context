@@ -1,6 +1,6 @@
 import { ARCHCONTEXT_PRODUCT_VERSION } from "@archcontext/contracts";
 import { randomBytes, randomUUID } from "node:crypto";
-import { appendFileSync, chmodSync, existsSync, lstatSync, renameSync, rmSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, lstatSync, renameSync, rmSync, writeSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import {
@@ -11,10 +11,10 @@ import {
   claimDaemonLock,
   cleanupStaleConnectionAndSocket,
   ensurePrivateDaemonDir,
-  isLockOwnedByToken,
-  ownStartIdentity,
+  openDaemonLogForAppend,
+  publishDaemonConnection,
   removeConnectionIfOwned,
-  writeDaemonConnectionAtomic,
+  rewriteOwnConnectionRecord,
   type OwnedDaemonLock
 } from "./lock";
 import type { DaemonControlPaths } from "./lock-types";
@@ -49,7 +49,6 @@ export interface SingletonHostServerOptions {
   drainTimeoutMs?: number;
   maxOpenRepos?: number;
   maxOpenWorkspaces?: number;
-  bootToken?: string;
   preloadWasmOnStart?: boolean;
   onDrainComplete?: (reason: "idle" | "shutdown" | "lock-lost" | "signal") => void | Promise<void>;
 }
@@ -95,7 +94,6 @@ export class SingletonHostServer {
   readonly stateTransitions: HostLifecycleState[] = ["Hibernated"];
 
   private state: HostLifecycleState = "Hibernated";
-  private readonly bootToken?: string;
   private readonly preloadWasmOnStart: boolean;
   private readonly onDrainComplete?: SingletonHostServerOptions["onDrainComplete"];
   private readonly daemonToken = randomUUID();
@@ -139,7 +137,6 @@ export class SingletonHostServer {
       maxOpenRepos,
       maxOpenWorkspaces: options.maxOpenWorkspaces
     });
-    this.bootToken = options.bootToken;
     this.preloadWasmOnStart = options.preloadWasmOnStart !== false;
     this.onDrainComplete = options.onDrainComplete;
   }
@@ -152,7 +149,6 @@ export class SingletonHostServer {
     return {
       schemaVersion: "archcontext.daemon-connection/v1",
       pid: process.pid,
-      startIdentity: ownStartIdentity(),
       socketPath: this.socketPath,
       stateRoot: this.stateRoot,
       startedAt: this.startedAt,
@@ -174,17 +170,17 @@ export class SingletonHostServer {
     this.startedAt = new Date(this.startedAtMs).toISOString();
 
     ensurePrivateDaemonDir(this.paths.daemonDir);
-    this.lock = claimDaemonLock(this.paths, this.stateRoot, { bootToken: this.bootToken });
+    this.lock = claimDaemonLock(this.paths);
 
     try {
-      cleanupStaleConnectionAndSocket(this.paths);
+      await cleanupStaleConnectionAndSocket(this.paths);
       const server = createServer((socket) => this.handleConnection(socket));
       this.server = server;
       await this.listenOwnedSocket(server);
 
       this.transition("Ready");
       const metadata = this.getConnectionMetadata();
-      writeDaemonConnectionAtomic(this.paths.daemonConnectionPath, metadata);
+      publishDaemonConnection(this.paths.daemonConnectionPath, metadata);
       this.log(`ready pid=${process.pid} socket=${this.socketPath} idleMs=${this.idleTimeoutMs}`);
 
       if (this.preloadWasmOnStart) {
@@ -241,16 +237,31 @@ export class SingletonHostServer {
     this.boundSocket = { dev: stat.dev, ino: stat.ino };
   }
 
-  async drainAndStop(reason: "idle" | "shutdown" | "lock-lost" | "signal" = "shutdown"): Promise<void> {
+  /**
+   * Drains and stops. The connection record turns `Draining` so no client attaches, the listener
+   * closes, in-flight requests finish (up to the drain bound), the pool closes and stops admitting
+   * stores, and only then the store list is final. `onStoresFinal` receives it before the lock is
+   * released, so a `host.shutdown` caller learns every store this host opened.
+   */
+  async drainAndStop(
+    reason: "idle" | "shutdown" | "lock-lost" | "signal" = "shutdown",
+    onStoresFinal?: (stores: { localStorePaths: string[]; codeFactsStorePaths: string[] }) => void
+  ): Promise<void> {
     if (this.drainPromise) return this.drainPromise;
     this.drainPromise = (async () => {
       if (this.state === "Hibernated") return;
       this.transition("Draining");
       this.log(`draining reason=${reason} activeRequests=${this.activeRequests}`);
       this.clearTimers();
-
-      // Remove the connection file first so new clients wait for the lock instead of this host.
-      removeConnectionIfOwned(this.paths.daemonConnectionPath, this.daemonToken);
+      if (this.lockStillAtPath()) {
+        try {
+          if (!rewriteOwnConnectionRecord(this.paths.daemonConnectionPath, this.daemonToken, this.getConnectionMetadata())) {
+            this.log("connection record is no longer this host's; it stays as it is");
+          }
+        } catch (error) {
+          this.log(`connection record rewrite failed: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
 
       // Stop accepting connections. Open connections stay so in-flight requests can answer; new
       // requests on them get a not-dispatched refusal.
@@ -262,6 +273,13 @@ export class SingletonHostServer {
       if (!(await this.waitForInFlightRequests(this.drainTimeoutMs))) {
         this.log(`drain timeout activeRequests=${this.activeRequests}`);
       }
+      try {
+        await this.pool.closeAll();
+      } catch (error) {
+        // The stop's residual check reports what a failed close left beside its store.
+        this.log(`store close failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      onStoresFinal?.({ localStorePaths: this.pool.localStorePaths(), codeFactsStorePaths: this.pool.codeFactsStorePaths() });
       for (const socket of this.sockets) {
         try { socket.end(); } catch {}
       }
@@ -294,24 +312,54 @@ export class SingletonHostServer {
     });
   }
 
+  /** Runs while this host still holds the daemon lock; the lock is released last. */
   private async cleanupResources(): Promise<void> {
     this.clearTimers();
-    removeConnectionIfOwned(this.paths.daemonConnectionPath, this.daemonToken);
-    this.unlinkOwnedSocket();
-    await this.pool.closeAll();
-    this.lock?.release();
-    this.lock = undefined;
+    try {
+      await this.pool.closeAll();
+    } catch (error) {
+      this.log(`store close failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    // A file this host cannot remove stays, and the stop reports it as a leftover.
+    try {
+      if (this.lockStillAtPath()) {
+        removeConnectionIfOwned(this.paths.daemonConnectionPath, this.daemonToken);
+        this.unlinkOwnedSocket();
+      }
+    } catch (error) {
+      this.log(`control file cleanup failed: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      this.lock?.release();
+      this.lock = undefined;
+    }
   }
 
-  /** Unlink the published socket only while this host holds the lock and the path is its socket. */
+  /**
+   * Whether the daemon lock path still names the file this host locked. A path that cannot be
+   * inspected proves nothing, so it counts as lost.
+   */
+  private lockStillAtPath(): boolean {
+    try {
+      return this.lock?.heldAtPath() ?? false;
+    } catch (error) {
+      this.log(`lock path check failed: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
+    }
+  }
+
+  /** Unlink the published socket only when the path is still this host's socket. */
   private unlinkOwnedSocket(): void {
     const bound = this.boundSocket;
     this.boundSocket = undefined;
-    if (!bound || !this.lock || !isLockOwnedByToken(this.paths.daemonLockPath, this.lock.token)) return;
+    if (!bound) return;
+    let stat;
     try {
-      const stat = lstatSync(this.socketPath);
-      if (stat.dev === bound.dev && stat.ino === bound.ino) rmSync(this.socketPath, { force: true });
-    } catch {}
+      stat = lstatSync(this.socketPath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
+    if (stat.dev === bound.dev && stat.ino === bound.ino) rmSync(this.socketPath, { force: true });
   }
 
   private transition(next: HostLifecycleState): void {
@@ -352,7 +400,8 @@ export class SingletonHostServer {
     const intervalMs = Math.min(Math.max(100, Math.floor(this.idleTimeoutMs / 2)), 2_000);
     this.lockWatchTimer = setInterval(() => {
       if (this.state !== "Ready") return;
-      if (this.lock && !isLockOwnedByToken(this.paths.daemonLockPath, this.lock.token)) {
+      // A lock file that someone replaced lets another daemon lock the new file; this host yields.
+      if (this.lock && !this.lockStillAtPath()) {
         void this.drainAndStop("lock-lost");
         return;
       }
@@ -425,6 +474,14 @@ export class SingletonHostServer {
         ok: false,
         notDispatched: true,
         error: serializeErrorPayload(createCodedError("AC_PRECONDITION_FAILED", "runtime-not-running", "archctxd is draining", true))
+      });
+      return;
+    }
+
+    // The reply waits for the drain, so it is not an in-flight request the drain waits for.
+    if (req.method === "host.shutdown") {
+      void this.drainAndStop("shutdown", (stores) => {
+        this.writeResponse(socket, { id: requestId, ok: true, result: { ok: true, pid: process.pid, state: "Draining", ...stores } });
       });
       return;
     }
@@ -503,11 +560,6 @@ export class SingletonHostServer {
         totalEvictions: snap.totalEvictions
       };
       return status;
-    }
-
-    if (req.method === "host.shutdown") {
-      setTimeout(() => void this.drainAndStop("shutdown"), 10);
-      return { ok: true, pid: process.pid, state: "Draining" as const };
     }
 
     if (req.method === "host.evictWorktree") {
@@ -778,10 +830,16 @@ export class SingletonHostServer {
     });
   }
 
+  /** Best effort: a log that cannot be written, or a symlink at its path, is skipped. */
   private log(message: string): void {
+    let fd: number | undefined;
     try {
-      appendFileSync(this.paths.daemonLogPath, `${new Date().toISOString()} [${this.state}] ${message}\n`, "utf8");
-    } catch {}
+      fd = openDaemonLogForAppend(this.paths.daemonLogPath);
+      writeSync(fd, `${new Date().toISOString()} [${this.state}] ${message}\n`, undefined, "utf8");
+    } catch {
+    } finally {
+      if (fd !== undefined) closeSync(fd);
+    }
   }
 }
 

@@ -34,8 +34,8 @@ and anchor report and lists the checks deferred to `complete`.
 
 Sync-owning commands (`archctx sync`, `archctx index seed`, `prepare`, `complete`, projection build
 commands, and `flows check` without `--no-sync`) serialize writes through the `archctxd`
-single-writer boundary or the repository-scoped `code-facts.write.lock` file in the user-data
-partition, and commit extracted blobs in a single transaction.
+single-writer boundary or the OS lock on the repository-scoped `code-facts.sqlite.writer.lockdb`
+file in the user-data partition, and commit extracted blobs in a single transaction.
 
 Read-only commands (`archctx doctor --json`, `checkpoint`, `debt`, `constraints check`,
 `flows check --no-sync`, `state-machines check`, `refactor scan`, and `impact`) open
