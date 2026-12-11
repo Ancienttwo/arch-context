@@ -15,13 +15,17 @@ import {
   processStartIdentity,
   readDaemonConnectionFile,
   resolveHostRequestScope,
-  shutdownSingletonHost
+  shutdownSingletonHost,
+  type HostStatusSnapshot
 } from "../src/index";
 import { compareProductVersions } from "../src/client";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../../..");
 const CLI_ENTRY = join(REPO_ROOT, "packages/surfaces/cli/src/main.ts");
 const MAX_RSS_BYTES = 140 * 1024 * 1024;
+const RSS_SETTLE_DELTA_BYTES = 1024 * 1024;
+const RSS_SETTLE_INTERVAL_MS = 100;
+const RSS_SETTLE_CAP_MS = 3_000;
 
 const tempDirs: string[] = [];
 const stateRootsToStop: string[] = [];
@@ -38,6 +42,26 @@ function git(cwd: string, ...args: string[]): string {
     ["-c", "user.name=Host Test", "-c", "user.email=host-test@example.test", "-c", "commit.gpgsign=false", ...args],
     { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
   ).trim();
+}
+
+/**
+ * Right after a request burst the daemon is still returning memory to the OS, so one RSS reading
+ * depends on wall time. Sample until two consecutive readings differ by less than 1 MiB, or until
+ * the cap; the caller asserts on the last sample either way.
+ */
+async function settledDaemonStatus(client: HostClient): Promise<{ status: HostStatusSnapshot; samples: number }> {
+  const deadline = Date.now() + RSS_SETTLE_CAP_MS;
+  let status = await client.status();
+  let samples = 1;
+  while (Date.now() < deadline) {
+    await new Promise((resolveSleep) => setTimeout(resolveSleep, RSS_SETTLE_INTERVAL_MS));
+    const next = await client.status();
+    samples += 1;
+    const delta = Math.abs(next.rssBytes - status.rssBytes);
+    status = next;
+    if (delta < RSS_SETTLE_DELTA_BYTES) break;
+  }
+  return { status, samples };
 }
 
 function writeSource(root: string, relPath: string, body: string): void {
@@ -283,7 +307,8 @@ describe("machine-wide singleton archctxd host & shared pools", () => {
       expect(uniqueDaemonPids.size).toBe(1);
 
       // Verify daemon status: 18 active worktrees, 3 open repos, WASM loaded, RSS <= 140 MB.
-      const status = await clients[0]!.status();
+      const { status, samples } = await settledDaemonStatus(clients[0]!);
+      console.log(`archctxd settled rssBytes=${status.rssBytes} samples=${samples}`);
       expect(status.state).toBe("Ready");
       expect(status.openRepoCount).toBe(3);
       expect(status.activeWorktrees).toHaveLength(18);
