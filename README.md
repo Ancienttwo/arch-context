@@ -16,7 +16,6 @@ This repository is the product, architecture, and execution contract skeleton fo
 
 - ChangeSet apply is fail-closed end to end: an invalid model is rejected and rolled back instead of committed, file intent is journaled before any destructive rename, draft preconditions compare the declared HEAD/worktree/model base digests, and ledger append plus journal commit share one SQLite transaction (`PRAGMA synchronous=FULL`).
 - Writes under `.archcontext/` are contained by realpath parent resolution, so a symlinked write target cannot escape the repository; ledger persistence enforces a single privacy gate that rejects secret-shaped, raw-diff, or free-text payloads before they reach storage.
-- `ledger project` and rollback run through the same ChangeSet journal as any other write, and the ledger-to-YAML round trip preserves declared schema fields instead of dropping them into an opaque `metadata` blob.
 - Ledger state, replay, FTS, and snapshots partition by the full worktree cursor (repository, worktree, branch, HEAD, digest) with base/resulting graph digest CAS enforced on append; crash recovery is isolated per journal entry and startup cleanup work is bounded per run.
 
 ## Practice Assets Trust Boundary
