@@ -31,6 +31,7 @@ import {
   ARCHCONTEXT_STATE_DIR_ENV,
   daemonControlPaths,
   defaultArchContextStateRoot,
+  localCacheStorePaths,
   runtimeStatePaths
 } from "../../storage/runtime-state-paths/src/index";
 import {
@@ -42,7 +43,8 @@ import {
   tryAcquireBootstrapLock,
   type OwnedDaemonLock
 } from "./lock";
-import { isProcessAlive, isRecordedProcessLive } from "../../storage/local-store-sqlite/src/process-identity";
+import { localStoreResidualFiles } from "../../storage/local-store-sqlite/src/index";
+import { isProcessAlive } from "../../storage/local-store-sqlite/src/process-identity";
 import {
   ARCHCONTEXT_DAEMON_BOOT_TOKEN_ENV,
   ARCHCONTEXT_DAEMON_HOST_ENV,
@@ -468,7 +470,7 @@ export class HostClient {
 
   async shutdown(): Promise<SingletonHostStopResult> {
     this.close();
-    return stopStateRootDaemon(this.stateRoot, DEFAULT_HOST_STOP_TIMEOUT_MS);
+    return stopStateRootDaemon(this.stateRoot, this.env, DEFAULT_HOST_STOP_TIMEOUT_MS);
   }
 
   close(): void {
@@ -908,12 +910,15 @@ export async function connectSingletonHostRuntimeClient(
 
 /**
  * How a stop of one state root ended. `stopped`: the daemon drained, closed its stores and released
- * the state root. `timeout`: it still held the state root at the deadline. `not-running`: no live
- * daemon held the state root, and nothing was started.
+ * the state root, and no cache store file of an unclean close remains. `unclean`: the daemon is
+ * gone, but files of an unclean exit remain (`leftovers`); the stop removes none of them.
+ * `timeout`: it still held the state root at the deadline. `not-running`: no live daemon held the
+ * state root, and nothing was started.
  */
 export type SingletonHostStopResult =
   | { outcome: "not-running" }
-  | { outcome: "stopped" | "timeout"; pid: number };
+  | { outcome: "stopped" | "timeout"; pid: number }
+  | { outcome: "unclean"; pid: number; leftovers: string[] };
 
 /** The host drain bound plus time to close stores, release the lock and exit. */
 const DEFAULT_HOST_STOP_TIMEOUT_MS = DEFAULT_HOST_DRAIN_TIMEOUT_MS + 5_000;
@@ -928,7 +933,11 @@ function daemonHoldsLock(
 }
 
 /** Sends host.shutdown to the daemon of `stateRoot` and waits until it releases the state root. */
-async function stopStateRootDaemon(stateRoot: string, timeoutMs: number): Promise<SingletonHostStopResult> {
+async function stopStateRootDaemon(
+  stateRoot: string,
+  env: Record<string, string | undefined>,
+  timeoutMs: number
+): Promise<SingletonHostStopResult> {
   const paths = daemonControlPaths(stateRoot);
   const meta = readDaemonConnectionFile(paths.daemonConnectionPath);
   let daemon: Pick<DaemonConnectionMetadata, "pid" | "startIdentity"> | undefined;
@@ -947,7 +956,7 @@ async function stopStateRootDaemon(stateRoot: string, timeoutMs: number): Promis
   } else {
     // A draining daemon removes its connection file first but holds the lock until its stores close.
     const lock = readDaemonLockRecord(paths.daemonLockPath);
-    if (lock?.kind === "daemon" && isRecordedProcessLive(lock.pid, lock.startIdentity)) daemon = lock;
+    if (lock?.kind === "daemon" && isConnectionRecordLive(lock)) daemon = lock;
   }
   if (!daemon) return { outcome: "not-running" };
   const deadline = Date.now() + timeoutMs;
@@ -957,7 +966,27 @@ async function stopStateRootDaemon(stateRoot: string, timeoutMs: number): Promis
   while (Date.now() < exitDeadline && isConnectionRecordLive(daemon)) {
     await sleepMs(10);
   }
-  return { outcome: "stopped", pid: daemon.pid };
+  const leftovers = uncleanStopLeftovers(paths, daemon, stateRoot, env);
+  return leftovers.length > 0 ? { outcome: "unclean", pid: daemon.pid, leftovers } : { outcome: "stopped", pid: daemon.pid };
+}
+
+/**
+ * Files that prove the stopped daemon did not finish its graceful path: its own lock or connection
+ * record, which the graceful path removes, and residual files of any cache store of this state root.
+ */
+function uncleanStopLeftovers(
+  paths: ReturnType<typeof daemonControlPaths>,
+  daemon: Pick<DaemonConnectionMetadata, "pid" | "startIdentity">,
+  stateRoot: string,
+  env: Record<string, string | undefined>
+): string[] {
+  const leftovers: string[] = [];
+  const lock = readDaemonLockRecord(paths.daemonLockPath);
+  if (lock?.pid === daemon.pid && lock.startIdentity === daemon.startIdentity) leftovers.push(paths.daemonLockPath);
+  const connection = readDaemonConnectionFile(paths.daemonConnectionPath);
+  if (connection?.pid === daemon.pid && connection.startIdentity === daemon.startIdentity) leftovers.push(paths.daemonConnectionPath);
+  for (const storePath of localCacheStorePaths(stateRoot, env)) leftovers.push(...localStoreResidualFiles(storePath));
+  return leftovers;
 }
 
 /** Stops the singleton daemon of one state root. It never starts a daemon. */
@@ -969,7 +998,7 @@ export async function shutdownSingletonHost(
     : (stateRootOrOptions ?? {});
   const env = options.env ?? process.env;
   const stateRoot = resolve(options.stateRoot ?? defaultArchContextStateRoot(env).path);
-  return stopStateRootDaemon(stateRoot, DEFAULT_HOST_STOP_TIMEOUT_MS);
+  return stopStateRootDaemon(stateRoot, env, DEFAULT_HOST_STOP_TIMEOUT_MS);
 }
 
 export function inspectSingletonDaemonStatus(

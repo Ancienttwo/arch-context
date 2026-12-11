@@ -344,7 +344,23 @@ export async function runDaemonCommand(args: string[]): Promise<JsonEnvelope | F
   if (result.outcome === "timeout") {
     return toEnvelope("daemon.stop", new FailureError("AC_RUNTIME_UNAVAILABLE", "daemon-stop-timeout", { pid: result.pid }), "cli");
   }
+  if (result.outcome === "unclean") {
+    const leftovers = leftoversWithinBudget(result.leftovers);
+    return toEnvelope("daemon.stop", new FailureError("AC_PRECONDITION_FAILED", "daemon-stop-unclean", { pid: result.pid, leftovers, leftoverCount: result.leftovers.length }), "cli");
+  }
   return okEnvelope("daemon.stop", { stateRoot, ...result });
+}
+
+/** The first leftovers that fit the failure details budget; leftoverCount still counts all of them. */
+function leftoversWithinBudget(leftovers: readonly string[]): string[] {
+  const kept: string[] = [];
+  let bytes = 0;
+  for (const path of leftovers.slice(0, 8)) {
+    bytes += Buffer.byteLength(JSON.stringify(path));
+    if (bytes > 4096) break;
+    kept.push(path);
+  }
+  return kept;
 }
 
 function doctorSqlite(cwd: string) {

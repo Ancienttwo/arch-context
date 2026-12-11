@@ -527,6 +527,30 @@ describe("machine-wide singleton archctxd host & shared pools", () => {
     expect(server.getState()).toBe("Hibernated");
     expect(server.stateTransitions).toEqual(["Hibernated", "Starting", "Ready", "Draining", "Hibernated"]);
   }, 30_000);
+
+  test("a stop reports an unclean exit with its leftovers and removes none of them", async () => {
+    const stateRoot = join(makeTempDir("archctx-singleton-unclean-"), "state");
+    stateRootsToStop.push(stateRoot);
+    const env = { ...process.env, ARCHCONTEXT_STATE_DIR: stateRoot };
+    const client = await connectSingletonHostClient({ stateRoot, connectTimeoutMs: 5_000, env });
+    const pid = client.getDaemonPid()!;
+    client.close();
+    const control = daemonControlPaths(stateRoot);
+    // A cache store whose writer died: its files stay beside the store.
+    const workspaceDir = join(stateRoot, "repositories", "repo.fixture", "worktrees", "ws.fixture");
+    mkdirSync(workspaceDir, { recursive: true });
+    const cacheWal = join(workspaceDir, "local-cache-v2.sqlite-wal");
+    writeFileSync(cacheWal, "");
+
+    // The stop reads the daemon records before its first await; the daemon dies before it drains.
+    const stopping = shutdownSingletonHost(stateRoot);
+    process.kill(pid, "SIGKILL");
+    const result = await stopping;
+    expect(result).toEqual({ outcome: "unclean", pid, leftovers: [control.daemonLockPath, control.daemonConnectionPath, cacheWal] });
+    expect(isProcessAlive(pid)).toBe(false);
+    for (const path of [control.daemonLockPath, control.daemonConnectionPath, cacheWal]) expect(existsSync(path)).toBe(true);
+  }, 30_000);
+
   test("serves only callers with its policy environment, drains in-flight requests and never resends a dispatched request", async () => {
     const workspace = makeTempDir("archctx-singleton-drain-");
     const repo = join(workspace, "repo");

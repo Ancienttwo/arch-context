@@ -9,6 +9,7 @@ import {
   acquireAdvisoryWriterLock,
   ensurePrivateDir,
   storeFileIdentity,
+  storeWriterLockState,
   type AdvisoryWriterLock,
   type StoreFileIdentity,
   type StoreWriterLockRecord
@@ -99,6 +100,25 @@ export function defaultLocalStorePath(root = process.cwd()): string {
 
 export function localStoreWriterOwnershipPath(databasePath: string): string {
   return `${databasePath}.cache.lock`;
+}
+
+/**
+ * The files a writer of this cache store leaves only when it did not close cleanly: sidecars, the
+ * writer lock and its recovery guard. Empty while a live process holds the lock, because its files
+ * are in use, not left over.
+ */
+export function localStoreResidualFiles(databasePath: string): string[] {
+  const lockPath = localStoreWriterOwnershipPath(databasePath);
+  if (storeWriterLockState(lockPath, databasePath) === "live") return [];
+  return [`${databasePath}-wal`, `${databasePath}-shm`, `${databasePath}-journal`, lockPath, `${lockPath}.reap`]
+    .filter((path) => {
+      try {
+        lstatSync(path);
+        return true;
+      } catch (error) {
+        return (error as NodeJS.ErrnoException).code !== "ENOENT";
+      }
+    });
 }
 
 /**

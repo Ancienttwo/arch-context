@@ -13,7 +13,12 @@ import {
   writeSync
 } from "node:fs";
 import { dirname } from "node:path";
-import { isProcessAlive, isRecordedProcessLive, ownStartIdentity } from "../../storage/local-store-sqlite/src/process-identity";
+import { isProcessAlive, ownStartIdentity, recordedProcessState } from "../../storage/local-store-sqlite/src/process-identity";
+
+/** The recorded process is not provably gone: live, or a probe that reached no conclusion. */
+function mayBeRunning(pid: number, startIdentity: string): boolean {
+  return recordedProcessState(pid, startIdentity) !== "dead";
+}
 import type { DaemonControlPaths } from "./lock-types";
 import { createCodedError, type DaemonConnectionMetadata } from "./protocol";
 
@@ -55,9 +60,12 @@ export interface OwnedDaemonLock {
 
 const STALE_UNREADABLE_MS = 5_000;
 
-/** The daemon that published this connection record still runs (same PID and start identity). */
+/**
+ * The daemon that published this connection record may still run: it is live (same PID and start
+ * identity), or a start-identity probe reached no conclusion. Only a proven exit returns false.
+ */
 export function isConnectionRecordLive(record: Pick<DaemonConnectionMetadata, "pid" | "startIdentity">): boolean {
-  return isRecordedProcessLive(record.pid, record.startIdentity);
+  return mayBeRunning(record.pid, record.startIdentity);
 }
 
 export function readDaemonConnectionFile(connectionPath: string): DaemonConnectionMetadata | undefined {
@@ -169,10 +177,10 @@ function inspectLockState(
   const record = readDaemonLockRecord(paths.daemonLockPath);
   if (record) {
     if (record.kind === "daemon") {
-      return isRecordedProcessLive(record.pid, record.startIdentity) ? { status: "live", record } : { status: "stale" };
+      return mayBeRunning(record.pid, record.startIdentity) ? { status: "live", record } : { status: "stale" };
     }
     // Bootstrap lock: alive if the spawner is alive OR a live daemon already published archctxd.json.
-    if (isRecordedProcessLive(record.spawnerPid, record.startIdentity)) {
+    if (mayBeRunning(record.spawnerPid, record.startIdentity)) {
       return { status: "live", record };
     }
     const conn = readDaemonConnectionFile(paths.daemonConnectionPath);

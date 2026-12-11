@@ -183,9 +183,8 @@ with `AC_POLICY_VIOLATION` before the first fetch. `publish-status` and `verify-
 - Never remove `lock.coordination.writer.lock` while any writer runs. Stop all writer
   loops and schedules before resetting the writer directory.
 - `projection-writer-state-invalid` or a worktree you no longer trust: stop all writer
-  processes first. Then stop the owned worktree's
-  daemon (`archctx daemon stop` run inside `worktreePath`, or `archctx daemon list` then
-  `archctx daemon stop --workspace-id <id>`), delete the writer directory (the parent of
+  processes first. Then stop the daemon that serves the owned worktree
+  (`archctx daemon stop` with the writer's `ARCHCONTEXT_STATE_DIR`), delete the writer directory (the parent of
   `worktreePath` in `publish-status`), then run `git worktree prune` in the repository. The next
   run recreates both; the remote branch and pull request are untouched.
 - `projection-publisher-failed`: fix `gh` or the publisher command and run again; only the

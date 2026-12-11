@@ -33,25 +33,27 @@ This runbook is the Local Core lifecycle policy for FG1. It covers the local `ar
 Expected install state:
 
 - One `archctx` command owns CLI, daemon launcher, and MCP stdio entrypoint.
-- The CLI entry, `archctx daemon start` and the daemon it spawns run only on Node.js `>=22.22 <27` (`ARCHCONTEXT_NODE_RANGE`). Any other Node.js version fails every command with `AC_NODE_VERSION_UNSUPPORTED` (not retryable; `error.details` carries `nodeVersion` and `supportedRange`) before a daemon starts.
+- The CLI entry and the daemon it spawns run only on Node.js `>=22.22 <27` (`ARCHCONTEXT_NODE_RANGE`). Any other Node.js version fails every command with `AC_NODE_VERSION_UNSUPPORTED` (not retryable; `error.details` carries `nodeVersion` and `supportedRange`) before a daemon starts.
 - MCP host config points to `archctx mcp`; it does not create a second store or code facts handle.
 - MCP runtime tool calls start the same local daemon on first use when needed; `mcp status` remains a host configuration readback and does not prove daemon health.
-- The daemon is started lazily by runtime commands or explicitly by `archctx daemon start`.
+- Runtime commands start the daemon lazily. `archctx daemon stop` stops it.
 - No Cloud account, subscription, or LLM provider is required for Local Core.
 
 ## Upgrade
 
 1. Install the new package version.
-2. Check the local daemon state.
+2. Run any runtime command, or check the local daemon state.
 
    ```bash
-   archctx daemon status
+   archctx doctor
    ```
 
-3. If `rpcVersionCompatible=false` or the command returns `AC_RUNTIME_VERSION_UNSUPPORTED`, replace only the daemon referenced by the current repository control file.
+   `data.runtime.running` and `data.runtime.pid` show the singleton daemon of the current state root. A command of the new version replaces an older daemon after that daemon releases the state root. A newer daemon, or one whose version it cannot read, stays running, and the command fails with a coded error.
+
+3. To restart the daemon now, stop it. The next runtime command starts the installed version.
 
    ```bash
-   archctx daemon upgrade
+   archctx daemon stop
    ```
 
 4. Re-run local diagnostics and the packaged smoke.
@@ -64,7 +66,7 @@ Expected install state:
 Upgrade invariants:
 
 - Version negotiation is local RPC only.
-- `archctx daemon upgrade` may terminate only the PID recorded in the private `archctx paths` daemon connection file for the current repository/worktree.
+- A stop or a replacement ends only the daemon recorded in the private daemon lock and connection files of the current state root, after it drains.
 - Upgrade must preserve `.archcontext/model`, generated projections, and local SQLite state.
 - Schema upgrades must follow `docs/runbooks/schema-upgrade-guide.md`.
 
@@ -77,17 +79,13 @@ Upgrade invariants:
    archctx uninstall --host codex --content "<host file content>"
    ```
 
-2. Stop the current repository daemon if it is running.
+2. Stop the daemon of the state root if it is running. One daemon serves every repository and worktree of a state root (`ARCHCONTEXT_STATE_DIR`, or the OS user-data root).
 
    ```bash
    archctx daemon stop
    ```
 
-   Then confirm no daemon remains under the state root, including daemons of deleted worktrees, and stop any that `archctx daemon list` still reports as live with `archctx daemon stop --state-dir <stateDir>`. Run these from a directory that exists.
-
-   ```bash
-   archctx daemon list
-   ```
+   `data.outcome` is `stopped` or `not-running`. A `daemon-stop-unclean` failure names the files of an unclean exit in `error.details.leftovers`; archctx removes none of them.
 
 3. Remove the installed package with the package manager that installed it.
 
@@ -126,6 +124,6 @@ node scripts/packaged-cli-smoke.mjs
 
 ## Local health authentication
 
-Use `archctx daemon status`, `archctx doctor`, or `RuntimeRpcClient.health()` to probe daemon health. The HTTP health route requires the bearer token from the private daemon connection file. The CLI's sanitized daemon-ready output does not contain that token.
+Use `archctx doctor` or `RuntimeRpcClient.health()` to probe daemon health. The HTTP health route requires the bearer token from the private daemon connection file. The CLI's sanitized daemon-ready output does not contain that token.
 
 Daemon and Explorer requests must use the Host from their issued loopback URL. Browser requests must have the same Origin; native clients may omit Origin. Explorer health also requires its unexpired session token. Cross-origin and mismatched-Host requests return 403, and unauthenticated health requests return 401.

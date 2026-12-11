@@ -13,13 +13,15 @@ describe("local product lifecycle runbook", () => {
       "node scripts/packaged-cli-smoke.mjs",
       "archctx mcp install --host codex",
       "archctx paths",
-      "archctx daemon status",
-      "archctx daemon upgrade",
+      "archctx doctor",
       "archctx mcp remove --host codex",
       "archctx daemon stop"
     ]) {
       expect(DOC).toContain(command);
     }
+
+    // The runbook names only daemon subcommands that the CLI has.
+    expect(DOC.match(/archctx daemon [a-z-]+/g)?.every((command) => command === "archctx daemon stop")).toBe(true);
 
     expect(DOC).toContain("No Cloud account, subscription, or LLM provider is required for Local Core.");
     expect(DOC).toContain("Destructive data deletion must be an explicit user action");

@@ -1,8 +1,8 @@
 import { FailureError } from "@archcontext/contracts";
 import { randomUUID } from "node:crypto";
-import { chmodSync, linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { isRecordedProcessLive, ownStartIdentity } from "./process-identity";
+import { ownStartIdentity, recordedProcessState, type RecordedProcessState } from "./process-identity";
 
 export const STORE_WRITER_LOCK_SCHEMA_VERSION = "archcontext.store-writer-lock/v1" as const;
 
@@ -21,7 +21,9 @@ export interface StoreFileIdentities {
 
 /**
  * The record inside a writer lock. The holder is the process instance (pid, startIdentity). The
- * lock guards exactly the store at storePath; storeFiles binds that store's files once it is open.
+ * lock guards exactly the store at storePath. storeFiles binds that store's files: the holder's
+ * own files once its connection is open, or, after a recovery that is not yet admitted, the
+ * files of the dead holder it took over.
  */
 export interface StoreWriterLockRecord {
   schemaVersion: typeof STORE_WRITER_LOCK_SCHEMA_VERSION;
@@ -34,17 +36,25 @@ export interface StoreWriterLockRecord {
 }
 
 export interface AdvisoryWriterLock {
-  /** The record of the dead holder whose lock this acquisition removed, if there was one. */
+  /** The record of the dead holder this acquisition took over, if there was one. */
   readonly recovered: StoreWriterLockRecord | undefined;
-  /** Records the guarded store's files in the held lock. Fails when this process no longer holds it. */
+  /**
+   * Records the guarded store's own files in the held lock, which ends a recovery. Fails when this
+   * process no longer holds the lock.
+   */
   bindStoreFiles(files: StoreFileIdentities): void;
+  /**
+   * Gives the lock up. For a lock with admitDeadHolder, a recovery of a dead holder that had bound
+   * its files is undone until bindStoreFiles: the dead holder's record goes back in place byte for
+   * byte, so its residual files keep their provenance.
+   */
   release(): void;
 }
 
 export interface WriterLockOps {
   pid: number;
   startIdentity(): string;
-  isRecordedProcessLive(pid: number, startIdentity: string): boolean;
+  recordedProcessState(pid: number, startIdentity: string): RecordedProcessState;
   ensurePrivateDir(dir: string): void;
   /** Creates `path` with the complete payload, or throws EEXIST. Readers never see a partial file. */
   publishExclusive(path: string, payload: string): void;
@@ -65,7 +75,7 @@ export interface AcquireAdvisoryWriterLockOptions {
   maxAttempts: number;
   retryMs?: number;
   /**
-   * Called under the `.reap` guard before a dead holder's lock is removed. Throwing refuses the
+   * Called under the `.reap` guard before a dead holder's lock is taken over. Throwing refuses the
    * recovery and leaves the dead lock in place.
    */
   admitDeadHolder?: (record: StoreWriterLockRecord) => void;
@@ -75,8 +85,13 @@ export interface AcquireAdvisoryWriterLockOptions {
 type LockInspection =
   | { status: "missing" }
   | { status: "live"; record: StoreWriterLockRecord }
-  | { status: "dead"; record: StoreWriterLockRecord }
+  | { status: "dead"; record: StoreWriterLockRecord; raw: string }
+  | { status: "unknown"; record: StoreWriterLockRecord }
   | { status: "unrecognized" };
+
+/** Errors of link(2) on a filesystem without hard links (FAT, exFAT, some SMB shares). */
+const NO_HARD_LINK_CODES = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"]);
+const STAGING_SUFFIX = /^\.(\d+)\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
 
 export function ensurePrivateDir(dir: string): void {
   const target = resolve(dir);
@@ -115,6 +130,7 @@ function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
+/** `<path>.<pid>.<uuid>.tmp`: the scheme that lets a later holder prove a staging file is this lock's. */
 function stagingPath(path: string): string {
   return `${path}.${process.pid}.${randomUUID()}.tmp`;
 }
@@ -124,6 +140,11 @@ function publishExclusive(path: string, payload: string): void {
   writeFileSync(staged, payload, { encoding: "utf8", flag: "wx", mode: 0o600 });
   try {
     linkSync(staged, path);
+  } catch (error) {
+    if (NO_HARD_LINK_CODES.has((error as NodeJS.ErrnoException).code ?? "")) {
+      throw new FailureError("AC_PRECONDITION_FAILED", "runtime-writer-lock-filesystem-unsupported", { lockPath: path }, {}, { cause: error });
+    }
+    throw error;
   } finally {
     rmSync(staged, { force: true });
   }
@@ -143,7 +164,7 @@ function replace(path: string, payload: string): void {
 const DEFAULT_WRITER_LOCK_OPS: WriterLockOps = {
   get pid() { return process.pid; },
   startIdentity: ownStartIdentity,
-  isRecordedProcessLive,
+  recordedProcessState,
   ensurePrivateDir,
   publishExclusive,
   replace,
@@ -209,11 +230,29 @@ function inspectLockFile(path: string, storePath: string, ops: WriterLockOps): L
   }
   const record = parseLockRecord(raw, storePath);
   if (!record) return { status: "unrecognized" };
-  return ops.isRecordedProcessLive(record.pid, record.startIdentity) ? { status: "live", record } : { status: "dead", record };
+  const state = ops.recordedProcessState(record.pid, record.startIdentity);
+  if (state === "dead") return { status: "dead", record, raw };
+  return state === "live" ? { status: "live", record } : { status: "unknown", record };
+}
+
+/** The state of the writer lock at `lockPath` for the store at `databasePath`, read without a change. */
+export function storeWriterLockState(lockPath: string, databasePath: string): LockInspection["status"] {
+  let storePath: string;
+  try {
+    storePath = canonicalStorePath(databasePath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "missing";
+    throw error;
+  }
+  return inspectLockFile(resolve(lockPath), storePath, DEFAULT_WRITER_LOCK_OPS).status;
 }
 
 function unrecognizedLock(lockPath: string): FailureError {
   return new FailureError("AC_PRECONDITION_FAILED", "runtime-writer-lock-unrecognized", { lockPath });
+}
+
+function unverifiedHolder(lockPath: string): FailureError {
+  return new FailureError("AC_PRECONDITION_FAILED", "runtime-writer-holder-unverified", { lockPath });
 }
 
 function removeOwnedFile(path: string, storePath: string, token: string, ops: WriterLockOps): void {
@@ -223,87 +262,105 @@ function removeOwnedFile(path: string, storePath: string, token: string, ops: Wr
   } catch {}
 }
 
-/** Removes a file whose recorded holder is dead; returns the error when removal failed. */
-function removeDeadFile(path: string, ops: WriterLockOps): unknown {
-  try {
-    ops.rmSync(path, { force: true });
-    return undefined;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? undefined : error;
-  }
-}
-
 type ReapOutcome =
-  | { kind: "acquired"; recovered: StoreWriterLockRecord | undefined }
+  | { kind: "acquired"; recovered: StoreWriterLockRecord; recoveredRaw: string }
   | { kind: "contended" }
-  | { kind: "unrecognized"; path: string }
+  | { kind: "refused"; error: FailureError }
   | { kind: "cleanup-failed"; error: unknown };
 
 /**
- * Removes a dead holder's lock and takes it, under the `.reap` guard so two recoveries never race.
- * Only a record this code can parse, for this store, whose holder is not running, is removed.
+ * Takes over a dead holder's lock under the `.reap` guard, so two recoveries never race. The
+ * takeover replaces the dead record in one rename; the lock path is never empty, so no opener can
+ * slip in. The new record keeps the dead holder's storeFiles until the store is admitted.
  */
-function tryReapDeadLock(
+function tryTakeOverDeadLock(
   lockPath: string,
   storePath: string,
-  guardRecord: StoreWriterLockRecord,
-  payload: string,
+  record: StoreWriterLockRecord,
   admitDeadHolder: ((record: StoreWriterLockRecord) => void) | undefined,
   ops: WriterLockOps
 ): ReapOutcome {
   const guardPath = `${lockPath}.reap`;
   const guardToken = ops.randomUUID();
   try {
-    ops.publishExclusive(guardPath, JSON.stringify({ ...guardRecord, token: guardToken }));
+    ops.publishExclusive(guardPath, JSON.stringify({ ...record, token: guardToken }));
   } catch (error) {
+    if (error instanceof FailureError) return { kind: "refused", error };
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") return { kind: "cleanup-failed", error };
     const guard = inspectLockFile(guardPath, storePath, ops);
-    if (guard.status === "unrecognized") return { kind: "unrecognized", path: guardPath };
+    if (guard.status === "unrecognized") return { kind: "refused", error: unrecognizedLock(guardPath) };
+    if (guard.status === "unknown") return { kind: "refused", error: unverifiedHolder(guardPath) };
     if (guard.status === "dead") {
-      const cleanupError = removeDeadFile(guardPath, ops);
-      if (cleanupError !== undefined) return { kind: "cleanup-failed", error: cleanupError };
+      try {
+        ops.rmSync(guardPath, { force: true });
+      } catch (cleanupError) {
+        if ((cleanupError as NodeJS.ErrnoException).code !== "ENOENT") return { kind: "cleanup-failed", error: cleanupError };
+      }
     }
     return { kind: "contended" };
   }
 
   try {
-    // Re-inspect under the guard: a live holder that took the lock meanwhile keeps it.
     const current = inspectLockFile(lockPath, storePath, ops);
-    if (current.status === "unrecognized") return { kind: "unrecognized", path: lockPath };
-    if (current.status === "live") return { kind: "contended" };
-    let recovered: StoreWriterLockRecord | undefined;
-    if (current.status === "dead") {
-      admitDeadHolder?.(current.record);
-      const cleanupError = removeDeadFile(lockPath, ops);
-      if (cleanupError !== undefined) return { kind: "cleanup-failed", error: cleanupError };
-      recovered = current.record;
-    }
+    if (current.status === "unrecognized") return { kind: "refused", error: unrecognizedLock(lockPath) };
+    if (current.status === "unknown") return { kind: "refused", error: unverifiedHolder(lockPath) };
+    if (current.status !== "dead") return { kind: "contended" };
+    if (admitDeadHolder) admitDeadHolder(current.record);
+    // A store that admits residual files keeps the dead holder's bindings until it binds its own.
+    const storeFiles = admitDeadHolder ? current.record.storeFiles : null;
     try {
-      ops.publishExclusive(lockPath, payload);
-      return { kind: "acquired", recovered };
+      ops.replace(lockPath, JSON.stringify({ ...record, storeFiles }));
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") return { kind: "contended" };
-      throw error;
+      return { kind: "cleanup-failed", error };
     }
+    return { kind: "acquired", recovered: current.record, recoveredRaw: current.raw };
   } finally {
     removeOwnedFile(guardPath, storePath, guardToken, ops);
   }
 }
 
 /**
+ * Removes staging files that a crash left beside the lock: `<lock>[.reap].<pid>.<uuid>.tmp` whose
+ * complete record names this store and the same pid, which is provably dead. Any other file stays.
+ */
+function sweepStagingFiles(lockPath: string, storePath: string, ops: WriterLockOps): void {
+  const dir = dirname(lockPath);
+  const stems = [basename(lockPath), `${basename(lockPath)}.reap`];
+  let entries: string[];
+  try {
+    entries = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const stem = stems.find((candidate) => entry.startsWith(`${candidate}.`) && STAGING_SUFFIX.test(entry.slice(candidate.length)));
+    if (!stem) continue;
+    const filePid = Number(STAGING_SUFFIX.exec(entry.slice(stem.length))![1]);
+    if (filePid === ops.pid) continue;
+    const path = join(dir, entry);
+    const inspection = inspectLockFile(path, storePath, ops);
+    if (inspection.status === "dead" && inspection.record.pid === filePid) {
+      try { ops.rmSync(path, { force: true }); } catch {}
+    }
+  }
+}
+
+/**
  * Takes the exclusive writer lock of one store. The lock file appears atomically with its complete
  * record, which names the holder process instance and the store. A lock whose holder still runs
- * (same pid and start identity) is contended. A lock whose holder is provably gone is removed under
- * the `.reap` guard, and its record is returned as `recovered`. Any other file at the lock path is
- * refused and left unchanged.
+ * (same pid and start identity) is contended. A lock whose holder is provably gone is taken over
+ * under the `.reap` guard, and its record is returned as `recovered`. A holder whose state cannot
+ * be proven, and any other file at the lock path, are refused and left unchanged.
  */
 export function acquireAdvisoryWriterLock(options: AcquireAdvisoryWriterLockOptions): AdvisoryWriterLock {
-  const { lockPath, databasePath } = options;
+  const lockPath = resolve(options.lockPath);
+  const guardPath = `${lockPath}.reap`;
   const maxAttempts = Math.max(1, options.maxAttempts);
   const retryMs = options.retryMs ?? 20;
   const ops: WriterLockOps = options.ops ? { ...DEFAULT_WRITER_LOCK_OPS, ...options.ops } : DEFAULT_WRITER_LOCK_OPS;
   ops.ensurePrivateDir(dirname(lockPath));
-  const storePath = canonicalStorePath(databasePath);
+  const storePath = canonicalStorePath(options.databasePath);
+  // The own start identity is probed before the first attempt, never inside a contended window.
   const record: StoreWriterLockRecord = {
     schemaVersion: STORE_WRITER_LOCK_SCHEMA_VERSION,
     pid: ops.pid,
@@ -313,26 +370,34 @@ export function acquireAdvisoryWriterLock(options: AcquireAdvisoryWriterLockOpti
     storePath,
     storeFiles: null
   };
-  const payload = JSON.stringify(record);
   let recovered: StoreWriterLockRecord | undefined;
+  let recoveredRaw: string | undefined;
   for (let attempt = 1; ; attempt += 1) {
-    try {
-      ops.publishExclusive(lockPath, payload);
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    }
-    const inspection = inspectLockFile(lockPath, storePath, ops);
-    if (inspection.status === "unrecognized") throw unrecognizedLock(lockPath);
     let cleanupError: unknown;
-    if (inspection.status === "dead") {
-      const reap = tryReapDeadLock(lockPath, storePath, record, payload, options.admitDeadHolder, ops);
-      if (reap.kind === "acquired") {
-        recovered = reap.recovered;
+    // Every acquisition honours the guard: while a recovery runs, nobody else takes the lock.
+    const guard = inspectLockFile(guardPath, storePath, ops);
+    if (guard.status === "unrecognized") throw unrecognizedLock(guardPath);
+    if (guard.status === "unknown") throw unverifiedHolder(guardPath);
+    if (guard.status !== "live") {
+      try {
+        ops.publishExclusive(lockPath, JSON.stringify(record));
         break;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       }
-      if (reap.kind === "unrecognized") throw unrecognizedLock(reap.path);
-      if (reap.kind === "cleanup-failed") cleanupError = reap.error;
+      const inspection = inspectLockFile(lockPath, storePath, ops);
+      if (inspection.status === "unrecognized") throw unrecognizedLock(lockPath);
+      if (inspection.status === "unknown") throw unverifiedHolder(lockPath);
+      if (inspection.status === "dead") {
+        const takeover = tryTakeOverDeadLock(lockPath, storePath, record, options.admitDeadHolder, ops);
+        if (takeover.kind === "acquired") {
+          recovered = takeover.recovered;
+          recoveredRaw = takeover.recoveredRaw;
+          break;
+        }
+        if (takeover.kind === "refused") throw takeover.error;
+        if (takeover.kind === "cleanup-failed") cleanupError = takeover.error;
+      }
     }
     if (attempt >= maxAttempts) {
       if (cleanupError !== undefined) {
@@ -348,18 +413,27 @@ export function acquireAdvisoryWriterLock(options: AcquireAdvisoryWriterLockOpti
     }
     ops.sleepSync(retryMs + Math.floor(ops.random() * retryMs));
   }
+  sweepStagingFiles(lockPath, storePath, ops);
   let released = false;
+  let bound = false;
   return {
     recovered,
     bindStoreFiles(files) {
       const current = released ? undefined : parseLockRecord(ops.readFileSync(lockPath, "utf8"), storePath);
       if (current?.token !== record.token) throw new FailureError("AC_PRECONDITION_FAILED", "runtime-writer-owned");
       ops.replace(lockPath, JSON.stringify({ ...record, storeFiles: files }));
+      bound = true;
     },
     release() {
       if (released) return;
       released = true;
-      removeOwnedFile(lockPath, storePath, record.token, ops);
+      if (recoveredRaw === undefined || recovered?.storeFiles == null || bound || !options.admitDeadHolder) {
+        removeOwnedFile(lockPath, storePath, record.token, ops);
+        return;
+      }
+      try {
+        if (parseLockRecord(ops.readFileSync(lockPath, "utf8"), storePath)?.token === record.token) ops.replace(lockPath, recoveredRaw);
+      } catch {}
     }
   };
 }

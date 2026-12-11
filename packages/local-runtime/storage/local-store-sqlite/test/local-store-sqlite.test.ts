@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { digestJson, FailureError, type ArchitectureDebtReportV1 } from "@archcontext/contracts";
 import { createLandscape } from "@archcontext/core/architecture-domain";
 import { acquireLocalStoreWriterOwnership, localStoreWriterOwnershipPath, SqliteLocalStore, type ArchitectureDebtBaseCacheKey } from "../src/index";
+import { ownStartIdentity } from "../src/process-identity";
 import { acquireAdvisoryWriterLock, canonicalStorePath, STORE_WRITER_LOCK_SCHEMA_VERSION, type StoreWriterLockRecord } from "../src/writer-lock";
 
 const tempDirs: string[] = [];
@@ -37,6 +38,11 @@ function deadLockRecord(dbPath: string, overrides: Partial<StoreWriterLockRecord
   };
 }
 
+/** A conforming lock record for `dbPath` held by this live process. */
+function holderRecord(dbPath: string, overrides: Partial<StoreWriterLockRecord> = {}): StoreWriterLockRecord {
+  return deadLockRecord(dbPath, { pid: process.pid, startIdentity: ownStartIdentity(), ...overrides });
+}
+
 function publishExclusive(path: string, payload: string): void {
   const staged = `${path}.test.tmp`;
   writeFileSync(staged, payload, { encoding: "utf8", flag: "wx", mode: 0o600 });
@@ -47,6 +53,12 @@ function publishExclusive(path: string, payload: string): void {
   }
 }
 
+function replaceFile(path: string, payload: string): void {
+  const staged = `${path}.test-replace.tmp`;
+  writeFileSync(staged, payload, { encoding: "utf8", mode: 0o600 });
+  renameSync(staged, path);
+}
+
 const STORE_MODULE = join(import.meta.dir, "../src/index.ts");
 
 /**
@@ -54,14 +66,21 @@ const STORE_MODULE = join(import.meta.dir, "../src/index.ts");
  * -wal and -shm stay behind exactly as a crashed archctxd leaves them.
  */
 function crashWriter(dbPath: string, entries: Record<string, unknown>): void {
+  const marker = `${dbPath}.written`;
   const script = `
+    const { writeFileSync } = await import("node:fs");
     const { SqliteLocalStore } = await import(${JSON.stringify(STORE_MODULE)});
     const store = new SqliteLocalStore(${JSON.stringify(dbPath)});
     for (const [key, value] of Object.entries(${JSON.stringify(entries)})) await store.writeCacheEntry("ns", key, value);
+    writeFileSync(${JSON.stringify(marker)}, "");
     process.kill(process.pid, "SIGKILL");
   `;
   const result = spawnSync(process.execPath, ["-e", script], { encoding: "utf8" });
-  expect(result.signal).toBe("SIGKILL");
+  // Windows has no signals: TerminateProcess ends the child with a non-zero exit code instead.
+  if (process.platform === "win32") expect(result.status === null || result.status === 0).toBe(false);
+  else expect(result.signal).toBe("SIGKILL");
+  expect(existsSync(marker)).toBe(true);
+  rmSync(marker);
 }
 
 function storeFileBytes(dbPath: string): Record<string, Buffer | undefined> {
@@ -449,7 +468,7 @@ describe("@archcontext/local-runtime/local-store-sqlite discardable cache", () =
     const lockPath = localStoreWriterOwnershipPath(dbPath);
     const reapPath = `${lockPath}.reap`;
 
-    // 1. Persistent rmSync failure counts toward maxAttempts with backoff and surfaces a classifiable error + cause.
+    // 1. A persistent takeover failure counts toward maxAttempts with backoff and surfaces a classifiable error + cause.
     writeFileSync(lockPath, JSON.stringify(deadLockRecord(dbPath)), "utf8");
     const simulatedError = Object.assign(new Error("permission denied"), { code: "EACCES" });
     let rmAttempts = 0;
@@ -462,12 +481,12 @@ describe("@archcontext/local-runtime/local-store-sqlite discardable cache", () =
         maxAttempts: 4,
         retryMs: 15,
         ops: {
-          rmSync(path, options) {
+          replace(path, payload) {
             if (path === lockPath) {
               rmAttempts += 1;
               throw simulatedError;
             }
-            rmSync(path, options);
+            replaceFile(path, payload);
           },
           sleepSync(ms) { sleeps.push(ms); },
           random: () => 0.5
@@ -487,7 +506,7 @@ describe("@archcontext/local-runtime/local-store-sqlite discardable cache", () =
     expect(existsSync(reapPath)).toBe(false);
     expect(JSON.parse(readFileSync(lockPath, "utf8"))).toMatchObject({ pid: 99999999, token: "stale" });
 
-    // 2. Transient rmSync failure backs off and recovers once cleanup succeeds.
+    // 2. A transient takeover failure backs off and recovers once the takeover succeeds.
     let transientFailures = 0;
     const transientSleeps: number[] = [];
     const recovered = acquireAdvisoryWriterLock({
@@ -496,12 +515,12 @@ describe("@archcontext/local-runtime/local-store-sqlite discardable cache", () =
       maxAttempts: 4,
       retryMs: 10,
       ops: {
-        rmSync(path, options) {
+        replace(path, payload) {
           if (path === lockPath && transientFailures < 2) {
             transientFailures += 1;
             throw Object.assign(new Error("busy"), { code: "EBUSY" });
           }
-          rmSync(path, options);
+          replaceFile(path, payload);
         },
         sleepSync(ms) { transientSleeps.push(ms); },
         random: () => 0
@@ -677,6 +696,120 @@ describe("@archcontext/local-runtime/local-store-sqlite discardable cache", () =
     expect(JSON.parse(readFileSync(localStoreWriterOwnershipPath(dbPath), "utf8"))).toMatchObject({ pid: process.pid });
     store.close();
     expect(readdirSync(dirname(dbPath))).toEqual(["crashed.sqlite"]);
+  });
+
+  test("a recovery whose staged probe fails keeps the crashed writer's provenance for the next open", async () => {
+    const dbPath = makeTempDb("probe-fail.sqlite");
+    const lockPath = localStoreWriterOwnershipPath(dbPath);
+    crashWriter(dbPath, { kept: { n: 7 } });
+    const deadLock = readFileSync(lockPath, "utf8");
+    const before = storeFileBytes(dbPath);
+
+    // The staged probe copies the store into the temp directory; a missing one makes it fail.
+    const tempKeys = ["TMPDIR", "TEMP", "TMP"] as const;
+    const savedTemp = tempKeys.map((key) => process.env[key]);
+    const missingTemp = join(dirname(dbPath), "missing-temp");
+    for (const key of tempKeys) process.env[key] = missingTemp;
+    const failing = new SqliteLocalStore(dbPath);
+    openStores.push(failing);
+    let caught: unknown;
+    try {
+      await failing.readCacheEntry("ns", "kept");
+    } catch (error) {
+      caught = error;
+    } finally {
+      tempKeys.forEach((key, index) => {
+        if (savedTemp[index] === undefined) delete process.env[key];
+        else process.env[key] = savedTemp[index];
+      });
+    }
+    expect(caught).toMatchObject({ code: "AC_PRECONDITION_FAILED", reasonCode: "local-store-unproven-file" });
+    expect(readFileSync(lockPath, "utf8")).toBe(deadLock);
+    expect(storeFileBytes(dbPath)).toEqual(before);
+
+    const store = new SqliteLocalStore(dbPath);
+    openStores.push(store);
+    expect(await store.readCacheEntry("ns", "kept")).toEqual({ n: 7 });
+    store.close();
+    expect(readdirSync(dirname(dbPath))).toEqual(["probe-fail.sqlite"]);
+  });
+
+  test("a takeover keeps the dead holder's files in the new record until the store binds its own", () => {
+    const dbPath = makeTempDb("inherit.sqlite");
+    const lockPath = localStoreWriterOwnershipPath(dbPath);
+    const storeFiles = { database: { dev: "1", ino: "2" }, wal: null, shm: null };
+    const deadLock = JSON.stringify(deadLockRecord(dbPath, { storeFiles }));
+    writeFileSync(lockPath, deadLock, "utf8");
+    const ownership = acquireAdvisoryWriterLock({ lockPath, databasePath: dbPath, maxAttempts: 1, admitDeadHolder: () => {} });
+    expect(JSON.parse(readFileSync(lockPath, "utf8"))).toMatchObject({ pid: process.pid, storeFiles });
+    ownership.release();
+    expect(readFileSync(lockPath, "utf8")).toBe(deadLock);
+
+    const bound = acquireAdvisoryWriterLock({ lockPath, databasePath: dbPath, maxAttempts: 1, admitDeadHolder: () => {} });
+    const own = { database: { dev: "3", ino: "4" }, wal: null, shm: null };
+    bound.bindStoreFiles(own);
+    expect(JSON.parse(readFileSync(lockPath, "utf8"))).toMatchObject({ pid: process.pid, storeFiles: own });
+    bound.release();
+    expect(existsSync(lockPath)).toBe(false);
+  });
+
+  test("a holder whose state cannot be proven is refused and its lock stays", () => {
+    const dbPath = makeTempDb("unknown-holder.sqlite");
+    const lockPath = localStoreWriterOwnershipPath(dbPath);
+    const body = JSON.stringify(deadLockRecord(dbPath));
+    writeFileSync(lockPath, body, "utf8");
+    let caught: unknown;
+    try {
+      acquireAdvisoryWriterLock({
+        lockPath,
+        databasePath: dbPath,
+        maxAttempts: 3,
+        ops: { recordedProcessState: () => "unknown", sleepSync() {} }
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({ code: "AC_PRECONDITION_FAILED", reasonCode: "runtime-writer-holder-unverified", retryable: true, details: { lockPath } });
+    expect(readFileSync(lockPath, "utf8")).toBe(body);
+    expect(readdirSync(dirname(dbPath))).toEqual(["unknown-holder.sqlite.cache.lock"]);
+  });
+
+  test("no acquisition takes the lock while a live recovery guard exists", () => {
+    const dbPath = makeTempDb("guarded.sqlite");
+    const lockPath = localStoreWriterOwnershipPath(dbPath);
+    const guardPath = `${lockPath}.reap`;
+    // This process stands in for a live recovering holder.
+    const guard = holderRecord(dbPath, { token: "guard" });
+    writeFileSync(guardPath, JSON.stringify(guard), "utf8");
+    let caught: unknown;
+    try {
+      acquireLocalStoreWriterOwnership(dbPath);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({ code: "AC_PRECONDITION_FAILED", reasonCode: "runtime-writer-owned" });
+    expect(existsSync(lockPath)).toBe(false);
+    expect(JSON.parse(readFileSync(guardPath, "utf8"))).toEqual(guard);
+    rmSync(guardPath);
+    acquireLocalStoreWriterOwnership(dbPath).release();
+  });
+
+  test("removes only staging files that name a dead holder of this lock", () => {
+    const dbPath = makeTempDb("staging.sqlite");
+    const lockPath = localStoreWriterOwnershipPath(dbPath);
+    const uuid = "0f0e0d0c-0b0a-4908-8706-050403020100";
+    const dead = `${lockPath}.99999999.${uuid}.tmp`;
+    const deadGuard = `${lockPath}.reap.99999999.${uuid}.tmp`;
+    const otherPid = `${lockPath}.12345.${uuid}.tmp`;
+    const foreign = `${lockPath}.99999999.1${uuid.slice(1)}.tmp`;
+    const unrelated = `${lockPath}.backup.tmp`;
+    writeFileSync(dead, JSON.stringify(deadLockRecord(dbPath)));
+    writeFileSync(deadGuard, JSON.stringify(deadLockRecord(dbPath)));
+    writeFileSync(otherPid, JSON.stringify(deadLockRecord(dbPath)));
+    writeFileSync(foreign, "not a record");
+    writeFileSync(unrelated, JSON.stringify(deadLockRecord(dbPath)));
+    acquireLocalStoreWriterOwnership(dbPath).release();
+    expect(readdirSync(dirname(dbPath)).sort()).toEqual([otherPid, foreign, unrelated].map((path) => basename(path)).sort());
   });
 
   test("refuses a foreign WAL that preserves the v2 schema and leaves every file unchanged", async () => {

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createCommittedGitRepo, git } from "../../local-store-sqlite/test/git-fixtures";
-import { daemonControlPaths, runtimeStatePaths } from "../src/index";
+import { daemonControlPaths, localCacheStorePaths, runtimeStatePaths } from "../src/index";
 
 describe("runtime state paths", () => {
 test("runtime state paths use an OS/user-data root with singleton daemon paths and repo/worktree partitions", () => {
@@ -31,6 +31,14 @@ test("runtime state paths use an OS/user-data root with singleton daemon paths a
       }
       expect(paths.legacyLocalStorePath).toBe(join(paths.repositoryRoot, ".archcontext", ".local", "runtime.sqlite"));
       expect(paths.localStorePath.startsWith(root)).toBe(false);
+      expect(localCacheStorePaths(stateRoot, {})).toEqual([]);
+      mkdirSync(paths.workspaceStateDir, { recursive: true });
+      expect(localCacheStorePaths(stateRoot, {})).toEqual([paths.localStorePath]);
+
+      // A relative store override resolves once, against the current directory, to an absolute path.
+      const relative = runtimeStatePaths(root, { ARCHCONTEXT_STATE_DIR: stateRoot, ARCHCONTEXT_LOCAL_STORE_PATH: join("cache", "store.sqlite") });
+      expect(relative.localStorePath).toBe(join(process.cwd(), "cache", "store.sqlite"));
+      expect(localCacheStorePaths(stateRoot, { ARCHCONTEXT_LOCAL_STORE_PATH: join("cache", "store.sqlite") })).toEqual([relative.localStorePath, paths.localStorePath].sort());
 
       const winPaths = daemonControlPaths(stateRoot, "win32");
       expect(winPaths.daemonSocketPath).toMatch(/^\\\\\.\\pipe\\archctxd-[0-9a-f]{16}$/);

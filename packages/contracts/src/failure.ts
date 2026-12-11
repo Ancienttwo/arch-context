@@ -122,6 +122,7 @@ Object.assign(policies, {
 
   "daemon-stop-identity-mismatch": {code:"AC_RUNTIME_VERSION_UNSUPPORTED",message:"Expected daemon identity does not match this live instance; no shutdown performed.",facts:{}},
   "daemon-stop-timeout": {code:"AC_RUNTIME_UNAVAILABLE",message:"archctxd still held this state root at the stop deadline. It may still be draining in-flight requests; run archctx daemon stop again.",retryable:true,facts:{pid:"uint"}},
+  "daemon-stop-unclean": {code:"AC_PRECONDITION_FAILED",message:"archctxd exited without finishing its clean shutdown. archctx removed none of the files it left. The next writer recovers a store only when it can prove the files are the dead writer's; inspect the files named in leftovers before you remove any of them.",action:"inspect-diagnostics",retryable:false,facts:{pid:"uint",leftovers:"localPaths",leftoverCount:"uint"}},
   "daemon-version-newer": {code:"AC_RUNTIME_VERSION_UNSUPPORTED",message:"A newer archctx daemon serves this state root; upgrade this archctx to the daemon version or newer. The daemon keeps running.",action:"upgrade-archctx-runtime",retryable:false,facts:{}},
   "projection-apply-first-delivery-unavailable": {"code": "AC_PRECONDITION_FAILED", "message": "Projection apply first delivery unavailable.", "facts": {"lookupKey": "sha256", "applyId": "sha256"}},
   "projection-apply-readback-proof-unavailable": {"code": "AC_PRECONDITION_FAILED", "message": "Projection apply readback proof unavailable.", "facts": {"lookupKey": "sha256", "applyId": "sha256"}},
@@ -182,6 +183,8 @@ Object.assign(policies, {
   "runtime-writer-locked": {"code": "AC_PRECONDITION_FAILED", "message": "Runtime writer is locked.", "facts": {}},
   "runtime-writer-owned": {"code": "AC_PRECONDITION_FAILED", "message": "local-store-writer-owned: another live process owns this store.", "facts": {}},
   "runtime-writer-lock-stale-cleanup-failed": {"code": "AC_PRECONDITION_FAILED", "message": "local-store-writer-lock-stale-cleanup-failed: stale writer lock could not be removed.", "facts": {}},
+  "runtime-writer-holder-unverified": {"code": "AC_PRECONDITION_FAILED", "message": "archctx cannot prove whether the process recorded in the store writer lock still runs, for example because the operating system denies its start time. archctx leaves the lock in place. Retry; if this persists, stop that process or inspect the file named in lockPath.", "facts": {"lockPath": "localPath"}, "action": "inspect-diagnostics", "retryable": true},
+  "runtime-writer-lock-filesystem-unsupported": {"code": "AC_PRECONDITION_FAILED", "message": "The local store needs a filesystem with hard-link support (not FAT, exFAT or some SMB shares) for its writer lock. Move the state directory, or set ARCHCONTEXT_LOCAL_STORE_PATH, to such a filesystem.", "facts": {"lockPath": "localPath"}, "action": "inspect-diagnostics", "retryable": false},
   "runtime-writer-lock-unrecognized": {"code": "AC_PRECONDITION_FAILED", "message": "The store writer lock file is not a writer lock this archctx can prove. archctx leaves it in place. Stop the process that wrote it, or inspect the file named in lockPath and remove it yourself.", "facts": {"lockPath": "localPath"}, "action": "inspect-diagnostics", "retryable": false},
   "local-store-unproven-file": {"code": "AC_PRECONDITION_FAILED", "message": "Local store target is not an ArchContext SQLite cache; refusing to modify or delete it.", "facts": {}},
   "rpc-input-invalid": {"code": "AC_SCHEMA_INVALID", "message": "Runtime RPC input invalid.", "facts": {}},
@@ -494,7 +497,17 @@ function localFactValue(rule: string, value: unknown): Json {
     if (!Number.isSafeInteger(length) || length > (rule === "diagnosticPaths" ? 8 : 2) || Reflect.ownKeys(value).length!==length+1) throw new Error("Diagnostics exceed their closed budget");
     return Array.from({length},(_,index)=>{const field=Object.getOwnPropertyDescriptor(value,String(index));if(!field || !("value" in field) || typeof field.value!=="string" || bytes(field.value)>(rule === "diagnosticPaths" ? 256 : 1024)) throw new Error("Invalid diagnostic");return field.value;});
   }
-  if (rule === "localPath" && typeof value === "string" && bytes(value) <= 1024 && isAbsolute(value) && !/[\0\r\n]/.test(value)) return value;
+  if (rule === "localPath" && isLocalPath(value)) return value;
+  if (rule === "localPaths") {
+    if (!Array.isArray(value)) throw new Error("Local paths must be an own list");
+    const length = Object.getOwnPropertyDescriptor(value, "length")?.value;
+    if (!Number.isSafeInteger(length) || length > 8 || Reflect.ownKeys(value).length !== length + 1) throw new Error("Local paths exceed their closed budget");
+    return Array.from({ length }, (_, index) => {
+      const field = Object.getOwnPropertyDescriptor(value, String(index));
+      if (!field || !("value" in field) || !isLocalPath(field.value)) throw new Error("Invalid local path");
+      return field.value as string;
+    });
+  }
   if (rule === "boolean" && typeof value === "boolean") return value;
   if (rule === "uint" && finiteNonnegative(value) && Number.isSafeInteger(value)) return value;
   if (rule === "changedFields") {
@@ -753,8 +766,12 @@ function budgetIssues(value: unknown, depth = 0, maxStringBytes = 256): string[]
 }
 type Attributes = Partial<Pick<StrictFailure, "action" | "severity" | "retryable">>;
 /** A policy with one of these facts, optional or not, allows 1024 bytes for each detail string; any other policy allows 256. */
+function isLocalPath(value: unknown): value is string {
+  return typeof value === "string" && bytes(value) <= 1024 && isAbsolute(value) && !/[\0\r\n]/.test(value);
+}
+
 function hasExtendedFacts(policy: Policy): boolean {
-  return Object.values(policy.facts ?? {}).some(rule => ["publicConfirmationToken", "commandSuggestion", "diagnosticCommands", "localPath"].includes(rule.replace(/^optional:/, "")));
+  return Object.values(policy.facts ?? {}).some(rule => ["publicConfirmationToken", "commandSuggestion", "diagnosticCommands", "localPath", "localPaths"].includes(rule.replace(/^optional:/, "")));
 }
 
 export function knownFailure<C extends FailureCode>(code: C, reasonCode: string, details: unknown = {}, attributes: Attributes = {}): StrictFailure<C> {

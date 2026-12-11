@@ -72,7 +72,7 @@ export function runtimeStatePaths(root = process.cwd(), env: Record<string, stri
     repositoryStateDir,
     workspaceStateDir,
     sharedCacheDir: join(repositoryStateDir, "shared", "cache"),
-    localStorePath: env[ARCHCONTEXT_LOCAL_STORE_PATH_ENV] ?? join(workspaceStateDir, "local-cache-v2.sqlite"),
+    localStorePath: localStorePathOverride(env) ?? join(workspaceStateDir, LOCAL_CACHE_STORE_FILE),
     ...daemonControlPaths(stateRoot.path),
     legacyControlDir,
     legacyLocalStorePath: join(legacyControlDir, "runtime.sqlite")
@@ -80,6 +80,38 @@ export function runtimeStatePaths(root = process.cwd(), env: Record<string, stri
 }
 
 const REPOSITORIES_DIR = "repositories";
+const LOCAL_CACHE_STORE_FILE = "local-cache-v2.sqlite";
+
+/** The ARCHCONTEXT_LOCAL_STORE_PATH override as an absolute path, resolved once against the current directory. */
+function localStorePathOverride(env: Record<string, string | undefined>): string | undefined {
+  const override = env[ARCHCONTEXT_LOCAL_STORE_PATH_ENV];
+  return override ? resolve(override) : undefined;
+}
+
+/**
+ * Every local cache store path a daemon of this state root can serve: one per workspace state
+ * directory, plus the ARCHCONTEXT_LOCAL_STORE_PATH override of this environment.
+ */
+export function localCacheStorePaths(stateRoot: string, env: Record<string, string | undefined> = process.env): string[] {
+  const paths = new Set<string>();
+  const repositoriesDir = join(stateRoot, REPOSITORIES_DIR);
+  for (const repository of safeReaddir(repositoriesDir)) {
+    const worktreesDir = join(repositoriesDir, repository, WORKTREES_DIR);
+    for (const workspace of safeReaddir(worktreesDir)) paths.add(join(worktreesDir, workspace, LOCAL_CACHE_STORE_FILE));
+  }
+  const override = localStorePathOverride(env);
+  if (override) paths.add(override);
+  return [...paths].sort();
+}
+
+function safeReaddir(dir: string): string[] {
+  try {
+    return readdirSync(dir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT" || (error as NodeJS.ErrnoException).code === "ENOTDIR") return [];
+    throw error;
+  }
+}
 const WORKTREES_DIR = "worktrees";
 const DAEMON_DIR = "daemon";
 const POSIX_SOCKET_MAX_BYTES = 100;
