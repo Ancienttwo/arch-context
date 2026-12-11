@@ -527,18 +527,20 @@ describe("@archcontext/local-runtime/local-store-sqlite discardable cache", () =
   test("processes racing for a free lock leave exactly one owner", async () => {
     // A third connection holds RESERVED while both racers start, so both read the file (SHARED)
     // before either can lock it. A racer that set exclusive locking mode before BEGIN keeps its
-    // SHARED lock while it waits, so neither racer can lock the file and both give up.
+    // SHARED lock while it waits; when both waits end together, both give up. That ordering left
+    // no owner in about 1 of 12 rounds here, so 40 rounds miss it rarely.
     const waitFor = async (paths: string[]) => {
       const deadline = Date.now() + 15_000;
       while (!paths.every((path) => existsSync(path)) && Date.now() < deadline) await new Promise((resolveWait) => setTimeout(resolveWait, 5));
     };
-    for (let round = 0; round < 8; round += 1) {
+    for (let round = 0; round < 40; round += 1) {
       const dir = mkdtempSync(join(tmpdir(), "archctx-lock-race-"));
       tempDirs.push(dir);
       const lockPath = join(dir, "race.lockdb");
       ensureLockFile(lockPath);
       const lockBytes = readFileSync(lockPath);
       const go = join(dir, "go");
+      const done = join(dir, "done");
       const contenders = [0, 1].map((index) => ({ ready: join(dir, `ready-${index}`), result: join(dir, `result-${index}`) }));
       const children = contenders.map(({ ready, result }) => spawn(process.execPath, ["-e", `
         const { existsSync, writeFileSync } = await import("node:fs");
@@ -547,7 +549,8 @@ describe("@archcontext/local-runtime/local-store-sqlite discardable cache", () =
         while (!existsSync(${JSON.stringify(go)})) {}
         const lock = acquireOsLock(${JSON.stringify(lockPath)});
         writeFileSync(${JSON.stringify(result)}, lock ? "owner" : "busy");
-        if (lock) await new Promise((resolveHold) => setTimeout(resolveHold, 400));
+        // The owner holds until both racers have reported, so a slow racer cannot take a released lock.
+        if (lock) while (!existsSync(${JSON.stringify(done)})) await new Promise((resolveHold) => setTimeout(resolveHold, 10));
       `], { stdio: "ignore" }));
       await waitFor(contenders.map(({ ready }) => ready));
       const blocker = new Database(lockPath);
@@ -558,6 +561,7 @@ describe("@archcontext/local-runtime/local-store-sqlite discardable cache", () =
       blocker.close();
       await waitFor(contenders.map(({ result }) => result));
       const outcomes = contenders.map(({ result }) => existsSync(result) ? readFileSync(result, "utf8") : "no-result");
+      writeFileSync(done, "");
       await Promise.all(children.map((child) => child.exitCode !== null ? undefined : new Promise((resolveExit) => child.once("exit", resolveExit))));
       expect(outcomes.sort()).toEqual(["busy", "owner"]);
       expect(readFileSync(lockPath)).toEqual(lockBytes);

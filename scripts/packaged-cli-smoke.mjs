@@ -433,9 +433,18 @@ try {
   const sim = await runArchctx("refactor", "simulate", "--target", "pair:capability.billing|capability.checkout", "--json");
   assert(sim.ok === true && sim.data?.schemaVersion === "archcontext.runtime-refactor-simulate/v1" && sim.data?.privacy?.writes === "none", `packaged refactor simulate failed: ${JSON.stringify(sim)}`);
 
+  const stopped = await runArchctx("daemon", "stop", "--json");
+  assert(stopped.ok === true && stopped.data?.outcome === "stopped", `packaged daemon stop must stop cleanly: ${JSON.stringify(stopped)}`);
+  const stoppedAgain = await runArchctx("daemon", "stop", "--json");
+  assert(stoppedAgain.ok === true && stoppedAgain.data?.outcome === "not-running", `a second daemon stop must report not-running: ${JSON.stringify(stoppedAgain)}`);
+
   console.log("[packaged-cli-smoke] OK");
 } finally {
-  stopTestDaemon(join(stateRoot, "daemon", "archctxd.json"));
+  // The daemon writes under the state root until it releases its lock, so removing the root
+  // before the stop returns races it.
+  await spawnArchctx(["daemon", "stop", "--json"], [0, 1]).catch((error) => {
+    console.warn(`[packaged-cli-smoke] daemon stop during cleanup failed: ${error.message}`);
+  });
   cleanupRoot(repo);
   cleanupRoot(stateRoot);
 }
@@ -651,14 +660,4 @@ async function applyApprovedCliPlan(planned) {
   return runArchctx(
     "apply", "--id", preview.draft.id, "--approved", "--expected-worktree-digest", preview.draft.base.worktreeDigest
   );
-}
-
-function stopTestDaemon(connectionPath) {
-  try {
-    if (!existsSync(connectionPath)) return;
-    const meta = JSON.parse(readFileSync(connectionPath, "utf8"));
-    if (typeof meta?.pid === "number" && meta.pid > 0) {
-      try { process.kill(meta.pid, "SIGTERM"); } catch {}
-    }
-  } catch {}
 }
