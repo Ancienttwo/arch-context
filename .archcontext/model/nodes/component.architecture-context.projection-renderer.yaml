@@ -7,4 +7,4 @@ parent: module.architecture-context.core
 summary: "Renders the accepted architecture model into documentation projections and decides each target's provenance stamp."
 source:
   include:
-    - "packages/core/projection-engine/src/**"
+    - "packages/core/projection/src/**"

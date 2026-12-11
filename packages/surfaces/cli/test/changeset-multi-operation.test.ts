@@ -4,10 +4,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stableYaml } from "@archcontext/contracts";
-import { CodeGraphAdapter } from "@archcontext/local-runtime/codegraph-adapter";
+import { ProviderCodeFactsAdapter } from "@archcontext/local-runtime/builtin-code-facts";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
 import { createStartedDaemon } from "@archcontext/local-runtime/runtime-daemon";
-import { MockCodeGraphProvider } from "@archcontext/local-runtime/test/codegraph-factories";
+import { MockCodeFactsProvider } from "@archcontext/local-runtime/test/builtin-code-facts-factories";
 import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-factories";
 import { runCli } from "../src/main";
 
@@ -33,8 +33,8 @@ test("archctx plan --operations-file applies a coordinated change that neither s
     execFileSync("git", ["-c", "user.name=ArchContext Test", "-c", "user.email=archcontext@example.test", "commit", "-q", "-m", "fixture"], { cwd: root });
 
     const daemon = await createStartedDaemon({
-      codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-      codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+      codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+      codeFactsProviderFactory: () => new MockCodeFactsProvider(),
       localStore: new TestLocalStore()
     });
     try {

@@ -15,7 +15,7 @@ export const PROJECTION_TARGET_SCHEMA_VERSION = "archcontext.projection-target/v
 export const RECOMMENDATION_CATEGORIES = ["practice", "refactor_proposal", "structural_observation"] as const;
 
 export type ArchitectureFactAuthority = "declared" | "observed" | "verified" | "proposed" | "projected";
-export type ArchitectureLedgerMode = "yaml" | "dual" | "dual-compare" | "ledger-shadow" | "ledger" | "ledger-authoritative";
+export type ArchitectureLedgerMode = "yaml";
 export type ArchitectureActorKind = "developer" | "daemon" | "hook" | "cli" | "mcp" | "subagent" | "migration" | "system";
 export type ArchitectureActorSource = "cli" | "mcp" | "manual" | "daemon" | "system" | "subagent";
 export type RecommendationCategory = (typeof RECOMMENDATION_CATEGORIES)[number];

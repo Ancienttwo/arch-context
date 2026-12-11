@@ -1,0 +1,472 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://archcontext.dev/schemas/runtime/contract-drift-packet.schema.json",
+  "title": "ContractDriftPacketV1",
+  "description": "Incremental diff-attributed contract drift diagnostic packet with visual lens, blast radius, and agent/human repair directives.",
+  "additionalProperties": false,
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "repositoryId",
+    "worktreePath",
+    "baseSha",
+    "headSha",
+    "light",
+    "autoExtinguishReady",
+    "activeIntents",
+    "blockers",
+    "advisories",
+    "provenance",
+    "packetDigest"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "archcontext.contract-drift-packet/v1"
+    },
+    "repositoryId": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "worktreePath": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "baseSha": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "headSha": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "light": {
+      "type": "string",
+      "enum": [
+        "green",
+        "yellow",
+        "red"
+      ]
+    },
+    "autoExtinguishReady": {
+      "type": "boolean"
+    },
+    "activeIntents": {
+      "type": "array",
+      "items": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "title"
+        ],
+        "properties": {
+          "id": {
+            "pattern": "^[a-z][a-z0-9-]*(?:[.-][a-z0-9-]+)*$",
+            "type": "string"
+          },
+          "title": {
+            "minLength": 1,
+            "maxLength": 1024,
+            "type": "string"
+          }
+        }
+      }
+    },
+    "blockers": {
+      "type": "array",
+      "items": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "visualLens",
+          "affectedNodes",
+          "diffAttribution",
+          "blastRadius",
+          "humanSummary",
+          "agentRepairDirective"
+        ],
+        "properties": {
+          "id": {
+            "pattern": "^drift_[a-f0-9]{16}$",
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "intent-forbidden-runtime-import",
+              "layer-direction",
+              "new-cycle",
+              "flow-contract-break",
+              "projection-stale",
+              "model-parse-failure"
+            ]
+          },
+          "visualLens": {
+            "type": "string",
+            "enum": [
+              "topology",
+              "layers",
+              "sequence"
+            ]
+          },
+          "affectedNodes": {
+            "uniqueItems": true,
+            "type": "array",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "diffAttribution": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "file",
+              "addedLines",
+              "offendingSpecifier"
+            ],
+            "properties": {
+              "file": {
+                "type": "string",
+                "minLength": 1,
+                "not": {
+                  "anyOf": [
+                    {
+                      "pattern": "^/"
+                    },
+                    {
+                      "pattern": "/$"
+                    },
+                    {
+                      "pattern": "//"
+                    },
+                    {
+                      "pattern": "\\\\"
+                    },
+                    {
+                      "pattern": "^[A-Za-z]:"
+                    },
+                    {
+                      "pattern": "[\\u0000-\\u001f\\u007f]"
+                    },
+                    {
+                      "pattern": "(^|/)\\.\\.?(/|$)"
+                    }
+                  ]
+                }
+              },
+              "addedLines": {
+                "type": "array",
+                "items": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "offendingSpecifier": {
+                "minLength": 1,
+                "maxLength": 1024,
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "blastRadius": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "upstreamCallers",
+              "downstreamTargets"
+            ],
+            "properties": {
+              "upstreamCallers": {
+                "uniqueItems": true,
+                "type": "array",
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "downstreamTargets": {
+                "uniqueItems": true,
+                "type": "array",
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "humanSummary": {
+            "minLength": 1,
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "agentRepairDirective": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "why",
+              "howToFix",
+              "verifyCommand"
+            ],
+            "properties": {
+              "why": {
+                "minLength": 1,
+                "maxLength": 1024,
+                "type": "string"
+              },
+              "howToFix": {
+                "minLength": 1,
+                "maxLength": 1024,
+                "type": "string"
+              },
+              "verifyCommand": {
+                "minLength": 1,
+                "maxLength": 1024,
+                "type": "string"
+              }
+            }
+          },
+          "profileId": {
+            "pattern": "^[a-z][a-z0-9-]*(?:[.-][a-z0-9-]+)*$",
+            "type": "string"
+          },
+          "invariantId": {
+            "minLength": 1,
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "notice",
+              "warning",
+              "error",
+              "critical"
+            ]
+          }
+        }
+      }
+    },
+    "advisories": {
+      "type": "array",
+      "items": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "visualLens",
+          "affectedNodes",
+          "diffAttribution",
+          "blastRadius",
+          "humanSummary",
+          "agentRepairDirective"
+        ],
+        "properties": {
+          "id": {
+            "pattern": "^drift_[a-f0-9]{16}$",
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "intent-forbidden-runtime-import",
+              "layer-direction",
+              "new-cycle",
+              "flow-contract-break",
+              "projection-stale",
+              "model-parse-failure"
+            ]
+          },
+          "visualLens": {
+            "type": "string",
+            "enum": [
+              "topology",
+              "layers",
+              "sequence"
+            ]
+          },
+          "affectedNodes": {
+            "uniqueItems": true,
+            "type": "array",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "diffAttribution": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "file",
+              "addedLines",
+              "offendingSpecifier"
+            ],
+            "properties": {
+              "file": {
+                "type": "string",
+                "minLength": 1,
+                "not": {
+                  "anyOf": [
+                    {
+                      "pattern": "^/"
+                    },
+                    {
+                      "pattern": "/$"
+                    },
+                    {
+                      "pattern": "//"
+                    },
+                    {
+                      "pattern": "\\\\"
+                    },
+                    {
+                      "pattern": "^[A-Za-z]:"
+                    },
+                    {
+                      "pattern": "[\\u0000-\\u001f\\u007f]"
+                    },
+                    {
+                      "pattern": "(^|/)\\.\\.?(/|$)"
+                    }
+                  ]
+                }
+              },
+              "addedLines": {
+                "type": "array",
+                "items": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "offendingSpecifier": {
+                "minLength": 1,
+                "maxLength": 1024,
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "blastRadius": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "upstreamCallers",
+              "downstreamTargets"
+            ],
+            "properties": {
+              "upstreamCallers": {
+                "uniqueItems": true,
+                "type": "array",
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "downstreamTargets": {
+                "uniqueItems": true,
+                "type": "array",
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "humanSummary": {
+            "minLength": 1,
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "agentRepairDirective": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "why",
+              "howToFix",
+              "verifyCommand"
+            ],
+            "properties": {
+              "why": {
+                "minLength": 1,
+                "maxLength": 1024,
+                "type": "string"
+              },
+              "howToFix": {
+                "minLength": 1,
+                "maxLength": 1024,
+                "type": "string"
+              },
+              "verifyCommand": {
+                "minLength": 1,
+                "maxLength": 1024,
+                "type": "string"
+              }
+            }
+          },
+          "profileId": {
+            "pattern": "^[a-z][a-z0-9-]*(?:[.-][a-z0-9-]+)*$",
+            "type": "string"
+          },
+          "invariantId": {
+            "minLength": 1,
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "notice",
+              "warning",
+              "error",
+              "critical"
+            ]
+          }
+        }
+      }
+    },
+    "provenance": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "comparisonScope",
+        "projectionFresh",
+        "filesEvaluated",
+        "hunksEvaluated"
+      ],
+      "properties": {
+        "comparisonScope": {
+          "type": "string",
+          "enum": [
+            "base-to-worktree",
+            "head-to-worktree",
+            "changed-paths",
+            "repository"
+          ]
+        },
+        "projectionFresh": {
+          "type": "boolean"
+        },
+        "filesEvaluated": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "hunksEvaluated": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      }
+    },
+    "packetDigest": {
+      "pattern": "^sha256:[a-f0-9]{64}$",
+      "type": "string"
+    }
+  }
+}

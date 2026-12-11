@@ -50,7 +50,7 @@ test("all registered producer reasons survive selected CLI adapters", async () =
       codeFactsIssues: [{ code: "version-mismatch", message: "Code facts store engine version mismatch" }],
       id: "fixture.authority", uint: 2, sha256: "sha256:" + "a".repeat(64), head: "a".repeat(40), boolean: true,
       rpcVersion: "archcontext.runtime-rpc/v2", upgradeAction: "upgrade-archctx-runtime", upgradeCommand: "archctx daemon upgrade",
-      projectionInputField: "headSha", ownershipAction: "remove-whole-file-outputs-and-reapply", ledgerModeField: "readMode",
+      projectionInputField: "headSha", ownershipAction: "remove-whole-file-outputs-and-reapply",
       changedFields: ["headSha", "worktreeDigest"], publicConfirmationToken: facts.confirmationToken,
       consentReason: "not-granted", searched: "recorded", decisionStatus: "accepted", disposition: "resolved",
       commandSuggestion: null, context7Kind: "timeout", repoPath: "packages/fixture/package.json", exportsSubpath: "./sub",
@@ -164,7 +164,7 @@ test("P2 mutated typed failures and changing returned metadata stay private acro
 
 test("P2 registered producer and transport metadata reject accessors and inherited values without reading them", async () => {
   const { ProjectionManifestInvalidError } = await import("@archcontext/core/projection-engine");
-  const { ProjectionCodeFactsUnavailableError } = await import("@archcontext/local-runtime/codegraph-adapter");
+  const { ProjectionCodeFactsUnavailableError } = await import("@archcontext/local-runtime/builtin-code-facts");
   const { failureIssues } = await import("@archcontext/contracts");
   const cases: Array<[() => Error, string[]]> = [
     [() => new GitVisibleFilesUnavailableError(sentinel, sentinel), ["code", "reasonCode"]],

@@ -7,4 +7,4 @@ parent: module.architecture-context.core
 summary: "Detects architecture pressure signals such as dependency cycles, boundary-crossing imports, and duplicate responsibility."
 source:
   include:
-    - "packages/core/pressure-engine/src/**"
+    - "packages/core/analysis/pressure-engine/src/**"

@@ -437,7 +437,7 @@ function runCapture(inputRef: string, outPath: string): void {
         renderArchitectureProjectionSlice({
           before: { model, profile },
           after: { model, profile },
-          changedPaths: ["packages/core/projection-engine/src/index.ts"]
+          changedPaths: ["packages/core/projection/src/index.ts"]
         })
       );
       record("majorChange", () => classifyArchitectureMajorChange({ base: undefined, resulting: plan.semanticState }));

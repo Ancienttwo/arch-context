@@ -18,7 +18,7 @@ import { initializeArchContextModel } from "@archcontext/local-runtime/model-sto
 import { ArchctxDaemon } from "@archcontext/local-runtime/runtime-daemon";
 import { runArchitectureDebtCommand } from "@archcontext/local-runtime/architecture-debt";
 import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-factories";
-import { incompleteCodeGraphFixture, indexCodeGraphFixture } from "../../../local-runtime/codegraph-adapter/test/real-index";
+import { incompleteCodeFactsFixture, indexCodeFactsFixture } from "../../../local-runtime/code-facts/builtin-code-facts/test/real-index";
 import { runCli } from "../src/main";
 
 interface StoreFactsOverride {
@@ -44,7 +44,7 @@ function fixture() {
   execFileSync("git", ["add", "."], { cwd: root });
   execFileSync("git", ["-c", `core.hooksPath=${join(root, ".git/no-hooks")}`, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "fixture"], { cwd: root });
 
-  indexCodeGraphFixture(root);
+  indexCodeFactsFixture(root);
   const dbPath = defaultCodeFactsStorePath(root);
 
   const setFacts = (next: StoreFactsOverride) => {
@@ -212,7 +212,7 @@ test("CLI projection run check classifies an incomplete index instead of failing
   try {
     rmSync(input.dbPath, { force: true });
     trimProjectionFixtureModel(input.root);
-    incompleteCodeGraphFixture(input.root);
+    incompleteCodeFactsFixture(input.root);
     const doctor = inspectBuiltinRepositoryCodeFacts(input.root);
     const issueCodes = "issues" in doctor ? doctor.issues.map(issue => issue.code) : [];
     expect(doctor.state).toBe("not-ready");

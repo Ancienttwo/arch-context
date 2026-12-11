@@ -10,6 +10,7 @@ import {
   type Json
 } from "@archcontext/contracts";
 import { manifestDecisionDiagnostics, repositoryFingerprint } from "@archcontext/core/architecture-domain";
+import { inspectSingletonDaemonStatus } from "@archcontext/local-runtime/host";
 import { inspectBuiltinRepositoryCodeFacts, retiredCodeFactsProviderWarnings } from "@archcontext/local-runtime/builtin-code-facts";
 import { localEgressStatus } from "@archcontext/local-runtime/egress";
 import { localEgressAdmission, withLocalEgress } from "@archcontext/local-runtime/egress-admission";
@@ -18,7 +19,7 @@ import { defaultLocalStorePath, localStoreWriterOwnershipPath, runtimeStatePaths
 import { readAgentHost, readFlag, readRepeatedFlag } from "../cli-flags";
 import type { AgentHost } from "../cli-types";
 import { diagnostics } from "../local-hardening";
-import { runCheckpointCommand } from "./check";
+import { runSyncCheckpointDebt } from "./check";
 
 const RELEASE_PACKAGE_NAME = "archctx";
 const UPDATE_CHECK_ENV = "ARCHCONTEXT_CHECK_UPDATES";
@@ -45,7 +46,7 @@ export function runHookCheckpointCommand(checkpointArgs: string[], cwd: string) 
   if (changedPaths.some((path) => !isRepoRelativePosixPath(path))) {
     return errorEnvelope("hook.checkpoint", "AC_SCHEMA_INVALID", "changedPaths must contain repository-relative POSIX paths", "changed-path-invalid");
   }
-  const result = runCheckpointCommand(checkpointArgs, cwd);
+  const result = runSyncCheckpointDebt(checkpointArgs, cwd);
   const reasonCode = result.ok ? "debt-measured" : result.error!.reasonCode!;
   const hookLog = hookLogRecord({ event, changedPaths, reasonCode, elapsedMs: Date.now() - started, failOpen: !result.ok });
   if (!result.ok) return okEnvelope("hook.checkpoint", {
@@ -208,6 +209,7 @@ export async function doctorReport(cwd: string, args: string[] = []) {
     updateCheckRequested: args.includes("--check-updates") || process.env[UPDATE_CHECK_ENV] === "1"
   }));
   const egress = { ...hardening.egress, source: "cli-environment" };
+  const daemonStatus = inspectSingletonDaemonStatus(process.env);
   return {
     product,
     version: {
@@ -215,7 +217,13 @@ export async function doctorReport(cwd: string, args: string[] = []) {
       cli: product.surfaces.cli.version,
       schemaSetVersion: product.schemas.schemaSetVersion
     },
-    runtime: { mode: "in-process" },
+    runtime: {
+      mode: "singleton-daemon",
+      daemonDir: paths.daemonDir,
+      socketPath: paths.daemonSocketPath,
+      running: daemonStatus.running,
+      ...(daemonStatus.pid !== undefined ? { pid: daemonStatus.pid } : {})
+    },
     sqlite,
     update: updateCheckReport({
       checkUpdates: args.includes("--check-updates") || process.env[UPDATE_CHECK_ENV] === "1"

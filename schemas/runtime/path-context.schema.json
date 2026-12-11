@@ -115,6 +115,15 @@
       "items": {
         "type": "object"
       }
+    },
+    "intentProfiles": {
+      "type": "array",
+      "items": {
+        "$ref": "https://archcontext.dev/schemas/repo/intent-profile.schema.json"
+      }
+    },
+    "contractDrift": {
+      "$ref": "https://archcontext.dev/schemas/runtime/contract-drift-packet.schema.json"
     }
   }
 }

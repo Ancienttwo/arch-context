@@ -29,7 +29,7 @@
         "worktreeDigest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" }
       }
     },
-    "sourceMode": { "enum": ["yaml", "dual", "dual-compare", "ledger-shadow", "ledger", "ledger-authoritative"] },
+    "sourceMode": { "const": "yaml" },
     "eventCursor": {
       "type": "object",
       "additionalProperties": false,

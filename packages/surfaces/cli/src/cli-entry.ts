@@ -133,10 +133,53 @@ export async function runCli(command = "help", args: string[] = [], cwd = proces
   }
 }
 
-const GRAMMAR_SKIP_COMMANDS = new Set(["help", "--version", "capabilities", "paths", "install", "uninstall", "hooks", "update"]);
+const GRAMMAR_SKIP_COMMANDS = new Set(["help", "--version", "capabilities", "paths", "install", "uninstall", "hooks", "update", "doctor"]);
+
+function isDaemonHostRoutedCommand(command: string, args: string[], deps: CliRuntimeDeps): boolean {
+  if (Object.keys(deps).length > 0) return false;
+  switch (command) {
+  case "init":
+  case "validate":
+  case "status":
+  case "repo":
+  case "landscape":
+  case "recommendations":
+  case "explore":
+  case "prepare":
+  case "agent-context":
+  case "practices":
+  case "review":
+  case "complete":
+  case "plan":
+  case "apply":
+  case "manifest":
+    return true;
+  case "sync":
+    return !args.includes("--check");
+  case "checkpoint":
+    return args.includes("--verify-green");
+  case "debt":
+    return args.includes("--delta");
+  case "context":
+    return !args.includes("--path");
+  case "model":
+    return args[0] === "validate";
+  case "docs":
+    return args[0] !== "anchors";
+  case "refactor":
+    return args[0] !== "simulate";
+  default:
+    return false;
+  }
+}
 
 async function runCliUnchecked(command = "help", args: string[] = [], cwd: string, deps: CliRuntimeDeps = {}) {
-  if (!GRAMMAR_SKIP_COMMANDS.has(command) && !args.includes("--help") && !args.includes("-h")) {
+  if (
+    !GRAMMAR_SKIP_COMMANDS.has(command)
+    && !isDaemonHostRoutedCommand(command, args, deps)
+    && !args.includes("--help")
+    && !args.includes("-h")
+  ) {
     await preloadCodeFactsGrammars();
   }
   if (command === "impact") return runRefImpactCommand(args, cwd);
@@ -200,7 +243,7 @@ async function runCliUnchecked(command = "help", args: string[] = [], cwd: strin
       return await runDocsCommand(args, cwd, await runtime());
     case "agent-context": return await runAgentContextProjectionCommand(args, cwd, await runtime());
     case "practices": return runPracticesCommand(args, cwd, await runtime());
-    case "checkpoint": return runCheckpointCommand(args, cwd);
+    case "checkpoint": return runCheckpointCommand(args, cwd, deps);
     case "hook": return runHookCommand(args, cwd);
     case "hooks": return runHooksCommand(args);
     case "review":
@@ -221,7 +264,7 @@ async function runCliUnchecked(command = "help", args: string[] = [], cwd: strin
     }
     case "paths": return okEnvelope("paths", runtimePathsReport(cwd) as unknown as Json);
     case "export": return runExportCommand(args, cwd);
-    case "debt": return runDebtCommand(args, cwd);
+    case "debt": return runDebtCommand(args, cwd, deps);
     case "deps": return runDepsCommand(args, cwd);
     case "constraints": return runConstraintsCommand(args, cwd);
     case "resolve": return runResolveCommand(args, cwd, deps);
@@ -265,6 +308,18 @@ export async function runCliProcessEntry(argv: string[], cwd: string, versions: 
   if ((command === "validate" || command === "sync" || (command === "model" && args[0] === "validate")) && result.ok && (result.data as { valid?: boolean } | undefined)?.valid === false) process.exitCode = 1;
   if (command === "resolve" || (command === "model" && args[0] === "resolve")) process.exitCode = resolveCommandExitCode(result);
   if (command === "check") process.exitCode = checkCommandExitCode(result);
+  if ((command === "checkpoint" || command === "debt") && result.ok) {
+    const data = result.data as
+      | {
+          blockers?: unknown[];
+          light?: string;
+          contractDrift?: { blockers?: unknown[]; light?: string };
+        }
+      | undefined;
+    const directBlocked = (data?.blockers?.length ?? 0) > 0 || data?.light === "red";
+    const nestedBlocked = (data?.contractDrift?.blockers?.length ?? 0) > 0 || data?.contractDrift?.light === "red";
+    if (directBlocked || nestedBlocked) process.exitCode = 2;
+  }
   if (command === "sync" && args.includes("--check") && result.ok && (result.data as { fresh?: boolean } | undefined)?.fresh === false) process.exitCode = 2;
 }
 

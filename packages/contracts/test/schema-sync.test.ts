@@ -4,6 +4,9 @@ import { describe, expect, test } from "bun:test";
 import {
   CONTRACT_SCHEMA_REGISTRY,
   RepoPathSchema,
+  contractDriftPacketDigest,
+  decodeContractDriftPacket,
+  decodeIntentProfile,
   isCanonicalRepoRelativePosixPath,
   isValidRefactorKillListSymbolTarget,
   serializeSchemaDocument,
@@ -454,5 +457,134 @@ describe("single-source TypeBox schema registry", () => {
       expect(validateJsonSchema(RepoPathSchema, bad).valid, bad).toBe(false);
       expect(isValidRefactorKillListSymbolTarget(`${bad}#sym`), bad).toBe(false);
     }
+  });
+
+  test("intent-profile and contract-drift-packet single-source schemas accept valid payloads and reject invalid ones", () => {
+    const resolveSchema = publishedSchemaResolver();
+    const zeroDigest = `sha256:${"a".repeat(64)}`;
+    const validProfile = {
+      schemaVersion: "archcontext.intent-profile/v1",
+      id: "cloudflare-serverless-low-cost",
+      title: "Cloudflare Serverless Low-Cost Stateless",
+      description: "Keep workers stateless without node filesystem/network/process or mutable singletons.",
+      sourceKind: "builtin",
+      appliesTo: {
+        nodeKinds: ["capability", "component"],
+        layers: ["edge", "core"],
+        pathGlobs: ["src/workers/**"]
+      },
+      invariants: [
+        {
+          id: "inv.cloudflare.forbidden-runtime-imports",
+          kind: "forbid_io_in_pure_core",
+          severity: "error",
+          title: "Forbid Node runtime imports in edge workers",
+          description: "No fs, net, child_process, or .node native addons.",
+          parameters: { forbiddenSpecifiers: ["node:fs"] }
+        }
+      ],
+      remediationTemplates: {
+        agent: {
+          directive: "Move I/O behind StoragePort.",
+          verificationCommand: "archctx checkpoint --verify-green --json"
+        },
+        human: {
+          summary: "Edge worker imported Node runtime I/O.",
+          rationale: "Cloudflare Workers cannot run node:fs.",
+          tradeOff: "Inject KV/R2 storage ports."
+        }
+      }
+    } as Json;
+
+    expect(
+      validateJsonSchema(
+        CONTRACT_SCHEMA_REGISTRY["schemas/repo/intent-profile.schema.json"] as any,
+        validProfile,
+        { resolveSchema }
+      ).issues
+    ).toEqual([]);
+    expect(
+      validateJsonSchema(
+        CONTRACT_SCHEMA_REGISTRY["schemas/repo/intent-profile.schema.json"] as any,
+        { ...(validProfile as Record<string, unknown>), invariants: [] } as Json,
+        { resolveSchema }
+      ).valid
+    ).toBe(false);
+
+    const validDriftPacket = {
+      schemaVersion: "archcontext.contract-drift-packet/v1",
+      repositoryId: "repo.8f3a000011112222",
+      worktreePath: "/tmp/app-wt-feat-pay",
+      baseSha: "a".repeat(40),
+      headSha: "working-tree",
+      light: "red",
+      autoExtinguishReady: false,
+      activeIntents: [
+        {
+          id: "cloudflare-serverless-low-cost",
+          title: "Cloudflare Serverless Low-Cost Stateless"
+        }
+      ],
+      blockers: [
+        {
+          id: `drift_${"1".repeat(16)}`,
+          kind: "intent-forbidden-runtime-import",
+          visualLens: "topology",
+          affectedNodes: ["component.edge.checkout-worker"],
+          diffAttribution: {
+            file: "src/workers/checkout.ts",
+            addedLines: [4, 42],
+            offendingSpecifier: "node:fs"
+          },
+          blastRadius: {
+            upstreamCallers: ["flow.checkout.submit"],
+            downstreamTargets: []
+          },
+          humanSummary: "Checkout worker imported node:fs, breaking Cloudflare Workers deployment.",
+          agentRepairDirective: {
+            why: "Intent profile 'cloudflare-serverless-low-cost' forbids Node filesystem APIs.",
+            howToFix: "Replace direct node:fs reads with StoragePort.",
+            verifyCommand: "archctx checkpoint --verify-green --json"
+          },
+          profileId: "cloudflare-serverless-low-cost",
+          invariantId: "inv.cloudflare.forbidden-runtime-imports",
+          severity: "error"
+        }
+      ],
+      advisories: [],
+      provenance: {
+        comparisonScope: "head-to-worktree",
+        projectionFresh: true,
+        filesEvaluated: 1,
+        hunksEvaluated: 1
+      },
+      packetDigest: zeroDigest
+    } as Json;
+
+    expect(
+      validateJsonSchema(
+        CONTRACT_SCHEMA_REGISTRY["schemas/runtime/contract-drift-packet.schema.json"] as any,
+        validDriftPacket,
+        { resolveSchema }
+      ).issues
+    ).toEqual([]);
+    expect(
+      validateJsonSchema(
+        CONTRACT_SCHEMA_REGISTRY["schemas/runtime/contract-drift-packet.schema.json"] as any,
+        { ...(validDriftPacket as Record<string, unknown>), light: "amber" } as Json,
+        { resolveSchema }
+      ).valid
+    ).toBe(false);
+
+    expect(decodeIntentProfile(validProfile)).toEqual(validProfile as never);
+    expect(() => decodeIntentProfile({ ...(validProfile as Record<string, unknown>), invariants: [] }))
+      .toThrow("IntentProfileV1 failed schema validation");
+
+    const { packetDigest: _placeholder, ...driftBody } = validDriftPacket as Record<string, unknown>;
+    const boundPacket = { ...driftBody, packetDigest: contractDriftPacketDigest(driftBody as never) };
+    expect(decodeContractDriftPacket(boundPacket)).toEqual(boundPacket as never);
+    const greenWithBlocker = { ...driftBody, light: "green" };
+    expect(() => decodeContractDriftPacket({ ...greenWithBlocker, packetDigest: contractDriftPacketDigest(greenWithBlocker as never) }))
+      .toThrow("ContractDriftPacketV1 failed invariant validation: light must equal red, received green");
   });
 });

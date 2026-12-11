@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { runSingletonHostFromEnv } from "@archcontext/local-runtime/host";
 import {
   CLI_COMMAND_FLAGS,
   checkCommandExitCode,
@@ -21,5 +22,9 @@ export {
 };
 
 if (import.meta.main) {
-  await runCliProcessEntry(process.argv, process.cwd(), process.versions);
+  if (process.env.ARCHCONTEXT_DAEMON_HOST === "1") {
+    await runSingletonHostFromEnv(process.argv.slice(2));
+  } else {
+    await runCliProcessEntry(process.argv, process.cwd(), process.versions);
+  }
 }

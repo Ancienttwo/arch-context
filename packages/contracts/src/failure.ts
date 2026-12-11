@@ -120,6 +120,7 @@ Object.assign(policies, {
   "projection-inputs-changed-during-run": {"code": "AC_PRECONDITION_FAILED", "message": "architecture-docs-projection-inputs-changed-during-run", "facts": {"field": "projectionInputField"}},
 
   "daemon-stop-identity-mismatch": {code:"AC_RUNTIME_VERSION_UNSUPPORTED",message:"Expected daemon identity does not match this live instance; no shutdown performed.",facts:{}},
+  "daemon-version-newer": {code:"AC_RUNTIME_VERSION_UNSUPPORTED",message:"A newer archctx daemon serves this state root; upgrade this archctx to the daemon version or newer. The daemon keeps running.",action:"upgrade-archctx-runtime",retryable:false,facts:{}},
   "projection-apply-first-delivery-unavailable": {"code": "AC_PRECONDITION_FAILED", "message": "Projection apply first delivery unavailable.", "facts": {"lookupKey": "sha256", "applyId": "sha256"}},
   "projection-apply-readback-proof-unavailable": {"code": "AC_PRECONDITION_FAILED", "message": "Projection apply readback proof unavailable.", "facts": {"lookupKey": "sha256", "applyId": "sha256"}},
   "projection-apply-restored-proof-unavailable": {"code": "AC_PRECONDITION_FAILED", "message": "Projection apply restored proof unavailable.", "facts": {"lookupKey": "sha256", "applyId": "sha256"}},
@@ -175,8 +176,8 @@ Object.assign(policies, {
   "accept-committed-event-conflict": {"code": "AC_PRECONDITION_FAILED", "message": "Committed ChangeSet already has a different acceptance event at this snapshot.", "facts": {}},
   "accept-committed-append-failed": {"code": "AC_PRECONDITION_FAILED", "message": "Committed ChangeSet acceptance event was not appended.", "facts": {}},
   "runtime-not-running": {"code": "AC_PRECONDITION_FAILED", "message": "archctxd is not running.", "facts": {}},
+  "runtime-policy-env-mismatch": {"code": "AC_PRECONDITION_FAILED", "message": "archctxd runs with different ARCHCONTEXT_EGRESS_MODE, Context7 settings or CONTEXT7_API_KEY than this command. Retry after archctxd exits (idle timeout or process end), with the environment the next archctxd must use.", "facts": {}, "action": "restart-runtime-with-caller-policy", "retryable": false},
   "runtime-writer-locked": {"code": "AC_PRECONDITION_FAILED", "message": "Runtime writer is locked.", "facts": {}},
-  "runtime-ledger-mode-invalid": {"code": "AC_SCHEMA_INVALID", "message": "Runtime architecture ledger mode invalid.", "facts": {"field": "ledgerModeField"}},
   "runtime-writer-owned": {"code": "AC_PRECONDITION_FAILED", "message": "local-store-writer-owned: another live process owns this store.", "facts": {}},
   "runtime-writer-lock-stale-cleanup-failed": {"code": "AC_PRECONDITION_FAILED", "message": "local-store-writer-lock-stale-cleanup-failed: stale writer lock could not be removed.", "facts": {}},
   "local-store-unproven-file": {"code": "AC_PRECONDITION_FAILED", "message": "Local store target is not an ArchContext SQLite cache; refusing to modify or delete it.", "facts": {}},
@@ -306,7 +307,10 @@ Object.assign(policies, {
   "projection-apply-request-differs": {code: "AC_PROJECTION_APPLY_COMMITTED", recovery: true, message: "This requestId already committed a different request. Use a new requestId for new work; read back the committed result with error.details.readbackRequest when available."},
   "projection-apply-request-digest-unrecorded": {code: "AC_PROJECTION_APPLY_COMMITTED", recovery: true, message: "This requestId committed before request digests were recorded and cannot be reused. Use a new requestId for new work. Use error.details.readbackRequest when available; otherwise inspect the original receipt manually."},
   "projection-apply-committed-manual-only": {code: "AC_PROJECTION_APPLY_COMMITTED", recovery: true, message: "This apply is committed. Its complete readback metadata exceeds the details budget. Automatic restore and replay are refused; inspect the original receipt using the complete lookupKey and verify applyId for manual maintenance."},
-  "projection-apply-recovery-metadata-too-large": {code: "AC_PRECONDITION_FAILED", facts: {measuredBytes: "uint", limitBytes: "uint"}, message: "The final projection recovery metadata exceeds its byte budget. Reduce the accepted change or changed paths before applying; no business write was started."}
+  "projection-apply-recovery-metadata-too-large": {code: "AC_PRECONDITION_FAILED", facts: {measuredBytes: "uint", limitBytes: "uint"}, message: "The final projection recovery metadata exceeds its byte budget. Reduce the accepted change or changed paths before applying; no business write was started."},
+  "UNKNOWN_INTENT_PROFILE": {code: "AC_SCHEMA_INVALID", facts: {profileId: "id", validProfiles: "optional:diagnosticPaths"}, action: "repair-intent-profile", message: "Manifest references an unknown intent profile."},
+  "intent-profile-invalid": {code: "AC_SCHEMA_INVALID", facts: {path: "optional:repoPath"}, action: "repair-intent-profile", message: "Intent profile declaration violates its schema or security policy."},
+  "intent-override-forbidden": {code: "AC_POLICY_VIOLATION", facts: {profileId: "id"}, action: "revise-intent-override", message: "Intent profile override attempts to relax a protected security or pure-core boundary."}
 } as Record<string, Policy>);
 for (const policy of Object.values(policies)) {
   if (policy.facts) { policy.fields = Object.freeze(Object.keys(policy.facts)); Object.freeze(policy.facts); }
@@ -396,7 +400,6 @@ const localEnums: Readonly<Record<string, readonly string[]>> = {
   projectionManifestSchemaVersion: [...SUPERSEDED_ARCHITECTURE_DOCS_PROJECTION_MANIFEST_SCHEMA_VERSIONS, ARCHITECTURE_DOCS_PROJECTION_MANIFEST_SCHEMA_VERSION],
   projectionManifestUpgradeCommand: [ARCHITECTURE_DOCS_PROJECTION_MANIFEST_UPGRADE_COMMAND],
   projectionManifestMigrationGuide: [ARCHITECTURE_DOCS_PROJECTION_MANIFEST_MIGRATION_GUIDE],
-  ledgerModeField: ["rolloutMode","readMode","writeMode"],
   depsField: ["from", "into", "importNodeLimit", "edgeLimit"],
   depsIssue: ["unknown-node", "invalid-limit", "missing-value"],
   snapshotField: ["repositoryId", "workspaceId", "headSha", "worktreeDigest"],

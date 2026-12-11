@@ -4,8 +4,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { jsonSchemaResolver, stableYaml, validateJsonSchema, type Json, type ProjectionPrVerificationV1, type ProjectionPublishRunV1, type ProjectionPublishStatusV1 } from "@archcontext/contracts";
-import { CodeGraphAdapter } from "@archcontext/local-runtime/codegraph-adapter";
-import { MockCodeGraphProvider, declareOptionalCodeFacts } from "@archcontext/local-runtime/test/codegraph-factories";
+import { ProviderCodeFactsAdapter } from "@archcontext/local-runtime/builtin-code-facts";
+import { MockCodeFactsProvider, declareOptionalCodeFacts } from "@archcontext/local-runtime/test/builtin-code-facts-factories";
 import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-factories";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
 import { createStartedDaemon, projectionWriterPaths, runProjectionCheckInvocation, runProjectionVerifyPrCommand } from "@archcontext/local-runtime/runtime-daemon";
@@ -63,8 +63,8 @@ function dataOf<T>(envelope: { ok: boolean; requestId: string; data?: unknown },
 
 async function startDaemon() {
   return createStartedDaemon({
-    codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()),
-    codeGraphProviderFactory: () => new MockCodeGraphProvider(),
+    codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()),
+    codeFactsProviderFactory: () => new MockCodeFactsProvider(),
     localStore: new TestLocalStore()
   });
 }

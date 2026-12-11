@@ -3,8 +3,9 @@ import {
   type ArchitectureDebtCheck, type ArchitectureDebtDeltaReportV1, type ArchitectureDebtKind,
   type ArchitectureDebtReportV1, type Json, type JsonEnvelope
 } from "@archcontext/contracts";
+import { hasIntentConfiguration } from "@archcontext/core/practice-catalog";
 import {
-  readArchitectureDebt, readCompleteTaskArchitectureDebt, selectedProducerFailureEnvelope, unadoptedDebt
+  readArchitectureDebt, readCompleteTaskArchitectureDebt, readIncrementalContractDrift, selectedProducerFailureEnvelope, unadoptedDebt
 } from "@archcontext/local-runtime/architecture-debt";
 import {
   preloadCodeFactsGrammars,
@@ -51,12 +52,16 @@ export async function runArchitectureDebtDeltaCommand(cwd: string, ref: string, 
     };
     const base = await readBaseDebt(root, join(paths.sharedCacheDir, "architecture-debt.sqlite"), key, signal);
     signal?.throwIfAborted();
+    const contractDrift = hasIntentConfiguration(root)
+      ? readIncrementalContractDrift(root, { baseRef: baseSha })
+      : undefined;
     const report: ArchitectureDebtDeltaReportV1 = {
       schemaVersion: ARCHITECTURE_DEBT_DELTA_SCHEMA_VERSION,
       head: { sha: headSha, debt: head },
       base: { ref, sha: baseSha, debtDigest: base.digest, coverage: base.coverage, coverageReasonCodes: base.coverageReasonCodes },
       introduced: debtAbsentFrom(head, base),
-      resolvedIds: debtAbsentFrom(base, head).map(item => item.id)
+      resolvedIds: debtAbsentFrom(base, head).map(item => item.id),
+      ...(contractDrift === undefined ? {} : { contractDrift })
     };
     // SAFETY: The delta and its checked debt report contain only JSON fields.
     return okEnvelope("debt", report as unknown as Json);

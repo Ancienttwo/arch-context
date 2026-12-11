@@ -1,0 +1,98 @@
+schemaVersion: "archcontext.intent-profile/v1"
+id: "local-first-desktop"
+title: "Local-First Desktop Isolation"
+description: "Forbid undeclared outbound telemetry/upload calls outside egress-admission and enforce strict core/platform shell separation."
+sourceKind: "builtin"
+appliesTo:
+  nodeKinds:
+    - "capability"
+    - "component"
+    - "domain"
+    - "desktop"
+  layers:
+    - "desktop"
+    - "shell"
+    - "surfaces"
+    - "effects"
+    - "application"
+    - "domain"
+    - "core"
+  pathGlobs:
+    - "src/**"
+    - "packages/**"
+    - "desktop/**"
+  negativePathGlobs:
+    - "**/*.test.*"
+    - "**/test/**"
+invariants:
+  - id: "inv.local-first.no-undeclared-egress"
+    kind: "forbid_io_in_pure_core"
+    severity: "error"
+    title: "Forbid undeclared outbound telemetry or upload SDK imports outside egress-admission"
+    description: "Desktop and runtime modules must route all outbound network/telemetry calls through egress-admission."
+    parameters:
+      corePathGlobs:
+        - "src/**"
+        - "packages/**"
+        - "desktop/**"
+      excludePathGlobs:
+        - "**/egress-admission/**"
+        - "**/*.test.*"
+        - "**/test/**"
+      forbiddenSpecifiers:
+        - "@sentry/node"
+        - "@sentry/electron"
+        - "@sentry/browser"
+        - "posthog-node"
+        - "posthog-js"
+        - "mixpanel"
+        - "amplitude"
+        - "@segment/analytics-node"
+        - "datadog-rum"
+        - "axios"
+        - "node-fetch"
+  - id: "inv.local-first.core-shell-separation"
+    kind: "forbid_io_in_pure_core"
+    severity: "error"
+    title: "Separate pure core/domain logic from desktop shell and OS I/O"
+    description: "Pure core and domain modules must not import desktop shell, Electron, or filesystem/process APIs."
+    parameters:
+      corePathGlobs:
+        - "src/core/**"
+        - "src/domain/**"
+        - "packages/core/**"
+      excludePathGlobs:
+        - "**/*.test.*"
+        - "**/test/**"
+      forbiddenSpecifiers:
+        - "electron"
+        - "node:fs"
+        - "node:fs/promises"
+        - "fs"
+        - "node:child_process"
+        - "child_process"
+        - "node:net"
+        - "@archcontext/local-runtime"
+        - "@archcontext/surfaces"
+  - id: "inv.local-first.layer-direction"
+    kind: "layer_direction"
+    severity: "error"
+    title: "Enforce shell -> domain/core one-way dependency direction"
+    description: "Core/domain logic must not depend on platform shell, desktop UI, or effects adapters."
+    parameters:
+      layerOrder:
+        - "desktop"
+        - "shell"
+        - "surfaces"
+        - "effects"
+        - "application"
+        - "domain"
+        - "core"
+remediationTemplates:
+  agent:
+    directive: "Remove direct telemetry/shell imports from core or route outbound calls strictly through egress-admission."
+    verificationCommand: "archctx checkpoint --verify-green --json"
+  human:
+    summary: "Local-first desktop code bypassed egress-admission or coupled pure domain logic to the platform shell."
+    rationale: "Local-first architecture guarantees offline determinism and explicit user-gated outbound egress."
+    tradeOff: "Route external calls through egress-admission and pass shell capabilities via ports."

@@ -217,6 +217,9 @@
         "type": "string"
       }
     },
+    "contractDrift": {
+      "$ref": "https://archcontext.dev/schemas/runtime/contract-drift-packet.schema.json"
+    },
     "digest": {
       "pattern": "^sha256:[a-f0-9]{64}$",
       "type": "string"

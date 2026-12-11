@@ -3,11 +3,13 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const workspaceRoot = process.cwd();
 const root = mkdtempSync(join(tmpdir(), "archctx-platform-ipc-"));
 const stateRoot = mkdtempSync(join(tmpdir(), "archctx-platform-ipc-state-"));
 const archctxCommand = resolveInstalledArchctxCommand();
+const bunCommand = process.platform === "win32" ? "bun.exe" : "bun";
 
 try {
   gitInit();
@@ -15,11 +17,21 @@ try {
   const help = runArchctx();
   const paths = runArchctx("paths");
   const doctor = runArchctx("doctor");
+  const doctorDaemonConnectionCreated = existsSync(paths.data.daemonConnectionPath);
+  const doctorDaemonLockCreated = existsSync(paths.data.daemonLockPath);
   const initialized = runArchctx("init", "--name", "Platform Readback");
   const cacheLockPath = `${paths.data.localStorePath}.cache.lock`;
 
   const stateDirMode = posixMode(paths.data.workspaceStateDir);
   const storeMode = posixMode(paths.data.localStorePath);
+  const daemonDirMode = posixMode(paths.data.daemonDir);
+  const daemonConnectionMode = posixMode(paths.data.daemonConnectionPath);
+  const daemonLockMode = posixMode(paths.data.daemonLockPath);
+  const daemonConnectionCreated = existsSync(paths.data.daemonConnectionPath);
+  const daemonLockCreated = existsSync(paths.data.daemonLockPath);
+
+  shutdownSingletonHost({ required: true });
+
   const readback = {
     schemaVersion: "archcontext.platform-ipc-permission-readback/v2",
     platform: process.platform,
@@ -44,11 +56,18 @@ try {
       npmGlobalInstallState: paths.data.npmGlobalInstallState,
       stateDirExists: existsSync(paths.data.workspaceStateDir),
       localStoreExists: existsSync(paths.data.localStorePath),
-      daemonConnectionCreated: existsSync(paths.data.daemonConnectionPath),
-      daemonLockCreated: existsSync(paths.data.daemonLockPath),
+      doctorDaemonConnectionCreated,
+      doctorDaemonLockCreated,
+      daemonConnectionCreated,
+      daemonLockCreated,
+      daemonConnectionRemaining: existsSync(paths.data.daemonConnectionPath),
+      daemonLockRemaining: existsSync(paths.data.daemonLockPath),
       cacheLockRemaining: existsSync(cacheLockPath),
       stateDirMode,
-      storeMode
+      storeMode,
+      daemonDirMode,
+      daemonConnectionMode,
+      daemonLockMode
     },
     lifecycle: {
       doctorOk: doctor.ok === true,
@@ -60,18 +79,24 @@ try {
   assert(readback.install.hasIndexCommand, "installed archctx bin must expose index command");
   assert(readback.install.hasDoctorCommand, "installed archctx bin must expose doctor command");
   assert(readback.install.daemonRemoved && readback.install.mcpRemoved, "installed archctx bin must omit daemon and mcp commands");
-  assert(readback.runtimeState.mode === "in-process", "doctor must report in-process runtime mode");
+  assert(readback.runtimeState.mode === "singleton-daemon", "doctor must report singleton-daemon runtime mode");
   assert(readback.runtimeState.npmGlobalInstallState === "forbidden", "mutable runtime state must not use npm global installation directories");
   assert(readback.runtimeState.stateDirExists && readback.runtimeState.localStoreExists, "runtime cache directory and SQLite store must exist");
-  assert(!readback.runtimeState.daemonConnectionCreated && !readback.runtimeState.daemonLockCreated, "daemonless commands must never create daemon control files");
-  assert(!readback.runtimeState.cacheLockRemaining, "SQLite cache writer lock must be released after command exit");
-  assert(readback.lifecycle.doctorOk && readback.lifecycle.initOk, "in-process doctor/init readback failed");
+  assert(!readback.runtimeState.doctorDaemonConnectionCreated && !readback.runtimeState.doctorDaemonLockCreated, "doctor must never create daemon control files");
+  assert(readback.runtimeState.daemonConnectionCreated && readback.runtimeState.daemonLockCreated, "init must start singleton archctxd and write daemon control files");
+  assert(!readback.runtimeState.daemonConnectionRemaining && !readback.runtimeState.daemonLockRemaining, "singleton daemon control files must be released after graceful exit");
+  assert(!readback.runtimeState.cacheLockRemaining, "SQLite cache writer lock must be released after singleton daemon exit");
+  assert(readback.lifecycle.doctorOk && readback.lifecycle.initOk, "singleton-daemon doctor/init readback failed");
   if (process.platform !== "win32") {
     assert(stateDirMode === "700", `workspace state dir must be 0700 on POSIX, got ${stateDirMode}`);
+    assert(daemonDirMode === "700", `daemon dir must be 0700 on POSIX, got ${daemonDirMode}`);
+    assert(daemonConnectionMode === "600", `daemon connection file must be 0600 on POSIX, got ${daemonConnectionMode}`);
+    assert(daemonLockMode === "600", `daemon lock file must be 0600 on POSIX, got ${daemonLockMode}`);
   }
 
   process.stdout.write(`${JSON.stringify(readback, null, 2)}\n`);
 } finally {
+  shutdownSingletonHost({ required: false });
   rmSync(root, { recursive: true, force: true });
   rmSync(stateRoot, { recursive: true, force: true });
 }
@@ -103,8 +128,7 @@ function runArchctx(...args) {
 }
 
 function bunVersion() {
-  const bun = process.platform === "win32" ? "bun.exe" : "bun";
-  const result = spawnSync(bun, ["--version"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  const result = spawnSync(bunCommand, ["--version"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   return result.stdout.trim();
 }
 
@@ -149,4 +173,14 @@ function redactPath(path) {
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
+}
+
+// process.kill() on Windows terminates the target without running its signal
+// handlers, so a signal cannot drain archctxd there. The host.shutdown RPC is
+// the one graceful stop path on every platform.
+function shutdownSingletonHost({ required }) {
+  const hostModule = pathToFileURL(join(workspaceRoot, "packages", "local-runtime", "host", "src", "index.ts")).href;
+  const script = `const { shutdownSingletonHost } = await import(${JSON.stringify(hostModule)}); await shutdownSingletonHost(${JSON.stringify(stateRoot)});`;
+  const result = spawnSync(bunCommand, ["-e", script], { cwd: workspaceRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  if (required) assert(result.status === 0, `archctxd host.shutdown failed: ${result.stderr || result.stdout}`);
 }

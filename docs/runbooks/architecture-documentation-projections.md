@@ -179,7 +179,7 @@ Do these steps once per repository:
 
 ## Upgrading from archctx 0.7.x
 
-The next release after 0.7.x changes the committed projection manifest to `archcontext.architecture-docs-projection-manifest/v3` (ADR-0047). A v1 or v2 manifest is read only for its `schemaVersion`. Nothing else in it is read or translated, so its profile, semantic baseline and stamps carry nothing into the new release. Every command that reads the committed manifest (`archctx docs drift`, `docs plan`, `projection run`, `complete`, `ledger accept-committed`) refuses it with `AC_PRECONDITION_FAILED` and `reasonCode: "projection-manifest-upgrade-required"`. Only `archctx docs apply --approved` re-baselines it.
+The next release after 0.7.x changes the committed projection manifest to `archcontext.architecture-docs-projection-manifest/v3` (ADR-0047). A v1 or v2 manifest is read only for its `schemaVersion`. Nothing else in it is read or translated, so its profile, semantic baseline and stamps carry nothing into the new release. Every command that reads the committed manifest (`archctx docs drift`, `docs plan`, `projection run`, `complete`) refuses it with `AC_PRECONDITION_FAILED` and `reasonCode: "projection-manifest-upgrade-required"`. Only `archctx docs apply --approved` re-baselines it.
 
 The refusal is structured, so a consumer does not have to parse the message or guess the missing `targets`: `error.details` carries `manifestPath`, `foundSchemaVersion`, `supportedSchemaVersion`, `upgradeCommand` and `migrationGuide`. For example, `archctx docs drift --json` returns `requestId: "docs.drift"`, and `archctx projection freshness --json` returns `requestId: "projection.freshness"`; both keep `action: "rebuild-plan"` and fail closed before rendering, writing or making a model call. The details name no target path: the old rows are not read, so a consumer must re-baseline rather than assume the nine paths a `targetCount` implied. A current-format manifest that fails its contract remains the separate `projection-manifest-invalid` refusal with empty details; it is not an upgrade.
 
@@ -193,7 +193,7 @@ Release note:
 
 Do these steps once per repository:
 
-1. On 0.7.x, accept any committed model change ("Accepting Committed Model Changes"), apply, and confirm that `projection run` in `check` mode returns `noop` and `archctx docs drift` is clean.
+1. On 0.7.x, accept any committed model change with that release's `archctx ledger accept-committed`, apply, and confirm that `projection run` in `check` mode returns `noop` and `archctx docs drift` is clean.
 2. Recover every in-flight projection apply receipt with `projection recover` (see "Choosing a requestId").
 3. Upgrade `archctx` and `archctx-contracts` on every installation that projects the repository.
 4. Run `archctx docs drift`. It fails with `projection-manifest-upgrade-required`.
@@ -204,51 +204,13 @@ Do these steps once per repository:
 
 A repository still on 0.6.3 upgrades to 0.7.x first and follows that release's "Upgrading from archctx 0.6.3", then follows these steps.
 
-## Accepting Committed Model Changes
+## Accepting Major Model Changes
 
-When `archctx docs drift` reports `majorChange.mode: human-action-required` after model edits, accept those edits through the committed ChangeSets that made them. Do not re-baseline with a manual `docs apply --approved`.
-
-1. Make every edit to `.archcontext/model/{nodes,relations,flows}/*.yaml` through ChangeSets (`archctx apply --approved …`). Each apply returns a `journalId`, and the journal records a digest-only model transition `{before, after}`. A hand edit records nothing, so it breaks the chain.
-2. Preview:
-   ```bash
-   archctx ledger accept-committed --journal <journalId>=<changeSetId> [--journal …]
-   ```
-   List the journals in commit order. One journal can also be passed as `--journal-id <id> --changeset-id <id>`. Leave out journals that wrote no semantic model file, such as waivers or docs.
-   The preview returns only `plan`, `acceptancePlanId` and `expectedWorktreeDigest`. It never returns an `acceptedChange` tuple, so nothing from a preview can drive a projection run.
-3. Review the plan before approving:
-   - reason codes and affected node ids;
-   - `directlyEditedNodeIds`, `affectedAncestorNodeIds` and `carriedNodeIds`;
-   - the journal chain from the projection manifest baseline to the current model;
-   - `baselineAnchor` and `baselineAnchorRef`: the manifest is trusted only when its bytes equal the blob committed at HEAD (`head`, with the commit sha), or exactly what the latest journaled write of that path in this root produced AND that journal carries the daemon's projection-owner marker (`journal`, with the journal id). Only drafts planned by the daemon's projection commands (docs, projection and agent-context, such as `archctx docs apply|adopt` and `archctx projection run`) carry the marker, wherever they are later applied. A manifest journaled by any other approved ChangeSet, including a caller-authored `render_projection`, or by a build from before the marker existed, anchors nothing: commit the manifest, or re-baseline with `archctx docs apply --approved`. Replace refs are ignored; the HEAD sha is resolved once and is also the scope HEAD of the event.
-4. Approve with the ids the preview returned:
-   ```bash
-   archctx ledger accept-committed --journal … --approved --acceptance-plan-id <acceptancePlanId> --expected-worktree-digest <expectedWorktreeDigest>
-   ```
-   The daemon recomputes the plan under the writer lock. Any change since the preview refuses the approval, because it changes the plan id. This includes a new HEAD commit and a re-baseline of `docs/architecture`. Only a successful approval returns the `acceptedChange` tuple. The approval appends a record-only `architecture.changeset.accepted` event. The event carries payload `archcontext.accepted-committed-change/v2`, has `operations: []`, and does not change ledger graph authority.
-   There is one event per baseline model, current model and ledger scope (repository, worktree, HEAD and worktree digest). Re-running an approval with the same `acceptancePlanId` returns the recorded tuple (`replayed: true`), for example after a crash past the append. A different journal list for the same models at the same snapshot is refused.
-5. Pass the returned `acceptedChange` tuple unchanged as `ProjectionRequestV1.acceptedChange` to `archctx projection run`. A successful run records the apply receipt and delivers one refresh signal. `archctx projection recover` with the same receipt then reports `already-delivered`.
-6. Run `archctx docs drift` again and confirm it is clean.
-
-Acceptance is refused when any of these is true:
-- the journal chain does not start at the manifest baseline or does not end at the current model;
-- a listed journal is pending, aborted, from another root, or out of order;
-- the manifest matches neither HEAD nor the latest projection-owned journaled write (commit it, or re-baseline with `archctx docs apply --approved`);
-- the manifest or a semantic model file is not valid UTF-8;
-- a node file is not stored as `nodes/<id>.yaml` or `nodes/<id>.yml`;
-- a semantic model file or a path segment is a symlink or other non-regular file;
-- a capability proof is unprovable;
-- the projection has rejected (adoption or ownership) entries;
-- a capability's flow proof changed while its semantic fingerprint did not, and that capability's `selectorEvidenceDigest` (the proof-relevant evidence of the selectors its required flows cite, call-site lines excluded) or the renderer version moved since the baseline was rendered, or the baseline recorded no digest for it. `assertProofChangesExplained` (`packages/local-runtime/runtime-daemon/src/committed-change-acceptance.ts:315-335`) compares exactly two values per capability: `baselineEvidence.rendererVersion === currentEvidence.rendererVersion` and `baselineEvidence.selectorEvidenceDigests[capabilityId] === currentEvidence.selectorEvidenceDigests[capabilityId]`, and refuses with `accepted-committed-change-proof-change-unexplained` when either differs or the baseline digest is missing (`:328-332`). Those two values are the whole check: it reads no `memberNodeIds` and no per-node source stamp. A source edit that leaves the selector evidence digest and the renderer version unchanged cannot have moved the proof, so it neither explains nor blocks the acceptance. The approval path calls it at `:436`. The check runs per capability, so a source change in one capability does not refuse an unrelated proof change in another;
-- the manifest is a v1, v2, v3 or v4 manifest (`projection-manifest-upgrade-required`; see "Upgrading to manifest v5") or fails the v5 contract (`projection-manifest-invalid`);
-- a different acceptance event already exists for the same snapshot.
-
-In each case, fix the cause and preview again. A hand edit is fixed by reverting it, or by replaying it as a ChangeSet.
-
-Trust boundary: the HEAD anchor trusts local git history. Anyone who can commit locally, including via `--amend` or on a detached HEAD, can anchor a manifest; the accepted event records which commit or journal anchored it. The event is an informational record, not an enforcement gate: `projection run` treats `acceptedChange` as opaque. Enforcement waits on the deferred consumer-side resolver tracked in GitHub issues.
+When `archctx docs drift` reports `majorChange.mode: human-action-required` after model edits, accept the change with `acceptObservedMajorChange` on a `projection run` request. Do not re-baseline with a manual `docs apply --approved`.
 
 ### Accepting the observed major change in one request
 
-An agent that owns the decision, with the pull request review as the human gate, can skip the `ledger accept-committed` round trip. Set `acceptObservedMajorChange: true` on a `mode: "apply"` or `mode: "adopt"` request. The field is refused (`AC_SCHEMA_INVALID`) in `check` and `plan` mode, with any value other than `true`, and together with `acceptedChange`.
+An agent that owns the decision, with the pull request review as the human gate, accepts the observed major change in the same request. Set `acceptObservedMajorChange: true` on a `mode: "apply"` or `mode: "adopt"` request. The field is refused (`AC_SCHEMA_INVALID`) in `check` and `plan` mode, with any value other than `true`, and together with `acceptedChange`.
 
 With the flag, `projection run` classifies the major change at `expected` and applies it in the same run against the same expected snapshot. The daemon re-checks that snapshot under its writer lock before the ChangeSet writes, so a change after classification to the inputs the worktree digest covers fails the apply instead of committing an unreviewed change. `docs/architecture/` is not covered by that digest. The run therefore renders the accepted change against the documents and projection manifest it read at classification, not a later copy, so the applied change is the one the receipt records. The apply receipt records the observed change as `applyReceipt.acceptedChange`, with a `changeSetId` (`changeset.observed-major-change-<hash>`) and `eventId` (`projection_event.observed_major_change.<hash>`) that the provider derives from the snapshot and the change. No ledger event is appended.
 
@@ -264,8 +226,8 @@ To read back such an apply, send `projection readback` the original request with
 - The result carries `coverage: { complete: false, blockedCapabilityIds, blockedTargets, appliedTargetIds }`. Each blocked target is `{ targetId, path, capabilityIds, reasonCodes }`: the blocked capabilities it depends on, and why they block it (`unprovable-required-flow`, `verified-flow-proof-changed`). `appliedTargetIds` are all other targets. A result that covers every target omits `coverage`; `complete` is never `true`.
 - `files[]` never names a blocked target. The blocked documents are not written, and the manifest keeps the blocked targets' rows and the blocked capabilities' baseline entries byte for byte, on a CRLF checkout too. The other rows, entries and documents are rendered from the current model and sources.
 - A partial result has no `humanActions`, no `refreshSignals` and no `applyReceipt`. A partial apply is a drift repair: it commits a ChangeSet without a receipt, so a repeat of the same request is not a replay, and the write shows up only in `priorCommittedApplies`.
-- A partial result is never acceptance. With nothing else left to write, the next run returns `human-action-required` for the blocked capabilities. `archctx docs drift`, `archctx complete` and `archctx ledger accept-committed` keep reporting or refusing them, and freshness keeps naming their stale targets, because their committed rows were carried forward.
-- To finish, fix the named flows or relations. A capability whose fixed proof equals its committed baseline needs nothing more: the carried baseline makes the run a clean fixed point. A proof that moved and still holds is accepted like any major change (`acceptObservedMajorChange`, or `ledger accept-committed`).
+- A partial result is never acceptance. With nothing else left to write, the next run returns `human-action-required` for the blocked capabilities. `archctx docs drift` and `archctx complete` keep reporting or refusing them, and freshness keeps naming their stale targets, because their committed rows were carried forward.
+- To finish, fix the named flows or relations. A capability whose fixed proof equals its committed baseline needs nothing more: the carried baseline makes the run a clean fixed point. A proof that moved and still holds is accepted like any major change (`acceptObservedMajorChange`).
 
 The whole run stays blocked, exactly as without isolation, when a blocked capability also changed semantically, when a capability was added or removed, when the request names an `acceptedChange`, in `adopt` mode, when there is an adoption or ownership rejection or an orphan that needs review, when a blocked document is missing or its machine region was edited, when there is no committed v5 manifest or its header names another renderer, profile, layout or code-facts version, and when nothing outside the blocked capabilities needs writing. Global failures still block everything: an invalid or superseded manifest, an invalid model, missing code facts and an expected-snapshot mismatch fail the run before it classifies. Partial writes of accepted semantic changes with row-scoped receipts are not part of this release. The `docs` commands never isolate. Consumers detect partial results through the `projection-capability-isolation-v1` capability.
 

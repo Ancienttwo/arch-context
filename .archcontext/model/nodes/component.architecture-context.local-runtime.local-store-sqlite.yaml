@@ -5,6 +5,6 @@ parent: "module.architecture-context.local-runtime"
 schemaVersion: "archcontext.node/v2"
 source:
   include:
-    - "packages/local-runtime/local-store-sqlite/src/**"
+    - "packages/local-runtime/storage/local-store-sqlite/src/**"
 status: "active"
 summary: "Persists daemon runtime state in SQLite, including schema migrations, ChangeSet journals and recovery, architecture ledger events, evidence, and recommendations."

@@ -7,4 +7,4 @@ parent: module.architecture-context.core
 summary: "Assesses refactor requests against a module statistics snapshot, derives observations and target deltas, and evaluates whether a recorded recommendation was resolved."
 source:
   include:
-    - "packages/core/refactor-assessment/src/**"
+    - "packages/core/analysis/refactor-assessment/src/**"

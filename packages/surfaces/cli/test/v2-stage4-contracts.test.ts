@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stableYaml, type Json } from "@archcontext/contracts";
 import * as modelStore from "@archcontext/local-runtime/model-store-yaml";
-import { ARCHCONTEXT_CODE_FACTS_STORE_PATH_ENV, defaultCodeFactsStorePath } from "../../../local-runtime/code-facts-store/src/index";
-import { buildArchitectureDocsProjection } from "../../../local-runtime/runtime-daemon/src/projection-service";
-import { indexCodeGraphFixture, syncCodeGraphFixture } from "../../../local-runtime/codegraph-adapter/test/real-index";
-import { commitFixture, fixtureGit, writeFixtureFile } from "../../../local-runtime/model-store-yaml/test/fixtures/native-context/fixture";
+import { ARCHCONTEXT_CODE_FACTS_STORE_PATH_ENV, defaultCodeFactsStorePath } from "../../../local-runtime/code-facts/code-facts-store/src/index";
+import { buildArchitectureDocsProjection } from "../../../local-runtime/host/runtime-daemon/src/projection-service";
+import { indexCodeFactsFixture, syncCodeFactsFixture } from "../../../local-runtime/code-facts/builtin-code-facts/test/real-index";
+import { commitFixture, fixtureGit, writeFixtureFile } from "../../../local-runtime/storage/model-store-yaml/test/fixtures/native-context/fixture";
 import { publishedSchemaIssues } from "../../../contracts/test/published-schemas";
 import { runCli } from "../src/main";
 
@@ -162,7 +162,7 @@ describe("Stage 4 v2 CLI & contracts (#640, #642)", () => {
       writeFileSync(join(home, ".codex/hooks.json"), homeCodex, "utf8");
 
       commitFixture(root, "baseline source");
-      indexCodeGraphFixture(root);
+      indexCodeFactsFixture(root);
       const initial = buildArchitectureDocsProjection(undefined, root, "repo-harness/v1");
       for (const file of initial.files) writeFixtureFile(root, file.path, file.body);
       commitFixture(root, "adopt baseline projection");
@@ -170,7 +170,7 @@ describe("Stage 4 v2 CLI & contracts (#640, #642)", () => {
       // 1. Update capability summary -> sync updates subdir blocks & docs, leaves root + HOME intact, cross-process sync --check agrees.
       writeNode("Alpha capability v2.");
       commitFixture(root, "update capability summary");
-      syncCodeGraphFixture(root);
+      syncCodeFactsFixture(root);
 
       const syncNormal = runArchctx(root, ["sync", "--json"], env);
       expect(syncNormal.code, syncNormal.stderr || syncNormal.stdout).toBe(0);
@@ -248,11 +248,11 @@ describe("Stage 4 v2 CLI & contracts (#640, #642)", () => {
         intent: "Alpha calls Beta."
       }));
       commitFixture(root, "baseline");
-      indexCodeGraphFixture(root);
+      indexCodeFactsFixture(root);
       const base = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
       writeFixtureFile(root, "packages/alpha/src/index.ts", "export function alpha() { return 42; }\n");
       commitFixture(root, "modify alpha");
-      syncCodeGraphFixture(root);
+      syncCodeFactsFixture(root);
 
       // 1. Warm in-process `archctx check --changed` latency (<300ms) + schema + no SQLite/state writes
       await runCli("check", ["--changed", "packages/alpha/src/index.ts", "--json"], root);

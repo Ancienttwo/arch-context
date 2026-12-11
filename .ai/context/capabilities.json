@@ -25,7 +25,7 @@
       "domain": "architecture-context",
       "name": "projection-renderer",
       "prefixes": [
-        "packages/core/projection-engine/src"
+        "packages/core/projection/src"
       ],
       "contract_files": {
         "agents": "AGENTS.md",
@@ -178,7 +178,7 @@
       "domain": "architecture-context",
       "name": "application",
       "prefixes": [
-        "packages/core/application/src"
+        "packages/core/changeset/application/src"
       ],
       "contract_files": {
         "agents": "AGENTS.md",
@@ -197,7 +197,7 @@
       "domain": "architecture-context",
       "name": "architecture-delta",
       "prefixes": [
-        "packages/core/architecture-delta/src"
+        "packages/core/domain/architecture-delta/src"
       ],
       "contract_files": {
         "agents": "AGENTS.md",
@@ -216,7 +216,7 @@
       "domain": "architecture-context",
       "name": "architecture-domain",
       "prefixes": [
-        "packages/core/architecture-domain/src"
+        "packages/core/domain/architecture-domain/src"
       ],
       "contract_files": {
         "agents": "AGENTS.md",
@@ -235,7 +235,7 @@
       "domain": "architecture-context",
       "name": "architecture-ledger",
       "prefixes": [
-        "packages/core/architecture-ledger/src"
+        "packages/core/changeset/architecture-ledger/src"
       ],
       "contract_files": {
         "agents": "AGENTS.md",
@@ -254,7 +254,7 @@
       "domain": "architecture-context",
       "name": "changeset-engine",
       "prefixes": [
-        "packages/core/changeset-engine/src"
+        "packages/core/changeset/changeset-engine/src"
       ],
       "contract_files": {
         "agents": "AGENTS.md",
@@ -273,7 +273,7 @@
       "domain": "architecture-context",
       "name": "context-compiler",
       "prefixes": [
-        "packages/core/context-compiler/src"
+        "packages/core/context/context-compiler/src"
       ],
       "contract_files": {
         "agents": "AGENTS.md",
@@ -292,7 +292,7 @@
       "domain": "architecture-context",
       "name": "policy-engine",
       "prefixes": [
-        "packages/core/policy-engine/src"
+        "packages/core/domain/policy-engine/src"
       ],
       "contract_files": {
         "agents": "AGENTS.md",
@@ -311,8 +311,8 @@
       "domain": "architecture-context",
       "name": "practice-catalog",
       "prefixes": [
-        "packages/core/practice-catalog/src",
-        "packages/core/practice-catalog/assets"
+        "packages/core/analysis/practice-catalog/src",
+        "packages/core/analysis/practice-catalog/assets"
       ],
       "contract_files": {
         "agents": "AGENTS.md",
@@ -331,7 +331,7 @@
       "domain": "architecture-context",
       "name": "practice-engine",
       "prefixes": [
-        "packages/core/practice-engine/src"
+        "packages/core/analysis/practice-engine/src"
       ],
       "contract_files": {
         "agents": "AGENTS.md",
@@ -350,7 +350,7 @@
       "domain": "architecture-context",
       "name": "pressure-engine",
       "prefixes": [
-        "packages/core/pressure-engine/src"
+        "packages/core/analysis/pressure-engine/src"
       ],
       "contract_files": {
         "agents": "AGENTS.md",
@@ -369,7 +369,7 @@
       "domain": "architecture-context",
       "name": "recommendation-engine",
       "prefixes": [
-        "packages/core/recommendation-engine/src"
+        "packages/core/analysis/recommendation-engine/src"
       ],
       "contract_files": {
         "agents": "AGENTS.md",
@@ -407,7 +407,7 @@
       "domain": "architecture-context",
       "name": "refactor-decision",
       "prefixes": [
-        "packages/core/refactor-decision/src"
+        "packages/core/analysis/refactor-decision/src"
       ],
       "contract_files": {
         "agents": "AGENTS.md",
@@ -426,7 +426,7 @@
       "domain": "architecture-context",
       "name": "retrieval",
       "prefixes": [
-        "packages/core/retrieval/src"
+        "packages/core/context/retrieval/src"
       ],
       "contract_files": {
         "agents": "AGENTS.md",
@@ -445,7 +445,7 @@
       "domain": "architecture-context",
       "name": "review-engine",
       "prefixes": [
-        "packages/core/review-engine/src"
+        "packages/core/analysis/review-engine/src"
       ],
       "contract_files": {
         "agents": "AGENTS.md",
@@ -464,7 +464,7 @@
       "domain": "architecture-context",
       "name": "module-statistics",
       "prefixes": [
-        "packages/core/module-statistics/src"
+        "packages/core/analysis/module-statistics/src"
       ],
       "contract_files": {
         "agents": "AGENTS.md",
@@ -483,7 +483,7 @@
       "domain": "architecture-context",
       "name": "refactor-assessment",
       "prefixes": [
-        "packages/core/refactor-assessment/src"
+        "packages/core/analysis/refactor-assessment/src"
       ],
       "contract_files": {
         "agents": "AGENTS.md",
@@ -502,7 +502,7 @@
       "domain": "architecture-context",
       "name": "runtime-daemon",
       "prefixes": [
-        "packages/local-runtime/runtime-daemon/src"
+        "packages/local-runtime/host/runtime-daemon/src"
       ],
       "contract_files": {
         "agents": "AGENTS.md",
@@ -521,7 +521,7 @@
       "domain": "architecture-context",
       "name": "local-store-sqlite",
       "prefixes": [
-        "packages/local-runtime/local-store-sqlite/src"
+        "packages/local-runtime/storage/local-store-sqlite/src"
       ],
       "contract_files": {
         "agents": "AGENTS.md",

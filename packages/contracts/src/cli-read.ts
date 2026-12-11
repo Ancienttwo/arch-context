@@ -1,4 +1,5 @@
 import type { ArchitectureDebtReportV1 } from "./architecture-debt";
+import type { ContractDriftPacketV1, IntentProfileV1 } from "./intent-drift";
 import type { ProjectionSliceV1 } from "./projection";
 import type { RuntimeVerifyV1 } from "./runtime-verify";
 import type { ArchContextError } from "./schema";
@@ -161,7 +162,9 @@ export const PathContextOutputSchema = SchemaDocument({
     paths: Type.Array(RepoPathSchema),
     owners: Type.Array(ResolvePathResultSchema),
     nodes: Type.Array(JsonObjectSchema),
-    relations: Type.Array(JsonObjectSchema)
+    relations: Type.Array(JsonObjectSchema),
+    intentProfiles: Type.Optional(Type.Array(Ref<IntentProfileV1>("https://archcontext.dev/schemas/repo/intent-profile.schema.json"))),
+    contractDrift: Type.Optional(Ref<ContractDriftPacketV1>("https://archcontext.dev/schemas/runtime/contract-drift-packet.schema.json"))
   })
 });
 export type PathContextOutputV1 = Static<typeof PathContextOutputSchema>;

@@ -7,4 +7,4 @@ parent: module.architecture-context.core
 summary: "Gates task completion by validating the landscape, cross-repo pressure, and compatibility contracts behind a ChangeSet."
 source:
   include:
-    - "packages/core/review-engine/src/**"
+    - "packages/core/analysis/review-engine/src/**"

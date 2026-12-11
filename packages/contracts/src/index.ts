@@ -31,3 +31,4 @@ export * from "./validator";
 
 export * from "./changeset-recovery";
 export * from "./layers";
+export * from "./intent-drift";

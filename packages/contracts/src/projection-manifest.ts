@@ -5,7 +5,7 @@ import {
   ARCHITECTURE_SEMANTIC_FACETS,
   type Sha256Digest
 } from "./projection-constants";
-import { isArchitectureCapabilityProofStatus } from "./projection-apply-validators";
+import { isArchitectureCapabilityProofStatus } from "./projection-validators";
 import { isRepoRelativePosixPath } from "./schema";
 import {
   ARCHITECTURE_DOCS_LAYOUT_VERSION_V1,

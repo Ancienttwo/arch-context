@@ -126,7 +126,7 @@ function checkWorkspaceImport(owner, file, specifier) {
 
 function checkProductionFallbacks(file, source) {
   if (isTestFile(file)) return;
-  if (source.includes("MockCodeGraphProvider")) findings.push(`${display(file)} references MockCodeGraphProvider outside tests`);
+  if (source.includes("MockCodeFactsProvider")) findings.push(`${display(file)} references MockCodeFactsProvider outside tests`);
   if (source.includes("TestLocalStore") || source.includes("InMemoryLocalStore")) findings.push(`${display(file)} references test local store outside tests`);
   if (source.includes("sha256:0000000000000000000000000000000000000000000000000000000000000000")) findings.push(`${display(file)} contains zero digest fallback`);
   if (/\bheadSha:\s*["']local["']/.test(source)) findings.push(`${display(file)} contains local headSha fallback`);

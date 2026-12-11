@@ -5,6 +5,6 @@ parent: "module.architecture-context.local-runtime"
 schemaVersion: "archcontext.node/v2"
 source:
   include:
-    - "packages/local-runtime/projection-paths/src/**"
+    - "packages/local-runtime/storage/projection-paths/src/**"
 status: "active"
 summary: "Owns the generated projection path predicate shared by daemon hook scheduling and both CLI hook entrypoints."

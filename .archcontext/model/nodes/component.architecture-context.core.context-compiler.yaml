@@ -7,4 +7,4 @@ parent: module.architecture-context.core
 summary: "Compiles budgeted task context from the model, code facts, practice guidance, and detected architecture pressure."
 source:
   include:
-    - "packages/core/context-compiler/src/**"
+    - "packages/core/context/context-compiler/src/**"

@@ -118,8 +118,8 @@ try {
     return imported.default ?? imported;
   };
 
-  const adapter = await bundle("packages/local-runtime/builtin-code-facts/src/index.ts", "builtin-code-facts.mjs");
-  const storeModule = await bundle("packages/local-runtime/code-facts-store/src/index.ts", "code-facts-store.mjs");
+  const adapter = await bundle("packages/local-runtime/code-facts/builtin-code-facts/src/index.ts", "builtin-code-facts.mjs");
+  const storeModule = await bundle("packages/local-runtime/code-facts/code-facts-store/src/index.ts", "code-facts-store.mjs");
 
   const seedResult = await adapter.runBuiltinIndexSeed(fixtureRoot);
   assert.equal(seedResult.schemaVersion, "archcontext.index-seed/v1");

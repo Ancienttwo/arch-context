@@ -1,0 +1,74 @@
+schemaVersion: "archcontext.intent-profile/v1"
+id: "cloudflare-serverless-low-cost"
+title: "Cloudflare Serverless Low-Cost Stateless"
+description: "Keep edge workers stateless on Cloudflare Workers by forbidding Node fs/net/child_process, native .node addons, and mutable process-level singletons."
+sourceKind: "builtin"
+appliesTo:
+  nodeKinds:
+    - "capability"
+    - "component"
+    - "service"
+    - "worker"
+  layers:
+    - "edge"
+    - "worker"
+    - "routes"
+    - "surfaces"
+    - "application"
+    - "domain"
+    - "core"
+  pathGlobs:
+    - "src/**"
+    - "packages/**"
+    - "workers/**"
+  negativePathGlobs:
+    - "**/*.test.*"
+    - "**/test/**"
+invariants:
+  - id: "inv.cloudflare.forbidden-runtime-imports"
+    kind: "forbid_io_in_pure_core"
+    severity: "error"
+    title: "Forbid Node runtime I/O, native .node addons, and mutable process singletons"
+    description: "Cloudflare Workers forbid node:fs, node:net, node:child_process, native .node bindings, and mutable process-level singleton exports."
+    parameters:
+      corePathGlobs:
+        - "src/**"
+        - "packages/**"
+        - "workers/**"
+      excludePathGlobs:
+        - "**/*.test.*"
+        - "**/test/**"
+      forbiddenSpecifiers:
+        - "node:fs"
+        - "node:fs/promises"
+        - "fs"
+        - "fs/promises"
+        - "node:net"
+        - "net"
+        - "node:child_process"
+        - "child_process"
+        - "node:dgram"
+        - "dgram"
+        - "node:cluster"
+        - "cluster"
+        - "node:worker_threads"
+        - "worker_threads"
+      forbiddenSpecifierSuffixes:
+        - ".node"
+      forbidMutableSingletonExports: true
+  - id: "inv.cloudflare.stateless-entry-contract"
+    kind: "require_explicit_entrypoint"
+    severity: "warning"
+    title: "Require explicit stateless entrypoint contracts across capabilities"
+    description: "Cross-capability dependencies must route through declared stateless entrypoints and explicit relations."
+    parameters:
+      requireStatelessEntryContract: true
+      requireExplicitRelations: true
+remediationTemplates:
+  agent:
+    directive: "Remove the Node runtime, native addon, or mutable singleton from the worker module and inject a pure StoragePort/KV/R2 adapter interface instead."
+    verificationCommand: "archctx checkpoint --verify-green --json"
+  human:
+    summary: "Edge serverless node introduced a stateful or Node-only runtime dependency, which will fail Cloudflare Workers deployment."
+    rationale: "Cloudflare Workers run in V8 isolates without local filesystem/sockets or cross-request mutable process singletons."
+    tradeOff: "Externalize state and I/O into injected Cloudflare KV/R2/D1 ports."

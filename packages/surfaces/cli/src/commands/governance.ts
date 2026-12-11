@@ -34,10 +34,10 @@ export async function runExploreCommand(args: string[], cwd: string, runtime: ()
       head: { eventId: headEventId, projectionDigest: headProjectionDigest }
     });
   }
-  if (subcommand === "contract") return daemon.explorerServiceContract(Number(readFlag(args, "--token-ttl-seconds") ?? 900));
-  if (subcommand === "status") return daemon.explorerStatus();
-  if (subcommand === "stop") return daemon.stopExplorer();
-  if (subcommand === "revoke") return daemon.revokeExplorerToken();
+  if (subcommand === "contract") return await daemon.explorerServiceContract(Number(readFlag(args, "--token-ttl-seconds") ?? 900));
+  if (subcommand === "status") return await daemon.explorerStatus();
+  if (subcommand === "stop") return await daemon.stopExplorer();
+  if (subcommand === "revoke") return await daemon.revokeExplorerToken();
   if (subcommand === "start") {
     if (args.includes("--foreground")) {
       return daemon.startExplorer(cwd, {
@@ -207,7 +207,7 @@ export async function runPracticesCommand(args: string[], cwd: string, daemon: R
   const subcommand = args[0] ?? "list";
   if (subcommand === "checkpoint") return runPracticeCheckpointCommand(args.slice(1), cwd, daemon);
   if (subcommand === "list") {
-    return daemon.practices(cwd, {
+    return await daemon.practices(cwd, {
       action: "list",
       category: readFlag(args, "--category"),
       source: readFlag(args, "--source")
@@ -216,16 +216,16 @@ export async function runPracticesCommand(args: string[], cwd: string, daemon: R
   if (subcommand === "show") {
     const id = args[1] ?? readFlag(args, "--id");
     if (!id) return errorEnvelope("practices.show", "AC_SCHEMA_INVALID", "practices show requires <id> or --id");
-    return daemon.practices(cwd, { action: "show", id });
+    return await daemon.practices(cwd, { action: "show", id });
   }
   if (subcommand === "validate") {
-    return daemon.practices(cwd, { action: "validate", strict: args.includes("--strict") });
+    return await daemon.practices(cwd, { action: "validate", strict: args.includes("--strict") });
   }
   if (subcommand === "sources") {
-    return daemon.practices(cwd, { action: "sources" });
+    return await daemon.practices(cwd, { action: "sources" });
   }
   if (subcommand === "waivers") {
-    return daemon.practiceWaivers(cwd);
+    return await daemon.practiceWaivers(cwd);
   }
   if (subcommand === "waive") {
     const required = ["--practice-id", "--owner", "--reason", "--review-at", "--expires-at", "--evidence-digest"];
