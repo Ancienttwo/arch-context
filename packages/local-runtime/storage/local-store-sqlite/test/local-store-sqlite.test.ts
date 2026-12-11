@@ -7,7 +7,7 @@ import { basename, dirname, join } from "node:path";
 import { digestJson, FailureError, type ArchitectureDebtReportV1 } from "@archcontext/contracts";
 import { createLandscape } from "@archcontext/core/architecture-domain";
 import { acquireLocalStoreWriterOwnership, localStoreResidualFiles, localStoreWriterOwnershipPath, SqliteLocalStore, type ArchitectureDebtBaseCacheKey } from "../src/index";
-import { ensureLockFile } from "../src/os-lock";
+import { assertStoreFileAdmissible, ensureLockFile } from "../src/os-lock";
 
 const tempDirs: string[] = [];
 const openStores: SqliteLocalStore[] = [];
@@ -60,6 +60,18 @@ function expectKilled(result: ReturnType<typeof spawnSync>): void {
   // Windows has no signals: TerminateProcess ends the child with a non-zero exit code instead.
   if (process.platform === "win32") expect(result.status === null || result.status === 0).toBe(false);
   else expect(result.signal).toBe("SIGKILL");
+}
+
+const OS_LOCK_MODULE = join(import.meta.dir, "../src/os-lock.ts");
+
+/** Tries the store's writer lock from another process: "owner" (taken and released) or the refusal reason. */
+function acquireInChild(dbPath: string): string {
+  const script = `
+    const { acquireLocalStoreWriterOwnership } = await import(${JSON.stringify(STORE_MODULE)});
+    try { acquireLocalStoreWriterOwnership(${JSON.stringify(dbPath)}).release(); console.log("owner"); }
+    catch (error) { console.log(error.reasonCode ?? error.message); }
+  `;
+  return spawnSync(process.execPath, ["-e", script], { encoding: "utf8" }).stdout.trim();
 }
 
 /** Starts a child process that takes the store's writer lock and keeps it until it is killed. */
@@ -405,11 +417,13 @@ describe("@archcontext/local-runtime/local-store-sqlite discardable cache", () =
     writeFileSync(`${dbPath}.cache.lock`, JSON.stringify({ pid: process.pid }), "utf8");
     const first = acquireLocalStoreWriterOwnership(dbPath);
     expect(existsSync(lockPath)).toBe(true);
-    const lockBytes = readFileSync(lockPath);
+    // No descriptor of the held lock file is opened here: closing one would drop the lock.
     expect(() => acquireLocalStoreWriterOwnership(dbPath)).toThrow(expect.objectContaining({ reasonCode: "runtime-writer-owned" }));
+    expect(acquireInChild(dbPath)).toBe("runtime-writer-owned");
     first.release();
     first.release();
-    expect(readFileSync(lockPath)).toEqual(lockBytes);
+    const lockBytes = readFileSync(lockPath);
+    expect(acquireInChild(dbPath)).toBe("owner");
     const second = acquireLocalStoreWriterOwnership(dbPath);
     second.release();
     expect(readFileSync(lockPath)).toEqual(lockBytes);
@@ -510,19 +524,123 @@ describe("@archcontext/local-runtime/local-store-sqlite discardable cache", () =
     }
   });
 
+  test("processes racing for a free lock leave exactly one owner", async () => {
+    // A third connection holds RESERVED while both racers start, so both read the file (SHARED)
+    // before either can lock it. A racer that set exclusive locking mode before BEGIN keeps its
+    // SHARED lock while it waits, so neither racer can lock the file and both give up.
+    const waitFor = async (paths: string[]) => {
+      const deadline = Date.now() + 15_000;
+      while (!paths.every((path) => existsSync(path)) && Date.now() < deadline) await new Promise((resolveWait) => setTimeout(resolveWait, 5));
+    };
+    for (let round = 0; round < 8; round += 1) {
+      const dir = mkdtempSync(join(tmpdir(), "archctx-lock-race-"));
+      tempDirs.push(dir);
+      const lockPath = join(dir, "race.lockdb");
+      ensureLockFile(lockPath);
+      const lockBytes = readFileSync(lockPath);
+      const go = join(dir, "go");
+      const contenders = [0, 1].map((index) => ({ ready: join(dir, `ready-${index}`), result: join(dir, `result-${index}`) }));
+      const children = contenders.map(({ ready, result }) => spawn(process.execPath, ["-e", `
+        const { existsSync, writeFileSync } = await import("node:fs");
+        const { acquireOsLock } = await import(${JSON.stringify(OS_LOCK_MODULE)});
+        writeFileSync(${JSON.stringify(ready)}, "");
+        while (!existsSync(${JSON.stringify(go)})) {}
+        const lock = acquireOsLock(${JSON.stringify(lockPath)});
+        writeFileSync(${JSON.stringify(result)}, lock ? "owner" : "busy");
+        if (lock) await new Promise((resolveHold) => setTimeout(resolveHold, 400));
+      `], { stdio: "ignore" }));
+      await waitFor(contenders.map(({ ready }) => ready));
+      const blocker = new Database(lockPath);
+      blocker.exec("BEGIN IMMEDIATE");
+      writeFileSync(go, "");
+      await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+      blocker.exec("ROLLBACK");
+      blocker.close();
+      await waitFor(contenders.map(({ result }) => result));
+      const outcomes = contenders.map(({ result }) => existsSync(result) ? readFileSync(result, "utf8") : "no-result");
+      await Promise.all(children.map((child) => child.exitCode !== null ? undefined : new Promise((resolveExit) => child.once("exit", resolveExit))));
+      expect(outcomes.sort()).toEqual(["busy", "owner"]);
+      expect(readFileSync(lockPath)).toEqual(lockBytes);
+    }
+  }, 120_000);
+
+  test("a store path that names a lock file is refused, and the held lock survives the attempt", async () => {
+    const dbPath = makeTempDb("guarded.sqlite");
+    const lockPath = localStoreWriterOwnershipPath(dbPath);
+    const holder = acquireLocalStoreWriterOwnership(dbPath);
+    try {
+      for (const target of [lockPath, `${dirname(dbPath)}/other.lockdb`]) {
+        const store = new SqliteLocalStore(target);
+        openStores.push(store);
+        await expect(store.writeCacheEntry("ns", "k", { v: 1 })).rejects.toMatchObject({ reasonCode: "local-store-unproven-file" });
+        store.close();
+      }
+      // The attempt opened no descriptor of the held lock file, so another process is still refused.
+      expect(acquireInChild(dbPath)).toBe("runtime-writer-owned");
+    } finally {
+      holder.release();
+    }
+    const stateRoot = dirname(dbPath);
+    expect(() => assertStoreFileAdmissible(join(stateRoot, "daemon", "archctxd.json"), { ARCHCONTEXT_STATE_DIR: stateRoot })).toThrow(
+      expect.objectContaining({ reasonCode: "local-store-unproven-file" })
+    );
+    expect(() => assertStoreFileAdmissible(join(stateRoot, "store.sqlite"), { ARCHCONTEXT_STATE_DIR: stateRoot })).not.toThrow();
+  });
+
+  test("a SQLite database at the lock path that is not an archctx lock is refused, every file unchanged", () => {
+    const listing = (dir: string) => Object.fromEntries(readdirSync(dir).sort().map((name) => [name, readFileSync(join(dir, name))]));
+    const cases: Array<[string, (lockPath: string) => void]> = [
+      ["a WAL database with its residual WAL", (lockPath) => crashRawWriter(lockPath, "CREATE TABLE t(x); INSERT INTO t VALUES (1);")],
+      ["a WAL database without sidecars", (lockPath) => {
+        crashRawWriter(lockPath, "CREATE TABLE t(x); INSERT INTO t VALUES (1);");
+        const seed = new Database(lockPath);
+        seed.close();
+        for (const suffix of ["-wal", "-shm"]) rmSync(`${lockPath}${suffix}`, { force: true });
+      }],
+      ["a rollback database without the lock marker", (lockPath) => {
+        const seed = new Database(lockPath);
+        seed.exec("CREATE TABLE t(x); PRAGMA user_version = 1;");
+        seed.close();
+      }],
+      // SQLite would create -wal and -shm to open a WAL database, even read-only.
+      ["a lock database switched to WAL mode", (lockPath) => {
+        ensureLockFile(lockPath);
+        const seed = new Database(lockPath);
+        seed.exec("PRAGMA journal_mode = WAL");
+        seed.close();
+        for (const suffix of ["-wal", "-shm"]) rmSync(`${lockPath}${suffix}`, { force: true });
+      }],
+      // SQLite would roll back a hot journal, which writes the lock database.
+      ["a lock database with a journal beside it", (lockPath) => {
+        ensureLockFile(lockPath);
+        writeFileSync(`${lockPath}-journal`, "residual", "utf8");
+      }]
+    ];
+    for (const [name, plant] of cases) {
+      const dbPath = makeTempDb(`foreign-${name.replace(/\W+/g, "-")}.sqlite`);
+      const lockPath = localStoreWriterOwnershipPath(dbPath);
+      plant(lockPath);
+      const before = listing(dirname(dbPath));
+      expect(() => acquireLocalStoreWriterOwnership(dbPath)).toThrow(expect.objectContaining({ reasonCode: "runtime-writer-lock-unrecognized", details: { lockPath } }));
+      expect(listing(dirname(dbPath))).toEqual(before);
+    }
+  });
+
   test("a concurrent writer gets runtime-writer-owned and the holder keeps working", async () => {
     const dbPath = makeTempDb("concurrent.sqlite");
     const holder = new SqliteLocalStore(dbPath);
     openStores.push(holder);
     await holder.writeCacheEntry("ns", "holder", { ok: true });
-    const lockBefore = readFileSync(localStoreWriterOwnershipPath(dbPath));
+    const lockBefore = statSync(localStoreWriterOwnershipPath(dbPath));
     const contender = new SqliteLocalStore(dbPath);
     openStores.push(contender);
     await expect(contender.writeCacheEntry("ns", "contender", { ok: false })).rejects.toMatchObject({
       code: "AC_PRECONDITION_FAILED",
       reasonCode: "runtime-writer-owned"
     });
-    expect(readFileSync(localStoreWriterOwnershipPath(dbPath))).toEqual(lockBefore);
+    const lockAfter = statSync(localStoreWriterOwnershipPath(dbPath));
+    expect([lockAfter.size, lockAfter.mtimeMs]).toEqual([lockBefore.size, lockBefore.mtimeMs]);
+    expect(acquireInChild(dbPath)).toBe("runtime-writer-owned");
     expect(await holder.readCacheEntry("ns", "holder")).toEqual({ ok: true });
     expect(await holder.readCacheEntry("ns", "contender")).toBeUndefined();
   });

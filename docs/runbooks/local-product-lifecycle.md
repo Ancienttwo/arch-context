@@ -41,22 +41,30 @@ Expected install state:
 
 ## Upgrade
 
-1. Install the new package version.
-2. Run any runtime command, or check the local daemon state.
-
-   ```bash
-   archctx doctor
-   ```
-
-   `data.runtime.running` and `data.runtime.pid` show the singleton daemon of the current state root. A command of the new version replaces an older daemon after that daemon releases the state root. A newer daemon, or one whose version it cannot read, stays running, and the command fails with a coded error.
-
-3. To restart the daemon now, stop it. The next runtime command starts the installed version.
+1. Before you install the new version, stop the running daemon with the installed version (`0.21.1` and later).
 
    ```bash
    archctx daemon stop
    ```
 
-4. Re-run local diagnostics and the packaged smoke.
+   From `0.21.0` to a later version, also end every other `0.21.0` command that is still running. A `0.21.0` daemon does not take the OS locks of later versions, so a later version cannot see it as a store writer. `0.21.0` has no `daemon stop`; let its daemon idle out, or end the `archctxd` process.
+
+2. Install the new package version.
+3. Run any runtime command, or check the local daemon state.
+
+   ```bash
+   archctx doctor
+   ```
+
+   `data.runtime.running` and `data.runtime.pid` show the singleton daemon of the current state root. A command of the new version replaces an older daemon after that daemon releases the state root and stops answering at the daemon socket. A newer daemon, or one whose version it cannot read, stays running, and the command fails with a coded error. A daemon that still answers without the daemon lock (an earlier version) makes the command fail with `daemon-foreign-running`; stop that daemon process, then rerun the command.
+
+4. To restart the daemon now, stop it. The next runtime command starts the installed version.
+
+   ```bash
+   archctx daemon stop
+   ```
+
+5. Re-run local diagnostics and the packaged smoke.
 
    ```bash
    archctx doctor

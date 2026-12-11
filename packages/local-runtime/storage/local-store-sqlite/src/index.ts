@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ARCHCONTEXT_LOCAL_STORE_PATH_ENV, runtimeStatePaths } from "../../runtime-state-paths/src/index";
-import { acquireOsLock, ensurePrivateDir, isOsLockHeld, type OsLock } from "./os-lock";
+import { acquireOsLock, assertStoreFileAdmissible, ensurePrivateDir, isOsLockHeld, storeWriterLockPath, type OsLock } from "./os-lock";
 export { ARCHCONTEXT_STATE_DIR_ENV, ARCHCONTEXT_LOCAL_STORE_PATH_ENV, defaultArchContextStateRoot, runtimeStatePaths, type RuntimeStatePaths } from "../../runtime-state-paths/src/index";
 
 const runtimeRequire = createRequire(import.meta.url);
@@ -90,12 +90,13 @@ export function defaultLocalStorePath(root = process.cwd()): string {
 
 /** The OS lock database of a store. It is never deleted, so every writer locks the same file. */
 export function localStoreWriterOwnershipPath(databasePath: string): string {
-  return `${databasePath}.writer.lockdb`;
+  return storeWriterLockPath(databasePath);
 }
 
 /**
- * The sidecars a writer of this cache store leaves only when it did not close cleanly. Empty while
- * a holder has the store's OS lock, because its sidecars are in use, not left over.
+ * The sidecars a writer of this archctx store (local cache or code facts; both lock
+ * `storeWriterLockPath`) leaves only when it did not close cleanly. Empty while a holder has the
+ * store's OS lock, because its sidecars are in use, not left over.
  */
 export function localStoreResidualFiles(databasePath: string): string[] {
   if (isLocalStoreWriterOwned(databasePath)) return [];
@@ -118,6 +119,7 @@ export function isLocalStoreWriterOwned(databasePath: string): boolean {
 
 /** Takes the store's exclusive OS writer lock, or fails with `runtime-writer-owned` while another holder has it. */
 export function acquireLocalStoreWriterOwnership(databasePath: string): LocalStoreWriterOwnership {
+  assertStoreFileAdmissible(databasePath);
   const lock = acquireOsLock(localStoreWriterOwnershipPath(databasePath));
   if (!lock) throw new FailureError("AC_PRECONDITION_FAILED", "runtime-writer-owned");
   return lock;
@@ -254,6 +256,9 @@ function sidecarPresent(path: string): boolean {
  * Runs while this process holds the store's OS lock. The lock is free only after the last writer
  * closed or died, so a residual `-wal`/`-shm` beside the database is that writer's, and SQLite
  * recovery replays it. A `-journal` is refused, and so is any sidecar without a database.
+ * The header read and the staged copy open plain descriptors on the store files. That is safe here
+ * only because the writer lock is exclusive in this process too, so no SQLite connection of this
+ * process has the store open yet; closing a descriptor would otherwise drop its POSIX locks.
  */
 function assertProvenOrAbsentLocalStore(databasePath: string): "absent" | "proven-v2" {
   let stat;

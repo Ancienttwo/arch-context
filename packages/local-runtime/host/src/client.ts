@@ -29,12 +29,13 @@ import type {
 } from "../runtime-daemon/src/runtime-types";
 import {
   ARCHCONTEXT_STATE_DIR_ENV,
+  codeFactsStorePaths,
   daemonControlPaths,
   defaultArchContextStateRoot,
   localCacheStorePaths,
   runtimeStatePaths
 } from "../../storage/runtime-state-paths/src/index";
-import { ensurePrivateDaemonDir, isDaemonLockHeld, readDaemonConnectionFile } from "./lock";
+import { ensurePrivateDaemonDir, isDaemonLockHeld, openDaemonLogForAppend, readDaemonConnectionFile, socketAnswers } from "./lock";
 import { localStoreResidualFiles } from "../../storage/local-store-sqlite/src/index";
 import {
   ARCHCONTEXT_DAEMON_HOST_ENV,
@@ -505,6 +506,7 @@ export class HostClient {
     const deadline = Date.now() + this.connectTimeoutMs;
     let spawnedExitError: string | undefined;
     let spawned = false;
+    let unlockedDaemonAnswers = false;
 
     while (Date.now() < deadline) {
       const meta = readDaemonConnectionFile(paths.daemonConnectionPath);
@@ -512,11 +514,17 @@ export class HostClient {
         const res = await this.attachDaemon(paths, meta, deadline);
         if (res) return res;
       }
-      const held = isDaemonLockHeld(paths);
-      if (!held && spawnedExitError !== undefined) {
+      if (isDaemonLockHeld(paths)) {
+        await sleepMs(POLL_INTERVAL_MS);
+        continue;
+      }
+      if (spawnedExitError !== undefined) {
         throw new Error(`Singleton archctxd host failed during startup: ${spawnedExitError}`);
       }
-      if (!held && !spawned) {
+      // A daemon that answers without the lock (an earlier archctx, or one that is draining) is
+      // alive; no daemon starts beside it.
+      unlockedDaemonAnswers = await daemonAnswers(paths, meta);
+      if (!unlockedDaemonAnswers && !spawned) {
         spawned = true;
         const spawnError = this.spawnDaemonChild(paths, (reason) => {
           spawnedExitError = reason;
@@ -525,6 +533,7 @@ export class HostClient {
       }
       await sleepMs(POLL_INTERVAL_MS);
     }
+    if (unlockedDaemonAnswers) throw new FailureError("AC_PRECONDITION_FAILED", "daemon-foreign-running");
     throw runtimeNotRunning();
   }
 
@@ -592,7 +601,7 @@ export class HostClient {
 
     let logFd: number | undefined;
     try {
-      logFd = openSync(paths.daemonLogPath, "a", 0o600);
+      logFd = openDaemonLogForAppend(paths.daemonLogPath);
       const child = spawn(spec.command, spec.args, {
         detached: true,
         stdio: ["ignore", logFd, logFd],
@@ -617,6 +626,16 @@ export class HostClient {
       }
     }
   }
+}
+
+/** Whether a daemon answers at the published socket or at the socket its record names. */
+async function daemonAnswers(paths: ReturnType<typeof daemonControlPaths>, meta: DaemonConnectionMetadata | undefined): Promise<boolean> {
+  const endpoints = new Set<string>(meta ? [meta.socketPath] : []);
+  if (process.platform !== "win32") endpoints.add(paths.daemonSocketPath);
+  for (const endpoint of endpoints) {
+    if (await socketAnswers(endpoint)) return true;
+  }
+  return false;
 }
 
 /** Waits until no process holds the daemon lock; returns whether it was released by the deadline. */
@@ -868,7 +887,8 @@ async function stopStateRootDaemon(stateRoot: string, timeoutMs: number): Promis
   if (!isDaemonLockHeld(paths)) return { outcome: "not-running" };
   const deadline = Date.now() + timeoutMs;
   const meta = readDaemonConnectionFile(paths.daemonConnectionPath);
-  let openedStores: string[] = [];
+  let reported: ReportedStores | undefined;
+  let replyLost = false;
   if (meta && meta.state !== "Draining") {
     let conn: SocketRpcConnection | undefined;
     try {
@@ -878,39 +898,68 @@ async function stopStateRootDaemon(stateRoot: string, timeoutMs: number): Promis
     }
     if (conn) {
       try {
-        openedStores = shutdownReplyStores(await conn.call({ method: "host.shutdown" }, Math.max(1, deadline - Date.now())));
+        reported = shutdownReplyStores(await conn.call({ method: "host.shutdown" }, Math.max(1, deadline - Date.now())));
+      } catch {
+        // The daemon answers after its drain; a lost or late reply leaves its store list unknown.
+        replyLost = true;
       } finally {
         conn.close();
       }
     }
   }
   const pid = meta?.pid;
-  if (!(await waitForDaemonLockRelease(paths, deadline))) return { outcome: "timeout", ...(pid === undefined ? {} : { pid }) };
-  const leftovers = uncleanStopLeftovers(paths, stateRoot, openedStores);
-  if (leftovers.length > 0) return { outcome: "unclean", ...(pid === undefined ? {} : { pid }), leftovers };
-  return { outcome: "stopped", ...(pid === undefined ? {} : { pid }) };
+  const withPid = pid === undefined ? {} : { pid };
+  if (!(await waitForDaemonLockRelease(paths, deadline))) return { outcome: "timeout", ...withPid };
+  const leftovers = uncleanStopLeftovers(paths, stateRoot, reported);
+  // Without the reply, the stores the daemon opened are unknown, so the stop cannot prove it clean.
+  if (leftovers.length > 0 || replyLost) return { outcome: "unclean", ...withPid, leftovers };
+  return { outcome: "stopped", ...withPid };
+}
+
+interface ReportedStores {
+  localStorePaths: string[];
+  codeFactsStorePaths: string[];
 }
 
 /** The absolute store paths of a `host.shutdown` reply; a reply without a valid list names none. */
-function shutdownReplyStores(reply: unknown): string[] {
-  const listed = (reply as { localStorePaths?: unknown } | null)?.localStorePaths;
-  if (!Array.isArray(listed)) return [];
-  return listed.filter((path): path is string => typeof path === "string" && isAbsolute(path));
+function shutdownReplyStores(reply: unknown): ReportedStores {
+  const absolute = (listed: unknown) => Array.isArray(listed)
+    ? listed.filter((path): path is string => typeof path === "string" && isAbsolute(path))
+    : [];
+  const body = reply as { localStorePaths?: unknown; codeFactsStorePaths?: unknown } | null;
+  return { localStorePaths: absolute(body?.localStorePaths), codeFactsStorePaths: absolute(body?.codeFactsStorePaths) };
+}
+
+function pathExists(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
 }
 
 /**
- * Files that prove a daemon did not finish its graceful path, once no process holds the lock: a
- * connection record, which the graceful path removes, and residual sidecars of the cache stores the
- * daemon opened (its shutdown reply) or that live under the state root.
+ * Files that prove a daemon did not finish its graceful path, once no process holds the lock: its
+ * connection record and POSIX socket, which the graceful path removes, and residual sidecars of the
+ * stores the daemon opened (its shutdown reply) or that live under the state root (workspace cache
+ * stores and repository code-facts stores).
  */
 function uncleanStopLeftovers(
   paths: ReturnType<typeof daemonControlPaths>,
   stateRoot: string,
-  openedStores: readonly string[]
+  reported: ReportedStores | undefined
 ): string[] {
   const leftovers: string[] = [];
-  if (readDaemonConnectionFile(paths.daemonConnectionPath)) leftovers.push(paths.daemonConnectionPath);
-  const stores = new Set([...localCacheStorePaths(stateRoot), ...openedStores]);
+  if (pathExists(paths.daemonConnectionPath)) leftovers.push(paths.daemonConnectionPath);
+  if (process.platform !== "win32" && pathExists(paths.daemonSocketPath)) leftovers.push(paths.daemonSocketPath);
+  const stores = new Set([
+    ...localCacheStorePaths(stateRoot),
+    ...codeFactsStorePaths(stateRoot),
+    ...(reported?.localStorePaths ?? []),
+    ...(reported?.codeFactsStorePaths ?? [])
+  ]);
   for (const storePath of [...stores].sort()) leftovers.push(...localStoreResidualFiles(storePath));
   return leftovers;
 }

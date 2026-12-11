@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -123,18 +123,39 @@ function runCliSubprocess(cwd: string, stateRoot: string, args: string[]): Promi
   });
 }
 
+interface ForeignDaemonOptions {
+  /** Takes this archctx's daemon lock, as a daemon of this version does; an earlier archctx does not. */
+  holdsLock?: boolean;
+  /** reply: answer, then stop after `drainMs`. ignore: answer and keep running. drop: close the connection without a reply, then stop. */
+  onShutdown?: "reply" | "ignore" | "drop";
+  drainMs?: number;
+  /** Leave the connection record and socket file behind when it stops. */
+  leaveFiles?: boolean;
+}
+
 /**
- * A daemon of another product version that owns the state root: it holds the daemon lock,
- * publishes the connection file and answers ping. On shutdown it drops the connection file at
- * once but keeps the lock for `drainMs`, as a real daemon does while it drains.
+ * A daemon process stand-in that publishes the connection file and answers ping. An earlier
+ * archctx answers `host.shutdown` at once and drains afterwards; it never holds this version's lock.
  */
-async function startForeignDaemon(stateRoot: string, productVersion: string | undefined, drainMs = 0) {
+async function startForeignDaemon(stateRoot: string, productVersion: string | undefined, options: ForeignDaemonOptions = {}) {
+  const { holdsLock = false, onShutdown = "reply", drainMs = 0, leaveFiles = false } = options;
   const control = daemonControlPaths(stateRoot);
   mkdirSync(control.daemonDir, { recursive: true, mode: 0o700 });
-  const lock = acquireOsLock(control.daemonLockPath)!;
+  const lock = holdsLock ? acquireOsLock(control.daemonLockPath)! : undefined;
   const token = "foreign-daemon-token";
   const methods: string[] = [];
-  let lockReleasedAt: number | undefined;
+  let stoppedAt: number | undefined;
+  const stop = () => {
+    if (stoppedAt !== undefined) return;
+    // Closing a listener unlinks its socket file, so a stand-in that leaves files keeps listening.
+    if (!leaveFiles) {
+      server.close();
+      rmSync(control.daemonConnectionPath, { force: true });
+      rmSync(control.daemonSocketPath, { force: true });
+    }
+    lock?.release();
+    stoppedAt = Date.now();
+  };
   const server = createServer((socket) => {
     let buffer = "";
     socket.on("data", (chunk: Buffer) => {
@@ -143,41 +164,52 @@ async function startForeignDaemon(stateRoot: string, productVersion: string | un
         const request = JSON.parse(buffer.slice(0, index)) as { id: string; method: string };
         buffer = buffer.slice(index + 1);
         methods.push(request.method);
+        if (request.method === "host.shutdown" && onShutdown === "drop") {
+          socket.destroy();
+          setTimeout(stop, drainMs);
+          return;
+        }
         const result = request.method === "host.ping"
           ? { ok: true, pid: process.pid, state: "Ready", ...(productVersion !== undefined ? { productVersion } : {}) }
-          : { ok: true, pid: process.pid, state: "Draining" };
+          : { ok: true, pid: process.pid, state: "Draining", localStorePaths: [], codeFactsStorePaths: [] };
         socket.write(`${JSON.stringify({ id: request.id, ok: true, result })}\n`);
-        if (request.method === "host.shutdown") {
-          rmSync(control.daemonConnectionPath, { force: true });
-          setTimeout(() => {
-            server.close();
-            rmSync(control.daemonSocketPath, { force: true });
-            lock.release();
-            lockReleasedAt = Date.now();
-          }, drainMs);
+        if (request.method === "host.shutdown" && onShutdown === "reply") {
+          // As a real daemon does, the record turns Draining at once and the drain follows.
+          writeRecord("Draining");
+          setTimeout(stop, drainMs);
         }
       }
     });
   });
   await new Promise<void>((resolveListen) => server.listen(control.daemonSocketPath, resolveListen));
-  writeFileSync(control.daemonConnectionPath, JSON.stringify({
+  const writeRecord = (state: "Ready" | "Draining") => writeFileSync(control.daemonConnectionPath, JSON.stringify({
     schemaVersion: "archcontext.daemon-connection/v1",
     pid: process.pid,
     socketPath: control.daemonSocketPath,
     stateRoot,
     startedAt: new Date().toISOString(),
-    state: "Ready",
+    state,
     protocolVersion: 1,
     token,
     idleTimeoutMs: 900_000,
     maxOpenRepos: 16
   }));
+  writeRecord("Ready");
   return {
     control,
     methods,
-    lockReleasedAt: () => lockReleasedAt,
-    close: () => new Promise<void>((resolveClose) => server.close(() => resolveClose())).finally(() => lock.release())
+    stoppedAt: () => stoppedAt,
+    close: () => new Promise<void>((resolveClose) => server.close(() => resolveClose())).finally(() => lock?.release())
   };
+}
+
+/** A POSIX socket file with no listener, as a daemon killed by SIGKILL leaves it. */
+async function staleSocket(path: string): Promise<void> {
+  const bound = `${path}.bind`;
+  const server = createServer();
+  await new Promise<void>((resolveListen) => server.listen(bound, resolveListen));
+  linkSync(bound, path);
+  await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
 }
 
 afterEach(async () => {
@@ -417,9 +449,7 @@ describe("machine-wide singleton archctxd host & shared pools", () => {
       idleTimeoutMs: 900_000,
       maxOpenRepos: 16
     }));
-    if (process.platform !== "win32") {
-      writeFileSync(control.daemonSocketPath, "");
-    }
+    if (process.platform !== "win32") await staleSocket(control.daemonSocketPath);
 
     const coldStartMs = performance.now();
     const spawnedClient = await connectSingletonHostClient({
@@ -458,9 +488,7 @@ describe("machine-wide singleton archctxd host & shared pools", () => {
       idleTimeoutMs: 900_000,
       maxOpenRepos: 16
     }));
-    if (process.platform !== "win32") {
-      writeFileSync(control.daemonSocketPath, "");
-    }
+    if (process.platform !== "win32") await staleSocket(control.daemonSocketPath);
     const recoveredClient = await connectSingletonHostClient({
       stateRoot,
       connectTimeoutMs: 5_000,
@@ -517,9 +545,10 @@ describe("machine-wide singleton archctxd host & shared pools", () => {
     const stopping = shutdownSingletonHost(stateRoot);
     process.kill(pid, "SIGKILL");
     const result = await stopping;
-    expect(result).toEqual({ outcome: "unclean", pid, leftovers: [control.daemonConnectionPath, cacheWal] });
+    const left = [control.daemonConnectionPath, ...(process.platform === "win32" ? [] : [control.daemonSocketPath]), cacheWal];
+    expect(result).toEqual({ outcome: "unclean", pid, leftovers: left });
     expect(isDaemonLockHeld(control)).toBe(false);
-    for (const path of [control.daemonConnectionPath, cacheWal]) expect(existsSync(path)).toBe(true);
+    for (const path of left) expect(existsSync(path)).toBe(true);
   }, 30_000);
 
   test("serves only callers with its policy environment, drains in-flight requests and never resends a dispatched request", async () => {
@@ -625,6 +654,145 @@ describe("machine-wide singleton archctxd host & shared pools", () => {
   }, 30_000);
 });
 
+/** A file type and, for a symlink, its target: what a refusal must leave as it was. */
+function pathShape(path: string): string {
+  const stat = lstatSync(path);
+  if (stat.isSymbolicLink()) return `symlink:${readlinkSync(path)}`;
+  if (stat.isDirectory()) return "directory";
+  return `file:${readFileSync(path, "utf8")}`;
+}
+
+describe("daemon control files", () => {
+  test("a daemon starts only over control files it can prove stale and leaves anything else untouched", async () => {
+    const workspace = makeTempDir("archctx-control-files-");
+    const target = join(workspace, "outside.txt");
+    writeFileSync(target, "keep", "utf8");
+    const occupants: Record<string, (path: string) => void> = {
+      symlink: (path) => symlinkSync(target, path),
+      directory: (path) => mkdirSync(path),
+      "regular file": (path) => writeFileSync(path, "{\"not\":\"a record\"}", "utf8")
+    };
+    const controlPaths = (control: ReturnType<typeof daemonControlPaths>) => process.platform === "win32"
+      ? { connection: control.daemonConnectionPath }
+      : { connection: control.daemonConnectionPath, socket: control.daemonSocketPath };
+    let round = 0;
+    for (const [kind, occupy] of Object.entries(occupants)) {
+      for (const which of ["connection", "socket"] as const) {
+        const stateRoot = join(workspace, `state-${round++}`);
+        const control = daemonControlPaths(stateRoot);
+        const path = controlPaths(control)[which];
+        if (path === undefined) continue;
+        mkdirSync(control.daemonDir, { recursive: true, mode: 0o700 });
+        occupy(path);
+        const before = pathShape(path);
+        const server = new SingletonHostServer({ stateRoot, idleTimeoutMs: 60_000, preloadWasmOnStart: false });
+        await expect(server.start()).rejects.toMatchObject({ reasonCode: "daemon-control-file-unrecognized" });
+        expect(pathShape(path)).toBe(before);
+        expect(isDaemonLockHeld(control)).toBe(false);
+      }
+    }
+    expect(readFileSync(target, "utf8")).toBe("keep");
+
+    // A symlink at the log path is never followed, and a symlink put over the connection record
+    // while the daemon runs stays as it is when the daemon drains.
+    const stateRoot = join(workspace, "state-running");
+    const control = daemonControlPaths(stateRoot);
+    mkdirSync(control.daemonDir, { recursive: true, mode: 0o700 });
+    if (process.platform !== "win32") symlinkSync(target, control.daemonLogPath);
+    const server = new SingletonHostServer({ stateRoot, idleTimeoutMs: 60_000, preloadWasmOnStart: false });
+    await server.start();
+    // The symlink leads to a copy of the daemon's own record, so only the file type tells them apart.
+    const recordCopy = join(workspace, "record-copy.json");
+    writeFileSync(recordCopy, readFileSync(control.daemonConnectionPath));
+    const recordBytes = readFileSync(recordCopy, "utf8");
+    rmSync(control.daemonConnectionPath);
+    symlinkSync(recordCopy, control.daemonConnectionPath);
+    await server.drainAndStop("shutdown");
+    expect(pathShape(control.daemonConnectionPath)).toBe(`symlink:${recordCopy}`);
+    expect(readFileSync(recordCopy, "utf8")).toBe(recordBytes);
+    if (process.platform !== "win32") expect(pathShape(control.daemonLogPath)).toBe(`symlink:${target}`);
+    expect(readFileSync(target, "utf8")).toBe("keep");
+  }, 30_000);
+
+  test("no daemon starts beside a daemon that answers without this lock", async () => {
+    const stateRoot = join(makeTempDir("archctx-foreign-running-"), "state");
+    const foreign = await startForeignDaemon(stateRoot, "0.20.0", { onShutdown: "ignore" });
+    try {
+      const recordBefore = readFileSync(foreign.control.daemonConnectionPath, "utf8");
+      const client = new HostClient({ stateRoot, connectTimeoutMs: 2_000, env: { ...process.env, ARCHCONTEXT_STATE_DIR: stateRoot } });
+      await expect(client.connect()).rejects.toMatchObject({ code: "AC_PRECONDITION_FAILED", reasonCode: "daemon-foreign-running" });
+      client.close();
+      const server = new SingletonHostServer({ stateRoot, idleTimeoutMs: 60_000, preloadWasmOnStart: false });
+      await expect(server.start()).rejects.toMatchObject({ reasonCode: "daemon-foreign-running" });
+      expect(readFileSync(foreign.control.daemonConnectionPath, "utf8")).toBe(recordBefore);
+      expect(isDaemonLockHeld(foreign.control)).toBe(false);
+      if (process.platform !== "win32") {
+        // Without a record, the answering socket alone keeps it.
+        rmSync(foreign.control.daemonConnectionPath);
+        await expect(new SingletonHostServer({ stateRoot, idleTimeoutMs: 60_000, preloadWasmOnStart: false }).start())
+          .rejects.toMatchObject({ reasonCode: "daemon-foreign-running" });
+        expect(lstatSync(foreign.control.daemonSocketPath).isSocket()).toBe(true);
+      }
+    } finally {
+      await foreign.close();
+    }
+  }, 30_000);
+
+  test("a stop covers the code-facts stores the daemon opened, sidecars included", async () => {
+    const workspace = makeTempDir("archctx-stop-code-facts-");
+    const repo = join(workspace, "repo");
+    mkdirSync(repo, { recursive: true });
+    git(repo, "init", "-q");
+    writeSource(repo, "src/index.ts", "export const facts = 1;\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "facts");
+    const stateRoot = join(workspace, "state");
+    const env = { ...process.env, ARCHCONTEXT_STATE_DIR: stateRoot };
+    const scope = resolveHostRequestScope(repo, env);
+    const run = async (plant?: (codeFacts: string) => void) => {
+      const server = new SingletonHostServer({ stateRoot, idleTimeoutMs: 60_000, preloadWasmOnStart: false });
+      await server.start();
+      const client = new HostClient({ stateRoot, env });
+      try {
+        await client.request("host.codeFacts.sync", scope);
+        // A read-only open leaves -wal and -shm that only a read-write close removes.
+        await client.request("host.codeFacts.inspect", scope);
+      } finally {
+        client.close();
+      }
+      const codeFacts = server.pool.codeFactsStorePaths()[0]!;
+      expect(existsSync(codeFacts)).toBe(true);
+      plant?.(codeFacts);
+      return { result: await shutdownSingletonHost(stateRoot), codeFacts };
+    };
+    const clean = await run();
+    expect(clean.result).toEqual({ outcome: "stopped", pid: process.pid });
+    for (const suffix of ["-wal", "-shm", "-journal"]) expect(existsSync(`${clean.codeFacts}${suffix}`)).toBe(false);
+
+    const dirty = await run((codeFacts) => writeFileSync(`${codeFacts}-journal`, "residual", "utf8"));
+    // A -journal stops the settling open (SQLite would roll it back), so every sidecar stays and is named.
+    expect(dirty.result).toEqual({ outcome: "unclean", pid: process.pid, leftovers: ["-wal", "-shm", "-journal"].map((suffix) => `${dirty.codeFacts}${suffix}`) });
+    expect(readFileSync(`${dirty.codeFacts}-journal`, "utf8")).toBe("residual");
+  }, 60_000);
+
+  test("a stop is unclean when the shutdown reply is lost or control files remain", async () => {
+    const workspace = makeTempDir("archctx-stop-evidence-");
+    const lost = await startForeignDaemon(join(workspace, "lost"), ARCHCONTEXT_PRODUCT_VERSION, { holdsLock: true, onShutdown: "drop", drainMs: 100 });
+    expect(await shutdownSingletonHost(join(workspace, "lost"))).toEqual({ outcome: "unclean", pid: process.pid, leftovers: [] });
+    await lost.close();
+
+    const left = await startForeignDaemon(join(workspace, "left"), ARCHCONTEXT_PRODUCT_VERSION, { holdsLock: true, leaveFiles: true });
+    // The reply names no store, and the stop still finds the code-facts stores under the state root.
+    const codeFacts = join(workspace, "left", "repositories", "repo.0", "code-facts.sqlite");
+    mkdirSync(dirname(codeFacts), { recursive: true });
+    writeFileSync(codeFacts, "", "utf8");
+    writeFileSync(`${codeFacts}-wal`, "residual", "utf8");
+    const files = [left.control.daemonConnectionPath, ...(process.platform === "win32" ? [] : [left.control.daemonSocketPath]), `${codeFacts}-wal`];
+    expect(await shutdownSingletonHost(join(workspace, "left"))).toEqual({ outcome: "unclean", pid: process.pid, leftovers: files });
+    await left.close();
+  }, 30_000);
+});
+
 describe("host.shutdown", () => {
   test("answers after the drain, listing a store that an in-flight request opened after the shutdown arrived", async () => {
     const workspace = makeTempDir("archctx-singleton-shutdown-");
@@ -687,14 +855,15 @@ describe("daemon product version rollover", () => {
     for (const olderVersion of ["0.20.0", undefined]) {
       const stateRoot = join(makeTempDir("archctx-version-older-"), "state");
       stateRootsToStop.push(stateRoot);
-      const foreign = await startForeignDaemon(stateRoot, olderVersion, 300);
+      const foreign = await startForeignDaemon(stateRoot, olderVersion, { drainMs: 300 });
       const client = new HostClient({ stateRoot, env: { ...process.env, ARCHCONTEXT_STATE_DIR: stateRoot } });
       try {
         const ping = await client.connect();
         expect(foreign.methods).toEqual(["host.ping", "host.shutdown"]);
         expect(ping.productVersion).toBe(ARCHCONTEXT_PRODUCT_VERSION);
         expect(ping.pid).not.toBe(process.pid);
-        expect(Date.parse(ping.startedAt)).toBeGreaterThanOrEqual(foreign.lockReleasedAt()!);
+        // The earlier daemon never held this lock; the client waited until it stopped answering.
+        expect(Date.parse(ping.startedAt)).toBeGreaterThanOrEqual(foreign.stoppedAt()!);
       } finally {
         client.close();
       }
@@ -712,7 +881,8 @@ describe("daemon product version rollover", () => {
         expect(error).toMatchObject({ code: "AC_RUNTIME_VERSION_UNSUPPORTED", reasonCode, retryable: false });
         expect(foreign.methods).toEqual(["host.ping"]);
         expect(readDaemonConnectionFile(foreign.control.daemonConnectionPath)?.pid).toBe(process.pid);
-        expect(isDaemonLockHeld(foreign.control)).toBe(true);
+        expect(isDaemonLockHeld(foreign.control)).toBe(false);
+        expect(existsSync(foreign.control.daemonSocketPath)).toBe(true);
       } finally {
         client.close();
         await foreign.close();

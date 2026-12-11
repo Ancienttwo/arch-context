@@ -25,7 +25,8 @@ export {
   isDaemonLockHeld,
   readDaemonConnectionFile,
   removeConnectionIfOwned,
-  writeDaemonConnectionAtomic,
+  publishDaemonConnection,
+  socketAnswers,
   type OwnedDaemonLock
 } from "./lock";
 

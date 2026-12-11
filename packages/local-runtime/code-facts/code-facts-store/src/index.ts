@@ -9,15 +9,10 @@ import {
   type ExtractedOccurrenceFactV1,
   type GitOidMappingV1
 } from "@archcontext/contracts";
-import {
-  closeSync,
-  lstatSync,
-  openSync,
-  readSync
-} from "node:fs";
+import { lstatSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
-import { acquireOsLock, ensurePrivateDir } from "../../../storage/local-store-sqlite/src/os-lock";
+import { acquireOsLock, assertStoreFileAdmissible, ensurePrivateDir, storeWriterLockPath } from "../../../storage/local-store-sqlite/src/os-lock";
 import { runtimeStatePaths } from "../../../storage/runtime-state-paths/src/index";
 
 const runtimeRequire = createRequire(import.meta.url);
@@ -30,7 +25,7 @@ export const DEFAULT_BLOB_RETENTION_MS = 30 * 24 * 60 * 60 * 1_000;
 /** A code-facts writer waits this long for the writer before it, as the earlier retry loop did. */
 const LOCK_WAIT_MS = 1_000;
 const SQL_IN_CHUNK_SIZE = 150;
-const SQLITE_HEADER_MAGIC = Buffer.from("SQLite format 3\0", "utf8");
+const SQLITE_HEADER_BYTES = 100;
 
 const EXPECTED_TABLE_COLUMNS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   engine_meta: ["key|TEXT|1|1|0", "value|TEXT|1|0|0"],
@@ -253,51 +248,62 @@ export function defaultCodeFactsStorePath(
 
 /** The OS lock database of the code-facts writer. It is never deleted, so every writer locks the same file. */
 export function codeFactsWriterLockPath(databasePath: string): string {
-  return `${databasePath}.writer.lockdb`;
+  return storeWriterLockPath(databasePath);
+}
+
+/**
+ * After this process closed its connections to the store: a read-only connection cannot remove the
+ * `-wal`/`-shm` it created, so a short read-write connection under the writer lock lets SQLite
+ * checkpoint and remove them on its close. A writer that holds the lock keeps its files; another
+ * process that still has the store open keeps them too.
+ */
+export function settleCodeFactsSidecars(databasePath: string): void {
+  const resolved = resolve(databasePath);
+  if (!inspectDatabaseFile(resolved).exists) return;
+  // A -journal is a hot journal that SQLite would roll back on open; the stop reports it instead.
+  if (inspectDatabaseFile(`${resolved}-journal`).exists) return;
+  if (![`${resolved}-wal`, `${resolved}-shm`].some((path) => inspectDatabaseFile(path).exists)) return;
+  assertStoreFileAdmissible(resolved);
+  const lock = acquireOsLock(codeFactsWriterLockPath(resolved), { waitMs: 0 });
+  if (!lock) return;
+  try {
+    const db = openRawSqlite(resolved, false);
+    try {
+      db.exec("PRAGMA busy_timeout = 0; SELECT count(*) FROM sqlite_master;");
+    } finally {
+      db.close();
+    }
+  } finally {
+    lock.release();
+  }
 }
 
 /** Takes the exclusive OS writer lock, or fails with `runtime-writer-owned` while another writer keeps it. */
 export function acquireCodeFactsWriterLock(databasePath: string): CodeFactsWriterLock {
+  assertStoreFileAdmissible(databasePath);
   const lock = acquireOsLock(codeFactsWriterLockPath(databasePath), { waitMs: LOCK_WAIT_MS });
   if (!lock) throw new FailureError("AC_PRECONDITION_FAILED", "runtime-writer-owned");
   return lock;
 }
 
-function inspectDatabaseFileHeader(
-  databasePath: string,
-  requireExisting: boolean
-): { exists: boolean; size: number } {
+/**
+ * The store file's type and size, from lstat only. This process may hold SQLite connections to the
+ * store, and closing any plain descriptor of it would drop their POSIX locks, so the content is
+ * judged only through SQLite (`classifyDatabase`).
+ */
+function inspectDatabaseFile(databasePath: string): { exists: boolean; size: number } {
   if (databasePath === ":memory:") return { exists: false, size: 0 };
+  let stat;
   try {
-    const stat = lstatSync(databasePath);
-    if (!stat.isFile()) {
-      throw new FailureError("AC_PRECONDITION_FAILED", "local-store-unproven-file");
-    }
-    if (stat.size > 0) {
-      if (stat.size < SQLITE_HEADER_MAGIC.length) {
-        throw new FailureError("AC_PRECONDITION_FAILED", "local-store-unproven-file");
-      }
-      const header = Buffer.allocUnsafe(SQLITE_HEADER_MAGIC.length);
-      const fd = openSync(databasePath, "r");
-      let bytesRead = 0;
-      try {
-        bytesRead = readSync(fd, header, 0, SQLITE_HEADER_MAGIC.length, 0);
-      } finally {
-        closeSync(fd);
-      }
-      if (bytesRead < SQLITE_HEADER_MAGIC.length || !header.equals(SQLITE_HEADER_MAGIC)) {
-        throw new FailureError("AC_PRECONDITION_FAILED", "local-store-unproven-file");
-      }
-    }
-    return { exists: true, size: stat.size };
+    stat = lstatSync(databasePath);
   } catch (error) {
-    if (error instanceof FailureError) throw error;
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      if (requireExisting) return { exists: false, size: 0 };
-      return { exists: false, size: 0 };
-    }
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { exists: false, size: 0 };
     throw error;
   }
+  if (!stat.isFile() || (stat.size > 0 && stat.size < SQLITE_HEADER_BYTES)) {
+    throw new FailureError("AC_PRECONDITION_FAILED", "local-store-unproven-file");
+  }
+  return { exists: true, size: stat.size };
 }
 
 function openRawSqlite(databasePath: string, readOnly: boolean): SqliteDatabase {
@@ -307,6 +313,8 @@ function openRawSqlite(databasePath: string, readOnly: boolean): SqliteDatabase 
     const db = readOnly
       ? new bunSqlite.Database(databasePath, { readonly: true })
       : new bunSqlite.Database(databasePath);
+    // Bun on macOS links the system SQLite, which keeps -wal and -shm after the last close.
+    if (!readOnly && databasePath !== ":memory:") db.fileControl(bunSqlite.constants.SQLITE_FCNTL_PERSIST_WAL, 0);
     return {
       exec: (sql: string) => db.exec(sql),
       prepare: (sql: string) => db.query(sql),
@@ -440,11 +448,11 @@ export class CodeFactsBlobStore {
   /** Opens or initializes a proven writable `CodeFactsBlobStore` under the writer lock. */
   static openWritable(databasePath: string): CodeFactsBlobStore {
     const resolved = databasePath === ":memory:" ? ":memory:" : resolve(databasePath);
-    inspectDatabaseFileHeader(resolved, false);
+    inspectDatabaseFile(resolved);
     const lock = resolved === ":memory:" ? undefined : acquireCodeFactsWriterLock(resolved);
     let db: SqliteDatabase | undefined;
     try {
-      const fileState = inspectDatabaseFileHeader(resolved, false);
+      const fileState = inspectDatabaseFile(resolved);
       const existedNonEmpty = fileState.exists && fileState.size > 0;
       db = openRawSqlite(resolved, false);
       db.exec("PRAGMA busy_timeout = 5000;");
@@ -494,7 +502,8 @@ export class CodeFactsBlobStore {
    */
   static openReadOnly(databasePath: string): CodeFactsBlobStore | undefined {
     const resolved = resolve(databasePath);
-    const fileState = inspectDatabaseFileHeader(resolved, true);
+    assertStoreFileAdmissible(resolved);
+    const fileState = inspectDatabaseFile(resolved);
     if (!fileState.exists) return undefined;
     if (fileState.size === 0) {
       throw new FailureError("AC_PRECONDITION_FAILED", "local-store-unproven-file");

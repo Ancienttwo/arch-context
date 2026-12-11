@@ -81,6 +81,7 @@ export function runtimeStatePaths(root = process.cwd(), env: Record<string, stri
 
 const REPOSITORIES_DIR = "repositories";
 const LOCAL_CACHE_STORE_FILE = "local-cache-v2.sqlite";
+export const CODE_FACTS_STORE_FILE = "code-facts.sqlite";
 
 /** The ARCHCONTEXT_LOCAL_STORE_PATH override as an absolute path, resolved once against the current directory. */
 function localStorePathOverride(env: Record<string, string | undefined>): string | undefined {
@@ -97,6 +98,12 @@ export function localCacheStorePaths(stateRoot: string): string[] {
     for (const workspace of safeReaddir(worktreesDir)) paths.push(join(worktreesDir, workspace, LOCAL_CACHE_STORE_FILE));
   }
   return paths.sort();
+}
+
+/** The repository code-facts stores under a state root (`repositories/<id>/code-facts.sqlite`). */
+export function codeFactsStorePaths(stateRoot: string): string[] {
+  const repositoriesDir = join(stateRoot, REPOSITORIES_DIR);
+  return safeReaddir(repositoriesDir).map((repository) => join(repositoriesDir, repository, CODE_FACTS_STORE_FILE)).sort();
 }
 
 function safeReaddir(dir: string): string[] {

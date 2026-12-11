@@ -251,8 +251,8 @@ export function cliHelpEnvelope(command: string, args: string[]): JsonEnvelope {
       command: "archctx daemon stop",
       usage: "archctx daemon stop [--json]",
       description: "Stop the singleton archctxd of the current state root (ARCHCONTEXT_STATE_DIR, or the OS user-data root). The daemon serves every worktree under that state root, so all of them lose it. Other state roots keep their daemons.",
-      result: "data.outcome is stopped when the daemon drained in-flight requests, closed its stores and released the state root, or not-running when no daemon held it. It never starts a daemon. If the daemon still holds the state root at the deadline, the command fails with daemon-stop-timeout.",
-      writes: "none; the daemon removes its own connection and lock files as it stops"
+      result: "data.outcome is stopped when the daemon drained in-flight requests, closed its stores, released its OS lock and left no store sidecar, or not-running when no process held the daemon lock. It never starts a daemon. If the lock is still held at the deadline, the command fails with daemon-stop-timeout; if files of an unclean exit remain, it fails with daemon-stop-unclean and names them.",
+      writes: "none; the daemon removes its own connection file and socket as it stops. Lock databases (*.lockdb) stay; the operating system releases the locks."
     });
   case "plan":
     return okEnvelope("plan", CLI_PLAN_HELP as unknown as Json);
