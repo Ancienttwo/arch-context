@@ -1,7 +1,6 @@
 import { resolve } from "node:path";
 import { defaultArchContextStateRoot } from "../../storage/runtime-state-paths/src/index";
 import {
-  ARCHCONTEXT_DAEMON_BOOT_TOKEN_ENV,
   ARCHCONTEXT_DAEMON_IDLE_TIMEOUT_ENV,
   ARCHCONTEXT_DAEMON_MAX_OPEN_REPOS_ENV
 } from "./protocol";
@@ -25,7 +24,6 @@ export async function runSingletonHostFromEnv(args: readonly string[] = process.
   const maxOpenReposArg = readArgFlag(args, "--max-open-repos");
 
   const stateRoot = stateRootArg ? resolve(stateRootArg) : defaultArchContextStateRoot(process.env).path;
-  const bootToken = process.env[ARCHCONTEXT_DAEMON_BOOT_TOKEN_ENV];
   const idleTimeoutMs = parseOptionalPositiveInt(idleTimeoutArg ?? process.env[ARCHCONTEXT_DAEMON_IDLE_TIMEOUT_ENV]);
   const maxOpenRepos = parseOptionalPositiveInt(maxOpenReposArg ?? process.env[ARCHCONTEXT_DAEMON_MAX_OPEN_REPOS_ENV]);
 
@@ -44,7 +42,6 @@ export async function runSingletonHostFromEnv(args: readonly string[] = process.
   try {
     server = new SingletonHostServer({
       stateRoot,
-      bootToken,
       ...(idleTimeoutMs !== undefined ? { idleTimeoutMs } : {}),
       ...(maxOpenRepos !== undefined ? { maxOpenRepos } : {}),
       onDrainComplete: () => {

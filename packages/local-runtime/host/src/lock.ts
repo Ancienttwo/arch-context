@@ -1,26 +1,11 @@
 import { randomUUID } from "node:crypto";
-import {
-  chmodSync,
-  closeSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-  writeSync
-} from "node:fs";
+import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync, type Stats } from "node:fs";
 import { dirname } from "node:path";
-import { isProcessAlive, ownStartIdentity, recordedProcessState } from "../../storage/local-store-sqlite/src/process-identity";
-
-/** The recorded process is not provably gone: live, or a probe that reached no conclusion. */
-function mayBeRunning(pid: number, startIdentity: string): boolean {
-  return recordedProcessState(pid, startIdentity) !== "dead";
-}
-import type { DaemonControlPaths } from "./lock-types";
 import { createCodedError, type DaemonConnectionMetadata } from "./protocol";
+import { acquireOsLock, isOsLockHeld, type OsLock } from "../../storage/local-store-sqlite/src/os-lock";
+import type { DaemonControlPaths } from "./lock-types";
+
+export type { OsLock as OwnedDaemonLock } from "../../storage/local-store-sqlite/src/os-lock";
 
 export function ensurePrivateDaemonDir(dir: string): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -29,66 +14,50 @@ export function ensurePrivateDaemonDir(dir: string): void {
   }
 }
 
-export type DaemonLockRecord =
-  | {
-      kind: "bootstrap";
-      pid: number;
-      spawnerPid: number;
-      /** `processStartIdentity(spawnerPid)` when the lock was taken. */
-      startIdentity: string;
-      token: string;
-      stateRoot: string;
-      socketPath: string;
-      acquiredAt: string;
-    }
-  | {
-      kind: "daemon";
-      pid: number;
-      /** `processStartIdentity(pid)` when the lock was taken. */
-      startIdentity: string;
-      token: string;
-      stateRoot: string;
-      socketPath: string;
-      acquiredAt: string;
-    };
-
-export interface OwnedDaemonLock {
-  token: string;
-  lockPath: string;
-  release(): void;
+/** The daemon of a state root runs exactly while a process holds this OS lock. */
+export function isDaemonLockHeld(paths: Pick<DaemonControlPaths, "daemonLockPath">): boolean {
+  return isOsLockHeld(paths.daemonLockPath);
 }
 
-const STALE_UNREADABLE_MS = 5_000;
-
-/**
- * The daemon that published this connection record may still run: it is live (same PID and start
- * identity), or a start-identity probe reached no conclusion. Only a proven exit returns false.
- */
-export function isConnectionRecordLive(record: Pick<DaemonConnectionMetadata, "pid" | "startIdentity">): boolean {
-  return mayBeRunning(record.pid, record.startIdentity);
+/** Takes the state root's daemon lock, or fails with `runtime-writer-owned` while another daemon holds it. */
+export function claimDaemonLock(paths: Pick<DaemonControlPaths, "daemonDir" | "daemonLockPath">): OsLock {
+  ensurePrivateDaemonDir(paths.daemonDir);
+  const lock = acquireOsLock(paths.daemonLockPath);
+  if (!lock) throw createCodedError("AC_PRECONDITION_FAILED", "runtime-writer-owned", "another archctxd holds the daemon lock of this state root");
+  return lock;
 }
 
+/** The connection record; anything that is not a regular file of the current shape is no record. */
 export function readDaemonConnectionFile(connectionPath: string): DaemonConnectionMetadata | undefined {
+  let raw: string;
   try {
-    const stat = lstatSync(connectionPath);
-    if (!stat.isFile()) return undefined;
-    const parsed = JSON.parse(readFileSync(connectionPath, "utf8")) as Partial<DaemonConnectionMetadata>;
-    if (
-      parsed.schemaVersion !== "archcontext.daemon-connection/v1"
-      || typeof parsed.pid !== "number"
-      || typeof parsed.socketPath !== "string"
-      || typeof parsed.stateRoot !== "string"
-      || typeof parsed.token !== "string"
-      || typeof parsed.startIdentity !== "string"
-    ) {
-      return undefined;
-    }
-    return parsed as DaemonConnectionMetadata;
+    if (!lstatSync(connectionPath).isFile()) return undefined;
+    raw = readFileSync(connectionPath, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+  let parsed: Partial<DaemonConnectionMetadata>;
+  try {
+    parsed = JSON.parse(raw) as Partial<DaemonConnectionMetadata>;
   } catch {
     return undefined;
   }
+  if (
+    parsed === null
+    || typeof parsed !== "object"
+    || parsed.schemaVersion !== "archcontext.daemon-connection/v1"
+    || typeof parsed.pid !== "number"
+    || typeof parsed.socketPath !== "string"
+    || typeof parsed.stateRoot !== "string"
+    || typeof parsed.token !== "string"
+  ) {
+    return undefined;
+  }
+  return parsed as DaemonConnectionMetadata;
 }
 
+/** Written only by the holder of the daemon lock. */
 export function writeDaemonConnectionAtomic(connectionPath: string, metadata: DaemonConnectionMetadata): void {
   ensurePrivateDaemonDir(dirname(connectionPath));
   const tmpPath = `${connectionPath}.tmp.${process.pid}.${randomUUID()}`;
@@ -100,281 +69,40 @@ export function writeDaemonConnectionAtomic(connectionPath: string, metadata: Da
   }
   try {
     renameSync(tmpPath, connectionPath);
-    if (process.platform !== "win32") {
-      try { chmodSync(connectionPath, 0o600); } catch {}
-    }
   } catch (error) {
-    try { rmSync(tmpPath, { force: true }); } catch {}
+    rmSync(tmpPath, { force: true });
     throw error;
   }
 }
 
+/** Removed only by the holder of the daemon lock, and only its own record. */
 export function removeConnectionIfOwned(connectionPath: string, token: string): void {
-  try {
-    const existing = readDaemonConnectionFile(connectionPath);
-    if (existing && existing.token === token) {
-      rmSync(connectionPath, { force: true });
-    }
-  } catch {}
+  if (readDaemonConnectionFile(connectionPath)?.token === token) rmSync(connectionPath, { force: true });
 }
 
-export function readDaemonLockRecord(lockPath: string): DaemonLockRecord | undefined {
-  try {
-    const stat = lstatSync(lockPath);
-    if (!stat.isFile()) return undefined;
-    const parsed = JSON.parse(readFileSync(lockPath, "utf8")) as Partial<DaemonLockRecord>;
-    if (typeof parsed.token !== "string" || typeof parsed.pid !== "number" || typeof parsed.startIdentity !== "string") return undefined;
-    if (parsed.kind === "bootstrap" || parsed.kind === "daemon") {
-      return parsed as DaemonLockRecord;
-    }
-    return undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-export function isLockOwnedByToken(lockPath: string, token: string): boolean {
-  const record = readDaemonLockRecord(lockPath);
-  return record !== undefined && record.token === token;
-}
-
-export function releaseLockIfOwned(lockPath: string, token: string): void {
-  try {
-    if (isLockOwnedByToken(lockPath, token)) {
-      rmSync(lockPath, { force: true });
-    }
-  } catch {}
-}
-
-function createLockExclusive(lockPath: string, record: DaemonLockRecord): void {
-  ensurePrivateDaemonDir(dirname(lockPath));
-  const fd = openSync(lockPath, "wx", 0o600);
-  let written = false;
-  try {
-    writeSync(fd, JSON.stringify(record), undefined, "utf8");
-    written = true;
-  } finally {
-    closeSync(fd);
-    if (!written) {
-      try { rmSync(lockPath, { force: true }); } catch {}
-    }
-  }
-}
-
-function inspectLockState(
-  paths: Pick<DaemonControlPaths, "daemonLockPath" | "daemonConnectionPath">
-): { status: "missing" } | { status: "live"; record?: DaemonLockRecord } | { status: "pending" } | { status: "stale" } {
-  let stat;
-  try {
-    stat = lstatSync(paths.daemonLockPath);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { status: "missing" };
-    return { status: "pending" };
-  }
-  if (stat.isSymbolicLink()) {
-    return stat.mtimeMs < Date.now() - STALE_UNREADABLE_MS ? { status: "stale" } : { status: "pending" };
-  }
-  const record = readDaemonLockRecord(paths.daemonLockPath);
-  if (record) {
-    if (record.kind === "daemon") {
-      return mayBeRunning(record.pid, record.startIdentity) ? { status: "live", record } : { status: "stale" };
-    }
-    // Bootstrap lock: alive if the spawner is alive OR a live daemon already published archctxd.json.
-    if (mayBeRunning(record.spawnerPid, record.startIdentity)) {
-      return { status: "live", record };
-    }
-    const conn = readDaemonConnectionFile(paths.daemonConnectionPath);
-    if (conn && isConnectionRecordLive(conn)) {
-      return { status: "live", record };
-    }
-    return { status: "stale" };
-  }
-  return stat.mtimeMs < Date.now() - STALE_UNREADABLE_MS ? { status: "stale" } : { status: "pending" };
-}
-
-function tryReapStaleLockAndCreate(
-  paths: Pick<DaemonControlPaths, "daemonLockPath" | "daemonConnectionPath">,
-  newRecord: DaemonLockRecord
-): boolean {
-  const reapPath = `${paths.daemonLockPath}.reap`;
-  const reapToken = randomUUID();
-  const reapPayload = JSON.stringify({
-    pid: process.pid,
-    token: reapToken,
-    acquiredAt: new Date().toISOString()
-  });
-  try {
-    const fd = openSync(reapPath, "wx", 0o600);
-    try {
-      writeSync(fd, reapPayload, undefined, "utf8");
-    } finally {
-      closeSync(fd);
-    }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-      try {
-        const reapStat = lstatSync(reapPath);
-        const reapData = JSON.parse(readFileSync(reapPath, "utf8")) as { pid?: number };
-        if ((typeof reapData.pid === "number" && !isProcessAlive(reapData.pid)) || reapStat.mtimeMs < Date.now() - STALE_UNREADABLE_MS) {
-          rmSync(reapPath, { force: true });
-        }
-      } catch {}
-    }
-    return false;
-  }
-
-  try {
-    const current = inspectLockState(paths);
-    if (current.status === "live" || current.status === "pending") {
-      return false;
-    }
-    if (current.status === "stale") {
-      rmSync(paths.daemonLockPath, { force: true });
-    }
-    try {
-      createLockExclusive(paths.daemonLockPath, newRecord);
-      return true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
-      throw error;
-    }
-  } finally {
-    try {
-      const parsed = JSON.parse(readFileSync(reapPath, "utf8")) as { token?: string };
-      if (parsed.token === reapToken) rmSync(reapPath, { force: true });
-    } catch {}
-  }
-}
-
-export function tryAcquireBootstrapLock(
-  paths: Pick<DaemonControlPaths, "daemonLockPath" | "daemonConnectionPath" | "daemonSocketPath">,
-  stateRoot: string
-): { acquired: true; lock: OwnedDaemonLock } | { acquired: false; holder?: DaemonLockRecord } {
-  const token = randomUUID();
-  const record: DaemonLockRecord = {
-    kind: "bootstrap",
-    pid: process.pid,
-    spawnerPid: process.pid,
-    startIdentity: ownStartIdentity(),
-    token,
-    stateRoot,
-    socketPath: paths.daemonSocketPath,
-    acquiredAt: new Date().toISOString()
-  };
-  try {
-    createLockExclusive(paths.daemonLockPath, record);
-    return {
-      acquired: true,
-      lock: {
-        token,
-        lockPath: paths.daemonLockPath,
-        release: () => releaseLockIfOwned(paths.daemonLockPath, token)
-      }
-    };
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    const inspection = inspectLockState(paths);
-    if (inspection.status === "stale" && tryReapStaleLockAndCreate(paths, record)) {
-      return {
-        acquired: true,
-        lock: {
-          token,
-          lockPath: paths.daemonLockPath,
-          release: () => releaseLockIfOwned(paths.daemonLockPath, token)
-        }
-      };
-    }
-    return {
-      acquired: false,
-      holder: inspection.status === "live" ? inspection.record : undefined
-    };
-  }
-}
-
-export function claimDaemonLock(
-  paths: Pick<DaemonControlPaths, "daemonLockPath" | "daemonConnectionPath" | "daemonSocketPath">,
-  stateRoot: string,
-  options: { bootToken?: string } = {}
-): OwnedDaemonLock {
-  ensurePrivateDaemonDir(dirname(paths.daemonLockPath));
-  const daemonToken = randomUUID();
-  const daemonRecord: DaemonLockRecord = {
-    kind: "daemon",
-    pid: process.pid,
-    startIdentity: ownStartIdentity(),
-    token: daemonToken,
-    stateRoot,
-    socketPath: paths.daemonSocketPath,
-    acquiredAt: new Date().toISOString()
-  };
-
-  if (options.bootToken) {
-    const existing = readDaemonLockRecord(paths.daemonLockPath);
-    if (existing?.kind === "bootstrap" && existing.token === options.bootToken) {
-      const tmpClaim = `${paths.daemonLockPath}.claim.${process.pid}.${randomUUID()}`;
-      writeFileSync(tmpClaim, JSON.stringify(daemonRecord), { encoding: "utf8", mode: 0o600 });
-      try {
-        // Re-verify bootstrap token immediately before replacing.
-        const current = readDaemonLockRecord(paths.daemonLockPath);
-        if (current?.kind === "bootstrap" && current.token === options.bootToken) {
-          renameSync(tmpClaim, paths.daemonLockPath);
-          if (process.platform !== "win32") {
-            try { chmodSync(paths.daemonLockPath, 0o600); } catch {}
-          }
-          return {
-            token: daemonToken,
-            lockPath: paths.daemonLockPath,
-            release: () => releaseLockIfOwned(paths.daemonLockPath, daemonToken)
-          };
-        }
-      } finally {
-        try { rmSync(tmpClaim, { force: true }); } catch {}
-      }
-    }
-  }
-
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    try {
-      createLockExclusive(paths.daemonLockPath, daemonRecord);
-      return {
-        token: daemonToken,
-        lockPath: paths.daemonLockPath,
-        release: () => releaseLockIfOwned(paths.daemonLockPath, daemonToken)
-      };
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      const inspection = inspectLockState(paths);
-      if (inspection.status === "stale" && tryReapStaleLockAndCreate(paths, daemonRecord)) {
-        return {
-          token: daemonToken,
-          lockPath: paths.daemonLockPath,
-          release: () => releaseLockIfOwned(paths.daemonLockPath, daemonToken)
-        };
-      }
-      if (inspection.status === "live") {
-        throw createCodedError("AC_PRECONDITION_FAILED", "runtime-writer-owned", "archctxd lock is owned by another live process");
-      }
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15);
-    }
-  }
-  throw createCodedError("AC_PRECONDITION_FAILED", "runtime-writer-owned", "archctxd lock is owned by another live process");
-}
-
+/**
+ * Runs only while this process holds the daemon lock, so a connection record or socket left at
+ * the published paths belongs to an earlier daemon that is gone. Only a regular file or a socket
+ * is removed; a symlink or a directory stays and fails the start.
+ */
 export function cleanupStaleConnectionAndSocket(
   paths: Pick<DaemonControlPaths, "daemonConnectionPath" | "daemonSocketPath">,
   platform: NodeJS.Platform = process.platform
 ): void {
-  const existing = readDaemonConnectionFile(paths.daemonConnectionPath);
-  if (existing && existing.pid !== process.pid && isConnectionRecordLive(existing) && existing.state !== "Draining") {
-    return;
+  removeStaleFile(paths.daemonConnectionPath, (stat) => stat.isFile());
+  if (platform !== "win32") removeStaleFile(paths.daemonSocketPath, (stat) => stat.isSocket() || stat.isFile());
+}
+
+function removeStaleFile(path: string, removable: (stat: Stats) => boolean): void {
+  let stat: Stats;
+  try {
+    stat = lstatSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
   }
-  try { rmSync(paths.daemonConnectionPath, { force: true }); } catch {}
-  if (platform !== "win32" && existsSync(paths.daemonSocketPath)) {
-    try {
-      const stat = lstatSync(paths.daemonSocketPath);
-      if (stat.isSocket() || stat.isFile() || stat.isSymbolicLink()) {
-        rmSync(paths.daemonSocketPath, { force: true });
-      }
-    } catch {}
+  if (!removable(stat)) {
+    throw createCodedError("AC_PRECONDITION_FAILED", "runtime-writer-owned", `archctxd will not remove ${path}: it is not a file or socket`);
   }
+  rmSync(path, { force: true });
 }

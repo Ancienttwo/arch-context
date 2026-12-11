@@ -131,7 +131,7 @@ export function daemonControlPaths(
   return {
     daemonDir,
     daemonConnectionPath: join(daemonDir, "archctxd.json"),
-    daemonLockPath: join(daemonDir, "archctxd.lock"),
+    daemonLockPath: join(daemonDir, "archctxd.lockdb"),
     daemonLogPath: join(daemonDir, "archctxd.log"),
     daemonSocketPath
   };

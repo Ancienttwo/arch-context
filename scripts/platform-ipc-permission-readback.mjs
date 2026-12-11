@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
@@ -19,7 +20,8 @@ try {
   const doctorDaemonConnectionCreated = existsSync(paths.data.daemonConnectionPath);
   const doctorDaemonLockCreated = existsSync(paths.data.daemonLockPath);
   const initialized = runArchctx("init", "--name", "Platform Readback");
-  const cacheLockPath = `${paths.data.localStorePath}.cache.lock`;
+  const cacheLockPath = `${paths.data.localStorePath}.writer.lockdb`;
+  const cacheLockHeldWhileRunning = osLockHeld(cacheLockPath);
 
   const stateDirMode = posixMode(paths.data.workspaceStateDir);
   const storeMode = posixMode(paths.data.localStorePath);
@@ -28,6 +30,7 @@ try {
   const daemonLockMode = posixMode(paths.data.daemonLockPath);
   const daemonConnectionCreated = existsSync(paths.data.daemonConnectionPath);
   const daemonLockCreated = existsSync(paths.data.daemonLockPath);
+  const daemonLockHeldWhileRunning = osLockHeld(paths.data.daemonLockPath);
 
   const stop = runArchctx("daemon", "stop");
   const stopAgain = runArchctx("daemon", "stop");
@@ -60,9 +63,11 @@ try {
       doctorDaemonLockCreated,
       daemonConnectionCreated,
       daemonLockCreated,
+      daemonLockHeldWhileRunning,
+      cacheLockHeldWhileRunning,
       daemonConnectionRemaining: existsSync(paths.data.daemonConnectionPath),
-      daemonLockRemaining: existsSync(paths.data.daemonLockPath),
-      cacheLockRemaining: existsSync(cacheLockPath),
+      daemonLockHeldAfterStop: osLockHeld(paths.data.daemonLockPath),
+      cacheLockHeldAfterStop: osLockHeld(cacheLockPath),
       cacheSidecarsRemaining: ["-wal", "-shm", "-journal"].filter((suffix) => existsSync(`${paths.data.localStorePath}${suffix}`)),
       stateDirMode,
       storeMode,
@@ -88,8 +93,9 @@ try {
   assert(readback.runtimeState.stateDirExists && readback.runtimeState.localStoreExists, "runtime cache directory and SQLite store must exist");
   assert(!readback.runtimeState.doctorDaemonConnectionCreated && !readback.runtimeState.doctorDaemonLockCreated, "doctor must never create daemon control files");
   assert(readback.runtimeState.daemonConnectionCreated && readback.runtimeState.daemonLockCreated, "init must start singleton archctxd and write daemon control files");
-  assert(!readback.runtimeState.daemonConnectionRemaining && !readback.runtimeState.daemonLockRemaining, "singleton daemon control files must be released after graceful exit");
-  assert(!readback.runtimeState.cacheLockRemaining, "SQLite cache writer lock must be released after singleton daemon exit");
+  assert(readback.runtimeState.daemonLockHeldWhileRunning && readback.runtimeState.cacheLockHeldWhileRunning, "the running daemon must hold its OS lock and the cache writer lock");
+  assert(!readback.runtimeState.daemonConnectionRemaining && !readback.runtimeState.daemonLockHeldAfterStop, "singleton daemon must remove its connection file and release its OS lock after graceful exit");
+  assert(!readback.runtimeState.cacheLockHeldAfterStop, "SQLite cache writer lock must be released after singleton daemon exit");
   assert(readback.runtimeState.cacheSidecarsRemaining.length === 0, `SQLite cache must leave no sidecars after daemon stop, found ${readback.runtimeState.cacheSidecarsRemaining.join(", ")}`);
   assert(readback.lifecycle.stopOutcome === "stopped" && readback.lifecycle.repeatedStopOutcome === "not-running", "archctx daemon stop must stop the daemon once and then report not-running");
   assert(readback.lifecycle.doctorOk && readback.lifecycle.initOk, "singleton-daemon doctor/init readback failed");
@@ -105,6 +111,21 @@ try {
   runArchctx("daemon", "stop", { allowFailure: true });
   rmSync(root, { recursive: true, force: true });
   rmSync(stateRoot, { recursive: true, force: true });
+}
+
+/** An archctx OS lock is held while a read of its lock database reports SQLITE_BUSY. */
+function osLockHeld(lockPath) {
+  if (!existsSync(lockPath)) return false;
+  const db = new DatabaseSync(lockPath, { readOnly: true });
+  try {
+    db.exec("PRAGMA busy_timeout = 0; SELECT count(*) FROM sqlite_master;");
+    return false;
+  } catch (error) {
+    if (/database is locked/.test(String(error?.message))) return true;
+    throw error;
+  } finally {
+    db.close();
+  }
 }
 
 function gitInit() {

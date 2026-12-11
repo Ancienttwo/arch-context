@@ -2,10 +2,11 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { execFileSync, spawn } from "node:child_process";
 import { type RmDirOptions, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync as nodeRmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ARCHCONTEXT_NODE_RANGE, stableYaml, type Json } from "@archcontext/contracts";
-import { inspectSingletonDaemonStatus, isProcessAlive, shutdownSingletonHost } from "@archcontext/local-runtime/host";
+import { inspectSingletonDaemonStatus, isDaemonLockHeld, shutdownSingletonHost } from "@archcontext/local-runtime/host";
+import { isLocalStoreWriterOwned } from "@archcontext/local-runtime/local-store-sqlite";
 import { daemonControlPaths } from "@archcontext/local-runtime/runtime-state-paths";
 import { selectDarwinSqliteLibrary } from "../bin/bun-darwin-sqlite";
 
@@ -290,7 +291,9 @@ describe("bundled bin/archctx.mjs (#297)", () => {
           reasonCode: "local-store-unproven-file"
         });
         expect(readFileSync(blockedDbPath)).toEqual(bytesBefore);
-        expect(readdirSync(dirname(blockedDbPath)).sort()).toEqual(dirBefore);
+        // The writer lock comes first, so its lock file is the one file the refused open may add.
+        const lockName = `${basename(blockedDbPath)}.writer.lockdb`;
+        expect(readdirSync(dirname(blockedDbPath)).filter((name) => name !== lockName).sort()).toEqual(dirBefore.filter((name) => name !== lockName));
       }
     } finally {
       await shutdownSingletonHost(stateDir).catch(() => undefined);
@@ -332,15 +335,16 @@ describe("archctx daemon stop (#699)", () => {
       const daemonB = inspectSingletonDaemonStatus(rootB);
       expect(daemonA.running && daemonB.running).toBe(true);
       expect(stores[0]).not.toBe(stores[1]);
-      for (const store of stores) expect(existsSync(`${store}.cache.lock`)).toBe(true);
+      for (const store of stores) expect(isLocalStoreWriterOwned(store)).toBe(true);
 
       const stopped = await runBundle(linked, ["daemon", "stop", "--json"], { env: envA });
       expect(stopped).toMatchObject({ ok: true, requestId: "daemon.stop", data: { stateRoot: rootA, outcome: "stopped", pid: daemonA.pid } });
       expect(inspectSingletonDaemonStatus(rootA).running).toBe(false);
-      expect(isProcessAlive(daemonA.pid!)).toBe(false);
+      expect(isDaemonLockHeld(daemonControlPaths(rootA))).toBe(false);
       for (const store of stores) {
         expect(existsSync(store)).toBe(true);
-        for (const leftover of ["-wal", "-shm", "-journal", ".cache.lock"]) expect(existsSync(`${store}${leftover}`)).toBe(false);
+        expect(isLocalStoreWriterOwned(store)).toBe(false);
+        for (const leftover of ["-wal", "-shm", "-journal"]) expect(existsSync(`${store}${leftover}`)).toBe(false);
       }
 
       // Root B keeps its daemon and still answers.
@@ -381,9 +385,9 @@ describe("archctx daemon stop (#699)", () => {
 
       expect((await runBundle(repo, ["status", "--json"], { env: { ...env, ARCHCONTEXT_LOCAL_STORE_PATH: override } })).ok).toBe(true);
       const daemon = inspectSingletonDaemonStatus(stateRoot);
-      expect(existsSync(`${override}.cache.lock`)).toBe(true);
+      expect(isLocalStoreWriterOwned(override)).toBe(true);
       // A residual beside the override store that the daemon's clean close does not remove.
-      const residual = `${override}.cache.lock.reap`;
+      const residual = `${override}-journal`;
       writeFileSync(residual, "residual", "utf8");
 
       const stopped = await runBundle(repo, ["daemon", "stop", "--json"], { env, allowFailure: true, expectExitCode: 1 });
@@ -392,7 +396,7 @@ describe("archctx daemon stop (#699)", () => {
         requestId: "daemon.stop",
         error: { reasonCode: "daemon-stop-unclean", details: { pid: daemon.pid, leftovers: [residual], leftoverCount: 1 } }
       });
-      expect(isProcessAlive(daemon.pid!)).toBe(false);
+      expect(isDaemonLockHeld(daemonControlPaths(stateRoot))).toBe(false);
       expect(readFileSync(residual, "utf8")).toBe("residual");
     } finally {
       await shutdownSingletonHost(stateRoot).catch(() => undefined);

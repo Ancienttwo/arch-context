@@ -57,7 +57,7 @@ test("all registered producer reasons survive selected CLI adapters", async () =
       modelValidationDiagnostics: [{ path: "docs/adr/ADR-0001-x.md", code: "schema-version-missing" }],
       stateMachineIssues: [".archcontext/model/state-machines/order.yaml: regions[0].initial: state-machine-initial-unknown"],
       localPath: "/state/repositories/r/workspaces/w/local-cache-v2.sqlite.cache.lock",
-      localPaths: ["/state/daemon/archctxd.lock", "/state/repositories/r/workspaces/w/local-cache-v2.sqlite-wal"]
+      localPaths: ["/state/daemon/archctxd.json", "/state/repositories/r/workspaces/w/local-cache-v2.sqlite-wal"]
     };
     // Dedicated recovery shapes are authorities, not ordinary summary facts.
     const recoveryIds = { requestId: "request.fixture", lookupKey: "sha256:" + "a".repeat(64), applyId: "sha256:" + "b".repeat(64), written: false };
@@ -277,7 +277,7 @@ test("daemon-stop-unclean is constructible when a leftover path exceeds the 1,02
   const { daemonStopUncleanFailure } = await import("../src/commands/hooks-ops");
   const longPath = `/state/${"d".repeat(1_114)}/store.sqlite-wal`;
   expect(Buffer.byteLength(longPath)).toBe(1_138);
-  const leftovers = ["/state/daemon/archctxd.lock", longPath, "/state/repositories/r/worktrees/w/local-cache-v2.sqlite-shm"];
+  const leftovers = ["/state/daemon/archctxd.json", longPath, "/state/repositories/r/worktrees/w/local-cache-v2.sqlite-shm"];
   const envelope = toEnvelope("daemon.stop", daemonStopUncleanFailure(4242, leftovers), "cli") as any;
   expect(envelope).toMatchObject({
     ok: false,

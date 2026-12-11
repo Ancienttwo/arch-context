@@ -34,19 +34,9 @@ import {
   localCacheStorePaths,
   runtimeStatePaths
 } from "../../storage/runtime-state-paths/src/index";
-import {
-  cleanupStaleConnectionAndSocket,
-  ensurePrivateDaemonDir,
-  isConnectionRecordLive,
-  readDaemonConnectionFile,
-  readDaemonLockRecord,
-  tryAcquireBootstrapLock,
-  type OwnedDaemonLock
-} from "./lock";
+import { ensurePrivateDaemonDir, isDaemonLockHeld, readDaemonConnectionFile } from "./lock";
 import { localStoreResidualFiles } from "../../storage/local-store-sqlite/src/index";
-import { isProcessAlive } from "../../storage/local-store-sqlite/src/process-identity";
 import {
-  ARCHCONTEXT_DAEMON_BOOT_TOKEN_ENV,
   ARCHCONTEXT_DAEMON_HOST_ENV,
   ARCHCONTEXT_DAEMON_IDLE_TIMEOUT_ENV,
   ARCHCONTEXT_DAEMON_MAX_OPEN_REPOS_ENV,
@@ -505,87 +495,36 @@ export class HostClient {
     return this.connectPromise;
   }
 
+  /**
+   * The daemon of a state root runs exactly while a process holds its OS lock, and only that
+   * process writes the connection record. A client attaches to a record whose socket answers;
+   * while the lock is free it starts a daemon, and a daemon that loses the lock to another exits.
+   */
   private async connectOrSpawnInternal(): Promise<{ conn: SocketRpcConnection; ping: HostPingResult }> {
     const paths = daemonControlPaths(this.stateRoot);
     const deadline = Date.now() + this.connectTimeoutMs;
-
-    // Fast path: live connection file and connectable socket.
-    const fastMeta = readDaemonConnectionFile(paths.daemonConnectionPath);
-    if (fastMeta && isProcessAlive(fastMeta.pid) && fastMeta.state !== "Draining") {
-      const res = await this.attachDaemon(paths, fastMeta, deadline);
-      if (res) return res;
-    }
-
-    let bootstrapLock: OwnedDaemonLock | undefined;
     let spawnedExitError: string | undefined;
+    let spawned = false;
 
     while (Date.now() < deadline) {
-      const existing = readDaemonConnectionFile(paths.daemonConnectionPath);
-      if (existing && isProcessAlive(existing.pid) && existing.state !== "Draining") {
-        let res: { conn: SocketRpcConnection; ping: HostPingResult } | undefined;
-        try {
-          res = await this.attachDaemon(paths, existing, deadline);
-        } catch (error) {
-          bootstrapLock?.release();
-          throw error;
-        }
-        if (res) {
-          bootstrapLock?.release();
-          return res;
-        }
+      const meta = readDaemonConnectionFile(paths.daemonConnectionPath);
+      if (meta && meta.state !== "Draining") {
+        const res = await this.attachDaemon(paths, meta, deadline);
+        if (res) return res;
       }
-
-      if (!bootstrapLock) {
-        const acquired = tryAcquireBootstrapLock(paths, this.stateRoot);
-        if (acquired.acquired) {
-          const ownedLock = acquired.lock;
-          bootstrapLock = ownedLock;
-          // Double-check under lock before spawning.
-          const raceMeta = readDaemonConnectionFile(paths.daemonConnectionPath);
-          if (raceMeta && isProcessAlive(raceMeta.pid) && raceMeta.state !== "Draining") {
-            let res: { conn: SocketRpcConnection; ping: HostPingResult } | undefined;
-            try {
-              res = await this.attachDaemon(paths, raceMeta, deadline);
-            } catch (error) {
-              ownedLock.release();
-              throw error;
-            }
-            if (res) {
-              ownedLock.release();
-              bootstrapLock = undefined;
-              return res;
-            }
-            // Stale or dead socket; clean up while holding bootstrap lock.
-          }
-          cleanupStaleConnectionAndSocket(paths);
-          spawnedExitError = undefined;
-          const spawnError = this.spawnDaemonChild(paths, ownedLock.token, (reason) => {
-            spawnedExitError = reason;
-          });
-          if (spawnError) {
-            ownedLock.release();
-            bootstrapLock = undefined;
-            throw spawnError;
-          }
-        }
-      }
-
-      if (spawnedExitError !== undefined) {
-        bootstrapLock?.release();
-        bootstrapLock = undefined;
-        // Another daemon may have won the race if exit was runtime-writer-owned; verify once.
-        const fallbackMeta = readDaemonConnectionFile(paths.daemonConnectionPath);
-        if (fallbackMeta && isProcessAlive(fallbackMeta.pid) && fallbackMeta.state !== "Draining") {
-          const res = await this.attachDaemon(paths, fallbackMeta, Math.min(deadline, Date.now() + 1_000));
-          if (res) return res;
-        }
+      const held = isDaemonLockHeld(paths);
+      if (!held && spawnedExitError !== undefined) {
         throw new Error(`Singleton archctxd host failed during startup: ${spawnedExitError}`);
       }
-
+      if (!held && !spawned) {
+        spawned = true;
+        const spawnError = this.spawnDaemonChild(paths, (reason) => {
+          spawnedExitError = reason;
+        });
+        if (spawnError) throw spawnError;
+      }
       await sleepMs(POLL_INTERVAL_MS);
     }
-
-    bootstrapLock?.release();
     throw runtimeNotRunning();
   }
 
@@ -631,13 +570,12 @@ export class HostClient {
     } finally {
       res.conn.close();
     }
-    await waitForDaemonLockRelease(paths, meta, deadline);
+    await waitForDaemonLockRelease(paths, deadline);
     return undefined;
   }
 
   private spawnDaemonChild(
     paths: ReturnType<typeof daemonControlPaths>,
-    bootToken: string,
     onEarlyExit: (reason: string) => void
   ): Error | undefined {
     ensurePrivateDaemonDir(paths.daemonDir);
@@ -648,7 +586,6 @@ export class HostClient {
       ...this.env,
       ...spec.extraEnv,
       [ARCHCONTEXT_STATE_DIR_ENV]: this.stateRoot,
-      [ARCHCONTEXT_DAEMON_BOOT_TOKEN_ENV]: bootToken,
       ...(this.idleTimeoutMs !== undefined ? { [ARCHCONTEXT_DAEMON_IDLE_TIMEOUT_ENV]: String(this.idleTimeoutMs) } : {}),
       ...(this.maxOpenRepos !== undefined ? { [ARCHCONTEXT_DAEMON_MAX_OPEN_REPOS_ENV]: String(this.maxOpenRepos) } : {})
     };
@@ -682,16 +619,13 @@ export class HostClient {
   }
 }
 
-async function waitForDaemonLockRelease(
-  paths: ReturnType<typeof daemonControlPaths>,
-  daemon: Pick<DaemonConnectionMetadata, "pid" | "startIdentity">,
-  deadline: number
-): Promise<void> {
-  while (Date.now() < deadline) {
-    const holder = readDaemonLockRecord(paths.daemonLockPath);
-    if (holder?.pid !== daemon.pid || holder.startIdentity !== daemon.startIdentity || !isConnectionRecordLive(daemon)) return;
+/** Waits until no process holds the daemon lock; returns whether it was released by the deadline. */
+async function waitForDaemonLockRelease(paths: ReturnType<typeof daemonControlPaths>, deadline: number): Promise<boolean> {
+  while (isDaemonLockHeld(paths)) {
+    if (Date.now() >= deadline) return false;
     await sleepMs(POLL_INTERVAL_MS);
   }
+  return true;
 }
 
 function readLogTail(logPath: string): string {
@@ -910,62 +844,51 @@ export async function connectSingletonHostRuntimeClient(
 
 /**
  * How a stop of one state root ended. `stopped`: the daemon drained, closed its stores and released
- * the state root, and no cache store file of an unclean close remains. `unclean`: the daemon is
- * gone, but files of an unclean exit remain (`leftovers`); the stop removes none of them.
- * `timeout`: it still held the state root at the deadline. `not-running`: no live daemon held the
- * state root, and nothing was started.
+ * its OS lock, and no file of an unclean close remains. `unclean`: the lock is free, but files of an
+ * unclean exit remain (`leftovers`); the stop removes none of them. `timeout`: a process still held
+ * the lock at the deadline. `not-running`: no process held the lock, and nothing was started.
+ * `pid` comes from the daemon's connection record, which a daemon that is still starting has not
+ * written yet.
  */
 export type SingletonHostStopResult =
   | { outcome: "not-running" }
-  | { outcome: "stopped" | "timeout"; pid: number }
-  | { outcome: "unclean"; pid: number; leftovers: string[] };
+  | { outcome: "stopped" | "timeout"; pid?: number }
+  | { outcome: "unclean"; pid?: number; leftovers: string[] };
 
 /** The host drain bound plus time to close stores, release the lock and exit. */
 const DEFAULT_HOST_STOP_TIMEOUT_MS = DEFAULT_HOST_DRAIN_TIMEOUT_MS + 5_000;
-const HOST_EXIT_GRACE_MS = 3_000;
 
-function daemonHoldsLock(
-  paths: ReturnType<typeof daemonControlPaths>,
-  daemon: Pick<DaemonConnectionMetadata, "pid" | "startIdentity">
-): boolean {
-  const holder = readDaemonLockRecord(paths.daemonLockPath);
-  return holder?.pid === daemon.pid && holder.startIdentity === daemon.startIdentity && isConnectionRecordLive(daemon);
-}
-
-/** Sends host.shutdown to the daemon of `stateRoot` and waits until it releases the state root. */
+/**
+ * Sends host.shutdown to the daemon of `stateRoot` and waits until its OS lock is free. The daemon
+ * answers after its drain, with every store it opened; a daemon that is already draining or still
+ * starting gives no list, and the check covers the workspace stores under the state root.
+ */
 async function stopStateRootDaemon(stateRoot: string, timeoutMs: number): Promise<SingletonHostStopResult> {
   const paths = daemonControlPaths(stateRoot);
+  if (!isDaemonLockHeld(paths)) return { outcome: "not-running" };
+  const deadline = Date.now() + timeoutMs;
   const meta = readDaemonConnectionFile(paths.daemonConnectionPath);
-  let daemon: Pick<DaemonConnectionMetadata, "pid" | "startIdentity"> | undefined;
-  // The stores the daemon opened, as its shutdown reply lists them.
   let openedStores: string[] = [];
-  if (meta && isConnectionRecordLive(meta)) {
-    daemon = meta;
+  if (meta && meta.state !== "Draining") {
+    let conn: SocketRpcConnection | undefined;
     try {
-      const { conn } = await openAndPingSocket(meta, 2_000);
+      conn = (await openAndPingSocket(meta, 2_000)).conn;
+    } catch {
+      // The record names a socket that no longer answers: the holder is draining or starting.
+    }
+    if (conn) {
       try {
-        openedStores = shutdownReplyStores(await conn.call({ method: "host.shutdown" }, 2_000));
+        openedStores = shutdownReplyStores(await conn.call({ method: "host.shutdown" }, Math.max(1, deadline - Date.now())));
       } finally {
         conn.close();
       }
-    } catch {
-      // The host may close the socket as it starts to drain, or be draining already.
     }
-  } else {
-    // A draining daemon removes its connection file first but holds the lock until its stores close.
-    const lock = readDaemonLockRecord(paths.daemonLockPath);
-    if (lock?.kind === "daemon" && isConnectionRecordLive(lock)) daemon = lock;
   }
-  if (!daemon) return { outcome: "not-running" };
-  const deadline = Date.now() + timeoutMs;
-  await waitForDaemonLockRelease(paths, daemon, deadline);
-  if (daemonHoldsLock(paths, daemon)) return { outcome: "timeout", pid: daemon.pid };
-  const exitDeadline = Math.min(deadline, Date.now() + HOST_EXIT_GRACE_MS);
-  while (Date.now() < exitDeadline && isConnectionRecordLive(daemon)) {
-    await sleepMs(10);
-  }
-  const leftovers = uncleanStopLeftovers(paths, daemon, stateRoot, openedStores);
-  return leftovers.length > 0 ? { outcome: "unclean", pid: daemon.pid, leftovers } : { outcome: "stopped", pid: daemon.pid };
+  const pid = meta?.pid;
+  if (!(await waitForDaemonLockRelease(paths, deadline))) return { outcome: "timeout", ...(pid === undefined ? {} : { pid }) };
+  const leftovers = uncleanStopLeftovers(paths, stateRoot, openedStores);
+  if (leftovers.length > 0) return { outcome: "unclean", ...(pid === undefined ? {} : { pid }), leftovers };
+  return { outcome: "stopped", ...(pid === undefined ? {} : { pid }) };
 }
 
 /** The absolute store paths of a `host.shutdown` reply; a reply without a valid list names none. */
@@ -976,21 +899,17 @@ function shutdownReplyStores(reply: unknown): string[] {
 }
 
 /**
- * Files that prove the stopped daemon did not finish its graceful path: its own lock or connection
- * record, which the graceful path removes, and residual files of the cache stores it opened (its
- * shutdown reply) or that live in the state root.
+ * Files that prove a daemon did not finish its graceful path, once no process holds the lock: a
+ * connection record, which the graceful path removes, and residual sidecars of the cache stores the
+ * daemon opened (its shutdown reply) or that live under the state root.
  */
 function uncleanStopLeftovers(
   paths: ReturnType<typeof daemonControlPaths>,
-  daemon: Pick<DaemonConnectionMetadata, "pid" | "startIdentity">,
   stateRoot: string,
   openedStores: readonly string[]
 ): string[] {
   const leftovers: string[] = [];
-  const lock = readDaemonLockRecord(paths.daemonLockPath);
-  if (lock?.pid === daemon.pid && lock.startIdentity === daemon.startIdentity) leftovers.push(paths.daemonLockPath);
-  const connection = readDaemonConnectionFile(paths.daemonConnectionPath);
-  if (connection?.pid === daemon.pid && connection.startIdentity === daemon.startIdentity) leftovers.push(paths.daemonConnectionPath);
+  if (readDaemonConnectionFile(paths.daemonConnectionPath)) leftovers.push(paths.daemonConnectionPath);
   const stores = new Set([...localCacheStorePaths(stateRoot), ...openedStores]);
   for (const storePath of [...stores].sort()) leftovers.push(...localStoreResidualFiles(storePath));
   return leftovers;
@@ -1016,7 +935,7 @@ export function inspectSingletonDaemonStatus(
     : defaultArchContextStateRoot(stateRootOrEnv ?? process.env).path;
   const paths = daemonControlPaths(stateRoot);
   const meta = readDaemonConnectionFile(paths.daemonConnectionPath);
-  if (!meta || !isConnectionRecordLive(meta)) {
+  if (!meta || !isDaemonLockHeld(paths)) {
     return { running: false, socketPath: paths.daemonSocketPath };
   }
   return {

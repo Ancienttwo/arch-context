@@ -19,7 +19,7 @@ import { inspectBuiltinRepositoryCodeFacts, retiredCodeFactsProviderWarnings } f
 import { localEgressStatus } from "@archcontext/local-runtime/egress";
 import { localEgressAdmission, withLocalEgress } from "@archcontext/local-runtime/egress-admission";
 import { findRepositoryRoot, readHeadSha } from "@archcontext/local-runtime/git-adapter";
-import { defaultArchContextStateRoot, defaultLocalStorePath, localStoreWriterOwnershipPath, runtimeStatePaths } from "@archcontext/local-runtime/local-store-sqlite";
+import { defaultArchContextStateRoot, defaultLocalStorePath, isLocalStoreWriterOwned, localStoreWriterOwnershipPath, runtimeStatePaths } from "@archcontext/local-runtime/local-store-sqlite";
 import { projectionWriterStrayToken, readAgentHost, readFlag, readRepeatedFlag } from "../cli-flags";
 import type { AgentHost } from "../cli-types";
 import { diagnostics } from "../local-hardening";
@@ -342,7 +342,7 @@ export async function runDaemonCommand(args: string[]): Promise<JsonEnvelope | F
   const stateRoot = defaultArchContextStateRoot(process.env).path;
   const result = await shutdownSingletonHost({ stateRoot });
   if (result.outcome === "timeout") {
-    return toEnvelope("daemon.stop", new FailureError("AC_RUNTIME_UNAVAILABLE", "daemon-stop-timeout", { pid: result.pid }), "cli");
+    return toEnvelope("daemon.stop", new FailureError("AC_RUNTIME_UNAVAILABLE", "daemon-stop-timeout", result.pid === undefined ? {} : { pid: result.pid }), "cli");
   }
   if (result.outcome === "unclean") return toEnvelope("daemon.stop", daemonStopUncleanFailure(result.pid, result.leftovers), "cli");
   return okEnvelope("daemon.stop", { stateRoot, ...result });
@@ -353,7 +353,7 @@ export async function runDaemonCommand(args: string[]): Promise<JsonEnvelope | F
  * accepts (absolute, at most 1,024 UTF-8 bytes, one line) and that fit its budget; `leftoverCount`
  * counts every leftover, so a path left out still counts.
  */
-export function daemonStopUncleanFailure(pid: number, leftovers: readonly string[]): FailureError {
+export function daemonStopUncleanFailure(pid: number | undefined, leftovers: readonly string[]): FailureError {
   const named: string[] = [];
   let bytes = 0;
   for (const path of leftovers) {
@@ -364,14 +364,14 @@ export function daemonStopUncleanFailure(pid: number, leftovers: readonly string
     bytes += size;
     named.push(path);
   }
-  return new FailureError("AC_PRECONDITION_FAILED", "daemon-stop-unclean", { pid, leftovers: named, leftoverCount: leftovers.length });
+  return new FailureError("AC_PRECONDITION_FAILED", "daemon-stop-unclean", { ...(pid === undefined ? {} : { pid }), leftovers: named, leftoverCount: leftovers.length });
 }
 
 function doctorSqlite(cwd: string) {
   const paths = runtimeStatePaths(cwd);
   const path = paths.localStorePath;
   const writerLockPath = localStoreWriterOwnershipPath(path);
-  return { path, exists: existsSync(path), writerLockPath, writerLocked: existsSync(writerLockPath), migrations: productVersionManifest().runtime.sqliteMigrations };
+  return { path, exists: existsSync(path), writerLockPath, writerLocked: isLocalStoreWriterOwned(path), migrations: productVersionManifest().runtime.sqliteMigrations };
 }
 
 function doctorPermissions(cwd: string) {

@@ -17,7 +17,7 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
-import { acquireAdvisoryWriterLock, ensurePrivateDir } from "../../../storage/local-store-sqlite/src/writer-lock";
+import { acquireOsLock, ensurePrivateDir } from "../../../storage/local-store-sqlite/src/os-lock";
 import { runtimeStatePaths } from "../../../storage/runtime-state-paths/src/index";
 
 const runtimeRequire = createRequire(import.meta.url);
@@ -27,8 +27,8 @@ export const ARCHCONTEXT_CODE_FACTS_APPLICATION_ID = 0x41434346; // "ACCF"
 export const CODE_FACTS_STORE_SCHEMA_VERSION = 100;
 export const DEFAULT_BLOB_RETENTION_MS = 30 * 24 * 60 * 60 * 1_000;
 
-const LOCK_ATTEMPTS = 25;
-const LOCK_RETRY_MS = 20;
+/** A code-facts writer waits this long for the writer before it, as the earlier retry loop did. */
+const LOCK_WAIT_MS = 1_000;
 const SQL_IN_CHUNK_SIZE = 150;
 const SQLITE_HEADER_MAGIC = Buffer.from("SQLite format 3\0", "utf8");
 
@@ -251,18 +251,16 @@ export function defaultCodeFactsStorePath(
   return join(runtimeStatePaths(root, env).repositoryStateDir, "code-facts.sqlite");
 }
 
+/** The OS lock database of the code-facts writer. It is never deleted, so every writer locks the same file. */
 export function codeFactsWriterLockPath(databasePath: string): string {
-  return `${databasePath}.write.lock`;
+  return `${databasePath}.writer.lockdb`;
 }
 
-/** Acquires an exclusive advisory writer lock via `wx` with bounded stale-holder cleanup. */
+/** Takes the exclusive OS writer lock, or fails with `runtime-writer-owned` while another writer keeps it. */
 export function acquireCodeFactsWriterLock(databasePath: string): CodeFactsWriterLock {
-  return acquireAdvisoryWriterLock({
-    lockPath: codeFactsWriterLockPath(databasePath),
-    databasePath,
-    maxAttempts: LOCK_ATTEMPTS,
-    retryMs: LOCK_RETRY_MS
-  });
+  const lock = acquireOsLock(codeFactsWriterLockPath(databasePath), { waitMs: LOCK_WAIT_MS });
+  if (!lock) throw new FailureError("AC_PRECONDITION_FAILED", "runtime-writer-owned");
+  return lock;
 }
 
 function inspectDatabaseFileHeader(

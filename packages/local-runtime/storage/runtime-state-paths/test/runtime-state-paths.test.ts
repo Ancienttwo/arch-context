@@ -22,7 +22,7 @@ test("runtime state paths use an OS/user-data root with singleton daemon paths a
       expect(paths.localStorePath).toBe(join(paths.workspaceStateDir, "local-cache-v2.sqlite"));
       expect(paths.daemonDir).toBe(join(paths.stateRoot, "daemon"));
       expect(paths.daemonConnectionPath).toBe(join(paths.stateRoot, "daemon", "archctxd.json"));
-      expect(paths.daemonLockPath).toBe(join(paths.stateRoot, "daemon", "archctxd.lock"));
+      expect(paths.daemonLockPath).toBe(join(paths.stateRoot, "daemon", "archctxd.lockdb"));
       expect(paths.daemonLogPath).toBe(join(paths.stateRoot, "daemon", "archctxd.log"));
       if (process.platform === "win32") {
         expect(paths.daemonSocketPath).toMatch(/^\\\\\.\\pipe\\archctxd-[0-9a-f]{16}$/);

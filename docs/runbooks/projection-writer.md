@@ -180,7 +180,7 @@ with `AC_POLICY_VIOLATION` before the first fetch. `publish-status` and `verify-
   This run stops before publication. Process exit releases OS ownership automatically.
 - A missing owner record while the OS lock is held returns a failure rather than an
   invented holder PID. Check the running writer before retrying.
-- Never remove `lock.coordination.writer.lock` while any writer runs. Stop all writer
+- Never remove `lock.coordination.writer.lockdb` while any writer runs. Stop all writer
   loops and schedules before resetting the writer directory.
 - `projection-writer-state-invalid` or a worktree you no longer trust: stop all writer
   processes first. Then stop the daemon that serves the owned worktree

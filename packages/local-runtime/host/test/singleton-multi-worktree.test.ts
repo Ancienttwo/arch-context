@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -11,14 +11,14 @@ import {
   HostClient,
   SingletonHostServer,
   connectSingletonHostClient,
-  isProcessAlive,
-  processStartIdentity,
+  isDaemonLockHeld,
   readDaemonConnectionFile,
   resolveHostRequestScope,
   shutdownSingletonHost,
   type HostStatusSnapshot
 } from "../src/index";
 import { compareProductVersions } from "../src/client";
+import { acquireOsLock } from "../../storage/local-store-sqlite/src/os-lock";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../../..");
 const CLI_ENTRY = join(REPO_ROOT, "packages/surfaces/cli/src/main.ts");
@@ -131,6 +131,7 @@ function runCliSubprocess(cwd: string, stateRoot: string, args: string[]): Promi
 async function startForeignDaemon(stateRoot: string, productVersion: string | undefined, drainMs = 0) {
   const control = daemonControlPaths(stateRoot);
   mkdirSync(control.daemonDir, { recursive: true, mode: 0o700 });
+  const lock = acquireOsLock(control.daemonLockPath)!;
   const token = "foreign-daemon-token";
   const methods: string[] = [];
   let lockReleasedAt: number | undefined;
@@ -151,7 +152,7 @@ async function startForeignDaemon(stateRoot: string, productVersion: string | un
           setTimeout(() => {
             server.close();
             rmSync(control.daemonSocketPath, { force: true });
-            rmSync(control.daemonLockPath, { force: true });
+            lock.release();
             lockReleasedAt = Date.now();
           }, drainMs);
         }
@@ -159,16 +160,6 @@ async function startForeignDaemon(stateRoot: string, productVersion: string | un
     });
   });
   await new Promise<void>((resolveListen) => server.listen(control.daemonSocketPath, resolveListen));
-  const startIdentity = processStartIdentity(process.pid);
-  writeFileSync(control.daemonLockPath, JSON.stringify({
-    kind: "daemon",
-    pid: process.pid,
-    startIdentity,
-    token,
-    stateRoot,
-    socketPath: control.daemonSocketPath,
-    acquiredAt: new Date().toISOString()
-  }));
   writeFileSync(control.daemonConnectionPath, JSON.stringify({
     schemaVersion: "archcontext.daemon-connection/v1",
     pid: process.pid,
@@ -177,7 +168,6 @@ async function startForeignDaemon(stateRoot: string, productVersion: string | un
     startedAt: new Date().toISOString(),
     state: "Ready",
     protocolVersion: 1,
-    startIdentity,
     token,
     idleTimeoutMs: 900_000,
     maxOpenRepos: 16
@@ -186,7 +176,7 @@ async function startForeignDaemon(stateRoot: string, productVersion: string | un
     control,
     methods,
     lockReleasedAt: () => lockReleasedAt,
-    close: () => new Promise<void>((resolveClose) => server.close(() => resolveClose()))
+    close: () => new Promise<void>((resolveClose) => server.close(() => resolveClose())).finally(() => lock.release())
   };
 }
 
@@ -408,22 +398,16 @@ describe("machine-wide singleton archctxd host & shared pools", () => {
     git(repo, "add", "-A");
     git(repo, "commit", "-qm", "life");
 
-    // 1. Seed stale dead-PID control files + stale POSIX socket file and verify transparent recovery.
+    // 1. Seed the files of a daemon that died (a free lock, its connection record and socket file)
+    // and a lock file of the earlier JSON format, and verify transparent recovery.
     const control = daemonControlPaths(stateRoot);
     mkdirSync(control.daemonDir, { recursive: true });
-    writeFileSync(control.daemonLockPath, JSON.stringify({
-      kind: "daemon",
-      pid: 999_991,
-      startIdentity: "ps:stale",
-      token: "stale-lock-token",
-      stateRoot,
-      socketPath: control.daemonSocketPath,
-      acquiredAt: "2026-01-01T00:00:00.000Z"
-    }));
+    acquireOsLock(control.daemonLockPath)!.release();
+    const legacyLock = join(control.daemonDir, "archctxd.lock");
+    writeFileSync(legacyLock, JSON.stringify({ kind: "daemon", pid: process.pid, token: "legacy" }));
     writeFileSync(control.daemonConnectionPath, JSON.stringify({
       schemaVersion: "archcontext.daemon-connection/v1",
       pid: 999_991,
-      startIdentity: "ps:stale",
       socketPath: control.daemonSocketPath,
       stateRoot,
       startedAt: "2026-01-01T00:00:00.000Z",
@@ -450,33 +434,21 @@ describe("machine-wide singleton archctxd host & shared pools", () => {
     expect(coldPingElapsedMs).toBeLessThan(2_000);
     spawnedClient.close();
 
-    // 2. Verify idle graceful exit cleans up control files and exits process after idleTimeoutMs.
+    // 2. Verify idle graceful exit removes the connection record and releases the lock after idleTimeoutMs.
     const exitDeadline = Date.now() + 5_000;
-    while (Date.now() < exitDeadline && (isProcessAlive(spawnedPid) || existsSync(control.daemonConnectionPath))) {
+    while (Date.now() < exitDeadline && (isDaemonLockHeld(control) || existsSync(control.daemonConnectionPath))) {
       await new Promise((r) => setTimeout(r, 25));
     }
-    expect(isProcessAlive(spawnedPid)).toBe(false);
+    expect(isDaemonLockHeld(control)).toBe(false);
     expect(existsSync(control.daemonConnectionPath)).toBe(false);
-    expect(existsSync(control.daemonLockPath)).toBe(false);
     expect(readDaemonConnectionFile(control.daemonConnectionPath)).toBeUndefined();
+    expect(readFileSync(legacyLock, "utf8")).toContain("legacy");
 
-    // 2b. A live PID that the OS reused for another process (crash + reboot) is still a stale owner.
+    // 2b. A connection record that names a live, unrelated process proves nothing while the lock is free.
     const reusedPid = process.ppid;
-    expect(isProcessAlive(reusedPid)).toBe(true);
-    expect(processStartIdentity(reusedPid)).not.toBe("ps:archctxd-before-reboot");
-    writeFileSync(control.daemonLockPath, JSON.stringify({
-      kind: "daemon",
-      pid: reusedPid,
-      startIdentity: "ps:archctxd-before-reboot",
-      token: "reused-pid-lock-token",
-      stateRoot,
-      socketPath: control.daemonSocketPath,
-      acquiredAt: "2026-01-01T00:00:00.000Z"
-    }));
     writeFileSync(control.daemonConnectionPath, JSON.stringify({
       schemaVersion: "archcontext.daemon-connection/v1",
       pid: reusedPid,
-      startIdentity: "ps:archctxd-before-reboot",
       socketPath: control.daemonSocketPath,
       stateRoot,
       startedAt: "2026-01-01T00:00:00.000Z",
@@ -498,8 +470,7 @@ describe("machine-wide singleton archctxd host & shared pools", () => {
     expect(recoveredPid).not.toBe(reusedPid);
     expect(readDaemonConnectionFile(control.daemonConnectionPath)?.pid).toBe(recoveredPid);
     expect(await recoveredClient.shutdown()).toEqual({ outcome: "stopped", pid: recoveredPid });
-    expect(isProcessAlive(recoveredPid)).toBe(false);
-    expect(existsSync(control.daemonLockPath)).toBe(false);
+    expect(isDaemonLockHeld(control)).toBe(false);
     // A stop of a state root without a live daemon starts nothing.
     expect(await shutdownSingletonHost(stateRoot)).toEqual({ outcome: "not-running" });
     expect(existsSync(control.daemonConnectionPath)).toBe(false);
@@ -542,13 +513,13 @@ describe("machine-wide singleton archctxd host & shared pools", () => {
     const cacheWal = join(workspaceDir, "local-cache-v2.sqlite-wal");
     writeFileSync(cacheWal, "");
 
-    // The stop reads the daemon records before its first await; the daemon dies before it drains.
+    // The stop reads the connection record before its first await; the daemon dies before it drains.
     const stopping = shutdownSingletonHost(stateRoot);
     process.kill(pid, "SIGKILL");
     const result = await stopping;
-    expect(result).toEqual({ outcome: "unclean", pid, leftovers: [control.daemonLockPath, control.daemonConnectionPath, cacheWal] });
-    expect(isProcessAlive(pid)).toBe(false);
-    for (const path of [control.daemonLockPath, control.daemonConnectionPath, cacheWal]) expect(existsSync(path)).toBe(true);
+    expect(result).toEqual({ outcome: "unclean", pid, leftovers: [control.daemonConnectionPath, cacheWal] });
+    expect(isDaemonLockHeld(control)).toBe(false);
+    for (const path of [control.daemonConnectionPath, cacheWal]) expect(existsSync(path)).toBe(true);
   }, 30_000);
 
   test("serves only callers with its policy environment, drains in-flight requests and never resends a dispatched request", async () => {
@@ -636,17 +607,66 @@ describe("machine-wide singleton archctxd host & shared pools", () => {
       };
       const dispatched = stuckClient.request("host.status");
       while (!entered) await new Promise((r) => setTimeout(r, 5));
-      // Another host took the lock: this host must leave the published socket alone.
-      const lock = JSON.parse(readFileSync(control.daemonLockPath, "utf8"));
-      writeFileSync(control.daemonLockPath, JSON.stringify({ ...lock, token: "another-host-token" }));
+      // Someone replaced the lock file, so another host can lock the new one: this host must leave
+      // the published socket and connection record alone.
+      const replaced = `${control.daemonLockPath}.replaced`;
+      acquireOsLock(replaced)!.release();
+      renameSync(replaced, control.daemonLockPath);
       await stuckServer.drainAndStop("lock-lost");
       await expect(dispatched).rejects.toThrow("Host daemon connection closed");
       if (process.platform !== "win32") {
         expect(existsSync(control.daemonSocketPath)).toBe(true);
       }
+      expect(existsSync(control.daemonConnectionPath)).toBe(true);
     } finally {
       releaseStuck();
       stuckClient.close();
+    }
+  }, 30_000);
+});
+
+describe("host.shutdown", () => {
+  test("answers after the drain, listing a store that an in-flight request opened after the shutdown arrived", async () => {
+    const workspace = makeTempDir("archctx-singleton-shutdown-");
+    const repo = join(workspace, "repo");
+    mkdirSync(repo, { recursive: true });
+    git(repo, "init", "-q");
+    writeSource(repo, "src/index.ts", "export const stop = 1;\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "stop");
+    const stateRoot = join(workspace, "state");
+    const env = { ...process.env, ARCHCONTEXT_STATE_DIR: stateRoot };
+    const server = new SingletonHostServer({ stateRoot, idleTimeoutMs: 60_000, drainTimeoutMs: 5_000, preloadWasmOnStart: false });
+    await server.start();
+    const scope = resolveHostRequestScope(repo, env);
+    const storePath = join(workspace, "late-store.sqlite");
+    const client = new HostClient({ stateRoot, env });
+    const stopper = new HostClient({ stateRoot, env });
+    let release: () => void = () => undefined;
+    try {
+      let entered = false;
+      const gate = new Promise<void>((resolveGate) => { release = resolveGate; });
+      const preload = server.pool.ensureWasmPreloaded.bind(server.pool);
+      server.pool.ensureWasmPreloaded = async () => {
+        entered = true;
+        await gate;
+        return preload();
+      };
+      const inFlight = client.request("daemon.validate", scope, {}, { localStorePath: storePath }).catch(() => undefined);
+      while (!entered) await new Promise((r) => setTimeout(r, 5));
+      const reply = stopper.request<{ localStorePaths: string[] }>("host.shutdown");
+      await new Promise((r) => setTimeout(r, 100));
+      expect(server.getState()).toBe("Draining");
+      release();
+      expect((await reply).localStorePaths).toEqual([storePath]);
+      await inFlight;
+      while (server.getState() !== "Hibernated") await new Promise((r) => setTimeout(r, 10));
+      expect(isDaemonLockHeld(daemonControlPaths(stateRoot))).toBe(false);
+    } finally {
+      release();
+      client.close();
+      stopper.close();
+      await server.drainAndStop("shutdown");
     }
   }, 30_000);
 });
@@ -692,7 +712,7 @@ describe("daemon product version rollover", () => {
         expect(error).toMatchObject({ code: "AC_RUNTIME_VERSION_UNSUPPORTED", reasonCode, retryable: false });
         expect(foreign.methods).toEqual(["host.ping"]);
         expect(readDaemonConnectionFile(foreign.control.daemonConnectionPath)?.pid).toBe(process.pid);
-        expect(existsSync(foreign.control.daemonLockPath)).toBe(true);
+        expect(isDaemonLockHeld(foreign.control)).toBe(true);
       } finally {
         client.close();
         await foreign.close();
@@ -700,16 +720,4 @@ describe("daemon product version rollover", () => {
     }
   });
 
-  test("on Linux a zombie or dead PID that still answers signal 0 is not alive", () => {
-    const stat = (state: string, comm = "archctxd") => () => `${process.pid} (${comm}) ${state} 1 1 1 0 -1`;
-    expect(isProcessAlive(process.pid, "linux", stat("Z"))).toBe(false);
-    expect(isProcessAlive(process.pid, "linux", stat("X"))).toBe(false);
-    expect(isProcessAlive(process.pid, "linux", stat("S"))).toBe(true);
-    // The command name may itself contain ") Z"; the state follows the last parenthesis.
-    expect(isProcessAlive(process.pid, "linux", stat("S", "evil) Z"))).toBe(true);
-    // An unreadable /proc entry keeps the signal-0 answer, and other platforms never read /proc.
-    const unreadable = () => { throw new Error("ENOENT"); };
-    expect(isProcessAlive(process.pid, "linux", unreadable)).toBe(true);
-    expect(isProcessAlive(process.pid, "darwin", stat("Z"))).toBe(true);
-  });
 });

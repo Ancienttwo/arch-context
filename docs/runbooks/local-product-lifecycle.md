@@ -66,7 +66,7 @@ Expected install state:
 Upgrade invariants:
 
 - Version negotiation is local RPC only.
-- A stop or a replacement ends only the daemon recorded in the private daemon lock and connection files of the current state root, after it drains.
+- A stop or a replacement ends only the daemon that holds the OS lock of the current state root, after it drains.
 - Upgrade must preserve `.archcontext/model`, generated projections, and local SQLite state.
 - Schema upgrades must follow `docs/runbooks/schema-upgrade-guide.md`.
 

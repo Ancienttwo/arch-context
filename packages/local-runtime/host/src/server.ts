@@ -11,12 +11,10 @@ import {
   claimDaemonLock,
   cleanupStaleConnectionAndSocket,
   ensurePrivateDaemonDir,
-  isLockOwnedByToken,
   removeConnectionIfOwned,
   writeDaemonConnectionAtomic,
   type OwnedDaemonLock
 } from "./lock";
-import { ownStartIdentity } from "../../storage/local-store-sqlite/src/process-identity";
 import type { DaemonControlPaths } from "./lock-types";
 import { canonicalHostPath, SharedHostPool } from "./pool";
 import {
@@ -49,7 +47,6 @@ export interface SingletonHostServerOptions {
   drainTimeoutMs?: number;
   maxOpenRepos?: number;
   maxOpenWorkspaces?: number;
-  bootToken?: string;
   preloadWasmOnStart?: boolean;
   onDrainComplete?: (reason: "idle" | "shutdown" | "lock-lost" | "signal") => void | Promise<void>;
 }
@@ -95,7 +92,6 @@ export class SingletonHostServer {
   readonly stateTransitions: HostLifecycleState[] = ["Hibernated"];
 
   private state: HostLifecycleState = "Hibernated";
-  private readonly bootToken?: string;
   private readonly preloadWasmOnStart: boolean;
   private readonly onDrainComplete?: SingletonHostServerOptions["onDrainComplete"];
   private readonly daemonToken = randomUUID();
@@ -139,7 +135,6 @@ export class SingletonHostServer {
       maxOpenRepos,
       maxOpenWorkspaces: options.maxOpenWorkspaces
     });
-    this.bootToken = options.bootToken;
     this.preloadWasmOnStart = options.preloadWasmOnStart !== false;
     this.onDrainComplete = options.onDrainComplete;
   }
@@ -152,7 +147,6 @@ export class SingletonHostServer {
     return {
       schemaVersion: "archcontext.daemon-connection/v1",
       pid: process.pid,
-      startIdentity: ownStartIdentity(),
       socketPath: this.socketPath,
       stateRoot: this.stateRoot,
       startedAt: this.startedAt,
@@ -174,7 +168,7 @@ export class SingletonHostServer {
     this.startedAt = new Date(this.startedAtMs).toISOString();
 
     ensurePrivateDaemonDir(this.paths.daemonDir);
-    this.lock = claimDaemonLock(this.paths, this.stateRoot, { bootToken: this.bootToken });
+    this.lock = claimDaemonLock(this.paths);
 
     try {
       cleanupStaleConnectionAndSocket(this.paths);
@@ -241,16 +235,23 @@ export class SingletonHostServer {
     this.boundSocket = { dev: stat.dev, ino: stat.ino };
   }
 
-  async drainAndStop(reason: "idle" | "shutdown" | "lock-lost" | "signal" = "shutdown"): Promise<void> {
+  /**
+   * Drains and stops. The connection record turns `Draining` so no client attaches, the listener
+   * closes, in-flight requests finish (up to the drain bound), the pool closes and stops admitting
+   * stores, and only then the store list is final. `onStoresFinal` receives it before the lock is
+   * released, so a `host.shutdown` caller learns every store this host opened.
+   */
+  async drainAndStop(
+    reason: "idle" | "shutdown" | "lock-lost" | "signal" = "shutdown",
+    onStoresFinal?: (localStorePaths: string[]) => void
+  ): Promise<void> {
     if (this.drainPromise) return this.drainPromise;
     this.drainPromise = (async () => {
       if (this.state === "Hibernated") return;
       this.transition("Draining");
       this.log(`draining reason=${reason} activeRequests=${this.activeRequests}`);
       this.clearTimers();
-
-      // Remove the connection file first so new clients wait for the lock instead of this host.
-      removeConnectionIfOwned(this.paths.daemonConnectionPath, this.daemonToken);
+      if (this.lock?.heldAtPath()) writeDaemonConnectionAtomic(this.paths.daemonConnectionPath, this.getConnectionMetadata());
 
       // Stop accepting connections. Open connections stay so in-flight requests can answer; new
       // requests on them get a not-dispatched refusal.
@@ -262,6 +263,13 @@ export class SingletonHostServer {
       if (!(await this.waitForInFlightRequests(this.drainTimeoutMs))) {
         this.log(`drain timeout activeRequests=${this.activeRequests}`);
       }
+      try {
+        await this.pool.closeAll();
+      } catch (error) {
+        // The stop's residual check reports what a failed close left beside its store.
+        this.log(`store close failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      onStoresFinal?.(this.pool.localStorePaths());
       for (const socket of this.sockets) {
         try { socket.end(); } catch {}
       }
@@ -294,24 +302,38 @@ export class SingletonHostServer {
     });
   }
 
+  /** Runs while this host still holds the daemon lock; the lock is released last. */
   private async cleanupResources(): Promise<void> {
     this.clearTimers();
-    removeConnectionIfOwned(this.paths.daemonConnectionPath, this.daemonToken);
-    this.unlinkOwnedSocket();
-    await this.pool.closeAll();
-    this.lock?.release();
-    this.lock = undefined;
+    try {
+      await this.pool.closeAll();
+    } catch (error) {
+      this.log(`store close failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    try {
+      if (this.lock?.heldAtPath()) {
+        removeConnectionIfOwned(this.paths.daemonConnectionPath, this.daemonToken);
+        this.unlinkOwnedSocket();
+      }
+    } finally {
+      this.lock?.release();
+      this.lock = undefined;
+    }
   }
 
-  /** Unlink the published socket only while this host holds the lock and the path is its socket. */
+  /** Unlink the published socket only when the path is still this host's socket. */
   private unlinkOwnedSocket(): void {
     const bound = this.boundSocket;
     this.boundSocket = undefined;
-    if (!bound || !this.lock || !isLockOwnedByToken(this.paths.daemonLockPath, this.lock.token)) return;
+    if (!bound) return;
+    let stat;
     try {
-      const stat = lstatSync(this.socketPath);
-      if (stat.dev === bound.dev && stat.ino === bound.ino) rmSync(this.socketPath, { force: true });
-    } catch {}
+      stat = lstatSync(this.socketPath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
+    if (stat.dev === bound.dev && stat.ino === bound.ino) rmSync(this.socketPath, { force: true });
   }
 
   private transition(next: HostLifecycleState): void {
@@ -352,7 +374,16 @@ export class SingletonHostServer {
     const intervalMs = Math.min(Math.max(100, Math.floor(this.idleTimeoutMs / 2)), 2_000);
     this.lockWatchTimer = setInterval(() => {
       if (this.state !== "Ready") return;
-      if (this.lock && !isLockOwnedByToken(this.paths.daemonLockPath, this.lock.token)) {
+      // A lock file that someone replaced lets another daemon lock the new file; this host yields.
+      // A lock path that it cannot inspect proves nothing either, so it yields then too.
+      let held: boolean;
+      try {
+        held = this.lock?.heldAtPath() ?? false;
+      } catch (error) {
+        this.log(`lock path check failed: ${error instanceof Error ? error.message : String(error)}`);
+        held = false;
+      }
+      if (this.lock && !held) {
         void this.drainAndStop("lock-lost");
         return;
       }
@@ -425,6 +456,14 @@ export class SingletonHostServer {
         ok: false,
         notDispatched: true,
         error: serializeErrorPayload(createCodedError("AC_PRECONDITION_FAILED", "runtime-not-running", "archctxd is draining", true))
+      });
+      return;
+    }
+
+    // The reply waits for the drain, so it is not an in-flight request the drain waits for.
+    if (req.method === "host.shutdown") {
+      void this.drainAndStop("shutdown", (localStorePaths) => {
+        this.writeResponse(socket, { id: requestId, ok: true, result: { ok: true, pid: process.pid, state: "Draining", localStorePaths } });
       });
       return;
     }
@@ -503,13 +542,6 @@ export class SingletonHostServer {
         totalEvictions: snap.totalEvictions
       };
       return status;
-    }
-
-    if (req.method === "host.shutdown") {
-      // The stores are listed before the drain, so a stop can check exactly what this host opened.
-      const localStorePaths = this.pool.localStorePaths();
-      setTimeout(() => void this.drainAndStop("shutdown"), 10);
-      return { ok: true, pid: process.pid, state: "Draining" as const, localStorePaths };
     }
 
     if (req.method === "host.evictWorktree") {
