@@ -1,14 +1,6 @@
-schemaVersion: archcontext.node/v2
-id: module.architecture-context.cloud
-kind: module
+schemaVersion: "archcontext.node/v2"
+id: "module.architecture-context.cloud"
+kind: "module"
 name: "Cloud Workspace"
-status: active
-parent: capability.architecture.context
-summary: "Provides the hosted control plane, hardening, and notification services."
-source:
-  exclude:
-    - "packages/cloud/**/test/**"
-  include:
-    - "packages/cloud/**/src/**"
-    - "packages/cloud/package.json"
-    - "packages/cloud/bunfig.toml"
+status: "removed"
+summary: "Historical Cloud Workspace identifier retained for ADR references. This implementation has been retired."

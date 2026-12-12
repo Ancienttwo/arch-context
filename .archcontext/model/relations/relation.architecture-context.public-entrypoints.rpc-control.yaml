@@ -1,5 +1,5 @@
 id: "relation.architecture-context.public-entrypoints.rpc-control"
-intent: "Read the shared daemon connection file through control helpers without loading the server implementation"
+intent: "Expose the shared host protocol, lock and lifecycle controls"
 kind: "calls"
 schemaVersion: "archcontext.relation/v1"
 source: "component.architecture-context.local-runtime.public-entrypoints"

@@ -4,7 +4,7 @@ kind: module
 name: "Surfaces Workspace"
 status: active
 parent: capability.architecture.context
-summary: "Provides the user-facing entrypoints: the CLI, the local MCP server, the explorer and ChatGPT UIs, the renderer, and the LikeC4 and Structurizr adapters."
+summary: "Provides the archctx CLI, including local commands and the singleton host client adapter."
 source:
   exclude:
     - "packages/surfaces/**/test/**"

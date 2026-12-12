@@ -12,7 +12,7 @@
         "agents": "AGENTS.md",
         "claude": "CLAUDE.md"
       },
-      "architecture_module": "docs/architecture/modules/capability-architecture-context.md",
+      "architecture_module": "docs/architecture/modules/architecture/context.md",
       "workstream_dir": "tasks/workstreams/architecture-context",
       "lsp_profile": "typescript-lsp",
       "verification_hints": [
@@ -31,7 +31,7 @@
         "agents": "AGENTS.md",
         "claude": "CLAUDE.md"
       },
-      "architecture_module": "docs/architecture/modules/component-architecture-context-projection-renderer.md",
+      "architecture_module": "docs/architecture/modules/architecture/context.md",
       "workstream_dir": "tasks/workstreams/architecture-context/projection-renderer",
       "lsp_profile": "typescript-lsp",
       "verification_hints": [
@@ -51,7 +51,7 @@
         "agents": "AGENTS.md",
         "claude": "CLAUDE.md"
       },
-      "architecture_module": "docs/architecture/modules/module-architecture-context-contracts.md",
+      "architecture_module": "docs/architecture/modules/architecture/context.md",
       "workstream_dir": "tasks/workstreams/architecture-context/contracts",
       "lsp_profile": "typescript-lsp",
       "verification_hints": [
@@ -70,7 +70,7 @@
         "agents": "AGENTS.md",
         "claude": "CLAUDE.md"
       },
-      "architecture_module": "docs/architecture/modules/module-architecture-context-core.md",
+      "architecture_module": "docs/architecture/modules/architecture/context.md",
       "workstream_dir": "tasks/workstreams/architecture-context/core",
       "lsp_profile": "typescript-lsp",
       "verification_hints": [
@@ -89,7 +89,7 @@
         "agents": "AGENTS.md",
         "claude": "CLAUDE.md"
       },
-      "architecture_module": "docs/architecture/modules/module-architecture-context-local-runtime.md",
+      "architecture_module": "docs/architecture/modules/architecture/context.md",
       "workstream_dir": "tasks/workstreams/architecture-context/local-runtime",
       "lsp_profile": "typescript-lsp",
       "verification_hints": [
@@ -108,27 +108,8 @@
         "agents": "AGENTS.md",
         "claude": "CLAUDE.md"
       },
-      "architecture_module": "docs/architecture/modules/module-architecture-context-surfaces.md",
+      "architecture_module": "docs/architecture/modules/architecture/context.md",
       "workstream_dir": "tasks/workstreams/architecture-context/surfaces",
-      "lsp_profile": "typescript-lsp",
-      "verification_hints": [
-        "bun run verify",
-        "bun run typecheck"
-      ]
-    },
-    {
-      "id": "module-architecture-context-cloud",
-      "domain": "architecture-context",
-      "name": "cloud",
-      "prefixes": [
-        "packages/cloud"
-      ],
-      "contract_files": {
-        "agents": "AGENTS.md",
-        "claude": "CLAUDE.md"
-      },
-      "architecture_module": "docs/architecture/modules/module-architecture-context-cloud.md",
-      "workstream_dir": "tasks/workstreams/architecture-context/cloud",
       "lsp_profile": "typescript-lsp",
       "verification_hints": [
         "bun run verify",
@@ -146,27 +127,8 @@
         "agents": "AGENTS.md",
         "claude": "CLAUDE.md"
       },
-      "architecture_module": "docs/architecture/modules/module-architecture-context-tooling.md",
+      "architecture_module": "docs/architecture/modules/architecture/context.md",
       "workstream_dir": "tasks/workstreams/architecture-context/tooling",
-      "lsp_profile": "typescript-lsp",
-      "verification_hints": [
-        "bun run verify",
-        "bun run typecheck"
-      ]
-    },
-    {
-      "id": "component-architecture-context-core-agent-orchestrator",
-      "domain": "architecture-context",
-      "name": "agent-orchestrator",
-      "prefixes": [
-        "packages/core/agent-orchestrator/src"
-      ],
-      "contract_files": {
-        "agents": "AGENTS.md",
-        "claude": "CLAUDE.md"
-      },
-      "architecture_module": "docs/architecture/modules/component-architecture-context-core-agent-orchestrator.md",
-      "workstream_dir": "tasks/workstreams/architecture-context/core/agent-orchestrator",
       "lsp_profile": "typescript-lsp",
       "verification_hints": [
         "bun run verify",
@@ -184,7 +146,7 @@
         "agents": "AGENTS.md",
         "claude": "CLAUDE.md"
       },
-      "architecture_module": "docs/architecture/modules/component-architecture-context-core-application.md",
+      "architecture_module": "docs/architecture/modules/architecture/context.md",
       "workstream_dir": "tasks/workstreams/architecture-context/core/application",
       "lsp_profile": "typescript-lsp",
       "verification_hints": [
@@ -203,7 +165,7 @@
         "agents": "AGENTS.md",
         "claude": "CLAUDE.md"
       },
-      "architecture_module": "docs/architecture/modules/component-architecture-context-core-architecture-delta.md",
+      "architecture_module": "docs/architecture/modules/architecture/context.md",
       "workstream_dir": "tasks/workstreams/architecture-context/core/architecture-delta",
       "lsp_profile": "typescript-lsp",
       "verification_hints": [
@@ -222,7 +184,7 @@
         "agents": "AGENTS.md",
         "claude": "CLAUDE.md"
       },
-      "architecture_module": "docs/architecture/modules/component-architecture-context-core-architecture-domain.md",
+      "architecture_module": "docs/architecture/modules/architecture/context.md",
       "workstream_dir": "tasks/workstreams/architecture-context/core/architecture-domain",
       "lsp_profile": "typescript-lsp",
       "verification_hints": [
@@ -241,7 +203,7 @@
         "agents": "AGENTS.md",
         "claude": "CLAUDE.md"
       },
-      "architecture_module": "docs/architecture/modules/component-architecture-context-core-architecture-ledger.md",
+      "architecture_module": "docs/architecture/modules/architecture/context.md",
       "workstream_dir": "tasks/workstreams/architecture-context/core/architecture-ledger",
       "lsp_profile": "typescript-lsp",
       "verification_hints": [
@@ -260,7 +222,7 @@
         "agents": "AGENTS.md",
         "claude": "CLAUDE.md"
       },
-      "architecture_module": "docs/architecture/modules/component-architecture-context-core-changeset-engine.md",
+      "architecture_module": "docs/architecture/modules/architecture/context.md",
       "workstream_dir": "tasks/workstreams/architecture-context/core/changeset-engine",
       "lsp_profile": "typescript-lsp",
       "verification_hints": [
@@ -279,7 +241,7 @@
         "agents": "AGENTS.md",
         "claude": "CLAUDE.md"
       },
-      "architecture_module": "docs/architecture/modules/component-architecture-context-core-context-compiler.md",
+      "architecture_module": "docs/architecture/modules/architecture/context.md",
       "workstream_dir": "tasks/workstreams/architecture-context/core/context-compiler",
       "lsp_profile": "typescript-lsp",
       "verification_hints": [
@@ -298,7 +260,7 @@
         "agents": "AGENTS.md",
         "claude": "CLAUDE.md"
       },
-      "architecture_module": "docs/architecture/modules/component-architecture-context-core-policy-engine.md",
+      "architecture_module": "docs/architecture/modules/architecture/context.md",
       "workstream_dir": "tasks/workstreams/architecture-context/core/policy-engine",
       "lsp_profile": "typescript-lsp",
       "verification_hints": [
@@ -318,7 +280,7 @@
         "agents": "AGENTS.md",
         "claude": "CLAUDE.md"
       },
-      "architecture_module": "docs/architecture/modules/component-architecture-context-core-practice-catalog.md",
+      "architecture_module": "docs/architecture/modules/architecture/context.md",
       "workstream_dir": "tasks/workstreams/architecture-context/core/practice-catalog",
       "lsp_profile": "typescript-lsp",
       "verification_hints": [
@@ -337,7 +299,7 @@
         "agents": "AGENTS.md",
         "claude": "CLAUDE.md"
       },
-      "architecture_module": "docs/architecture/modules/component-architecture-context-core-practice-engine.md",
+      "architecture_module": "docs/architecture/modules/architecture/context.md",
       "workstream_dir": "tasks/workstreams/architecture-context/core/practice-engine",
       "lsp_profile": "typescript-lsp",
       "verification_hints": [
@@ -356,7 +318,7 @@
         "agents": "AGENTS.md",
         "claude": "CLAUDE.md"
       },
-      "architecture_module": "docs/architecture/modules/component-architecture-context-core-pressure-engine.md",
+      "architecture_module": "docs/architecture/modules/architecture/context.md",
       "workstream_dir": "tasks/workstreams/architecture-context/core/pressure-engine",
       "lsp_profile": "typescript-lsp",
       "verification_hints": [
@@ -375,27 +337,8 @@
         "agents": "AGENTS.md",
         "claude": "CLAUDE.md"
       },
-      "architecture_module": "docs/architecture/modules/component-architecture-context-core-recommendation-engine.md",
+      "architecture_module": "docs/architecture/modules/architecture/context.md",
       "workstream_dir": "tasks/workstreams/architecture-context/core/recommendation-engine",
-      "lsp_profile": "typescript-lsp",
-      "verification_hints": [
-        "bun run verify",
-        "bun run typecheck"
-      ]
-    },
-    {
-      "id": "component-architecture-context-core-reconcile-engine",
-      "domain": "architecture-context",
-      "name": "reconcile-engine",
-      "prefixes": [
-        "packages/core/reconcile-engine/src"
-      ],
-      "contract_files": {
-        "agents": "AGENTS.md",
-        "claude": "CLAUDE.md"
-      },
-      "architecture_module": "docs/architecture/modules/component-architecture-context-core-reconcile-engine.md",
-      "workstream_dir": "tasks/workstreams/architecture-context/core/reconcile-engine",
       "lsp_profile": "typescript-lsp",
       "verification_hints": [
         "bun run verify",
@@ -413,7 +356,7 @@
         "agents": "AGENTS.md",
         "claude": "CLAUDE.md"
       },
-      "architecture_module": "docs/architecture/modules/component-architecture-context-core-refactor-decision.md",
+      "architecture_module": "docs/architecture/modules/architecture/context.md",
       "workstream_dir": "tasks/workstreams/architecture-context/core/refactor-decision",
       "lsp_profile": "typescript-lsp",
       "verification_hints": [
@@ -432,7 +375,7 @@
         "agents": "AGENTS.md",
         "claude": "CLAUDE.md"
       },
-      "architecture_module": "docs/architecture/modules/component-architecture-context-core-retrieval.md",
+      "architecture_module": "docs/architecture/modules/architecture/context.md",
       "workstream_dir": "tasks/workstreams/architecture-context/core/retrieval",
       "lsp_profile": "typescript-lsp",
       "verification_hints": [
@@ -451,7 +394,7 @@
         "agents": "AGENTS.md",
         "claude": "CLAUDE.md"
       },
-      "architecture_module": "docs/architecture/modules/component-architecture-context-core-review-engine.md",
+      "architecture_module": "docs/architecture/modules/architecture/context.md",
       "workstream_dir": "tasks/workstreams/architecture-context/core/review-engine",
       "lsp_profile": "typescript-lsp",
       "verification_hints": [
@@ -470,7 +413,7 @@
         "agents": "AGENTS.md",
         "claude": "CLAUDE.md"
       },
-      "architecture_module": "docs/architecture/modules/component-architecture-context-core-module-statistics.md",
+      "architecture_module": "docs/architecture/modules/architecture/context.md",
       "workstream_dir": "tasks/workstreams/architecture-context/core/module-statistics",
       "lsp_profile": "typescript-lsp",
       "verification_hints": [
@@ -489,7 +432,7 @@
         "agents": "AGENTS.md",
         "claude": "CLAUDE.md"
       },
-      "architecture_module": "docs/architecture/modules/component-architecture-context-core-refactor-assessment.md",
+      "architecture_module": "docs/architecture/modules/architecture/context.md",
       "workstream_dir": "tasks/workstreams/architecture-context/core/refactor-assessment",
       "lsp_profile": "typescript-lsp",
       "verification_hints": [
@@ -508,7 +451,7 @@
         "agents": "AGENTS.md",
         "claude": "CLAUDE.md"
       },
-      "architecture_module": "docs/architecture/modules/component-architecture-context-local-runtime-runtime-daemon.md",
+      "architecture_module": "docs/architecture/modules/architecture/context.md",
       "workstream_dir": "tasks/workstreams/architecture-context/local-runtime/runtime-daemon",
       "lsp_profile": "typescript-lsp",
       "verification_hints": [
@@ -527,7 +470,7 @@
         "agents": "AGENTS.md",
         "claude": "CLAUDE.md"
       },
-      "architecture_module": "docs/architecture/modules/component-architecture-context-local-runtime-local-store-sqlite.md",
+      "architecture_module": "docs/architecture/modules/architecture/context.md",
       "workstream_dir": "tasks/workstreams/architecture-context/local-runtime/local-store-sqlite",
       "lsp_profile": "typescript-lsp",
       "verification_hints": [
@@ -547,46 +490,8 @@
         "agents": "AGENTS.md",
         "claude": "CLAUDE.md"
       },
-      "architecture_module": "docs/architecture/modules/component-architecture-context-surfaces-cli.md",
+      "architecture_module": "docs/architecture/modules/architecture/context.md",
       "workstream_dir": "tasks/workstreams/architecture-context/surfaces/cli",
-      "lsp_profile": "typescript-lsp",
-      "verification_hints": [
-        "bun run verify",
-        "bun run typecheck"
-      ]
-    },
-    {
-      "id": "component-architecture-context-surfaces-mcp-local",
-      "domain": "architecture-context",
-      "name": "mcp-local",
-      "prefixes": [
-        "packages/surfaces/mcp-local/src"
-      ],
-      "contract_files": {
-        "agents": "AGENTS.md",
-        "claude": "CLAUDE.md"
-      },
-      "architecture_module": "docs/architecture/modules/component-architecture-context-surfaces-mcp-local.md",
-      "workstream_dir": "tasks/workstreams/architecture-context/surfaces/mcp-local",
-      "lsp_profile": "typescript-lsp",
-      "verification_hints": [
-        "bun run verify",
-        "bun run typecheck"
-      ]
-    },
-    {
-      "id": "component-architecture-context-cloud-control-plane",
-      "domain": "architecture-context",
-      "name": "control-plane",
-      "prefixes": [
-        "packages/cloud/control-plane/src"
-      ],
-      "contract_files": {
-        "agents": "AGENTS.md",
-        "claude": "CLAUDE.md"
-      },
-      "architecture_module": "docs/architecture/modules/component-architecture-context-cloud-control-plane.md",
-      "workstream_dir": "tasks/workstreams/architecture-context/cloud/control-plane",
       "lsp_profile": "typescript-lsp",
       "verification_hints": [
         "bun run verify",

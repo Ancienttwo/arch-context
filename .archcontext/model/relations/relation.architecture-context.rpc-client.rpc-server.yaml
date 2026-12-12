@@ -1,0 +1,6 @@
+id: "relation.architecture-context.rpc-client.rpc-server"
+intent: "Use the singleton protocol and connection metadata to dispatch workspace requests"
+kind: "calls"
+schemaVersion: "archcontext.relation/v1"
+source: "component.architecture-context.local-runtime.rpc-client"
+target: "component.architecture-context.local-runtime.rpc-server"

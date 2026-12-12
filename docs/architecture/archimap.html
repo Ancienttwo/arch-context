@@ -118,50 +118,50 @@ table.matrix { border-collapse: separate; border-spacing: 4px; font-size: 13px; 
 <section>
 <h2 class="caption">1 · Layered overview</h2>
 <div class="board" style="height:1300px">
-  <div class="kicker">ARCHCONTEXT · ARCHITECTURE · eadea4a9</div>
+  <div class="kicker">ARCHCONTEXT · ARCHITECTURE · 2df72eb3</div>
   <div class="title">Layered overview</div>
-  <div class="legend">Thin line: runtime call (model relation) · Thick line: value import, number = edge count<br>Dashed line: process or network boundary · Dashed box: not provided by the project</div>
+  <div class="legend">Thin line · caller or declared relation &nbsp; Thick line · measured value imports<br>Dashed box · external actor</div>
 
   <div class="band" style="left:64px;top:184px;width:1104px;height:176px"></div>
   <div class="band" style="left:64px;top:392px;width:1104px;height:176px"></div>
   <div class="band" style="left:64px;top:600px;width:1104px;height:176px"></div>
   <div class="band" style="left:64px;top:808px;width:1104px;height:176px"></div>
   <div class="band" style="left:64px;top:1016px;width:1104px;height:176px"></div>
-  <div class="layer" style="left:88px;top:244px"><b>L1</b> Surfaces<small>CLI · MCP · UIs</small></div>
+  <div class="layer" style="left:88px;top:244px"><b>L1</b> Surfaces<small>CLI · hooks</small></div>
   <div class="layer" style="left:88px;top:452px"><b>L2</b> Local runtime<small>daemon · store · RPC</small></div>
   <div class="layer" style="left:88px;top:660px"><b>L3</b> Engines<small>domain logic · renderer</small></div>
   <div class="layer" style="left:88px;top:868px"><b>L4</b> Contracts<small>shared by every layer</small></div>
   <div class="layer" style="left:88px;top:1076px"><b>T</b> Dev tooling<small>scripts/ (dev-time)</small></div>
 
   <div class="node k-external" style="left:616px;top:220px;width:528px;height:104px">
-    <span><b>Operator</b></span><small>developer shell · agent hosts · MCP clients · browser</small></div>
+    <span><b>Operator</b></span><small>developer shell · agent hosts · browser</small></div>
 
   <a class="node k-app" data-module="surfaces" href="modules/architecture/context.md" style="left:296px;top:220px;width:288px;height:104px">
-    <span><b>Surfaces</b> <span class="loc">6.0k</span></span><small>CLI · local MCP</small><span class="id">surfaces</span></a>
+    <span><b>Surfaces</b> <span class="loc">3.5k</span></span><small>CLI · hooks</small><span class="id">surfaces</span></a>
 
   <a class="node k-compose" data-module="local-runtime" href="modules/architecture/context.md" style="left:296px;top:428px;width:832px;height:104px">
-    <span><b>Local runtime</b> <span class="loc">31.6k</span></span><small>daemon · RPC server/client · SQLite store · projection apply · liveness</small><span class="id">local-runtime</span></a>
+    <span><b>Local runtime</b> <span class="loc">28.4k</span></span><small>singleton host · repository daemon · SQLite · built-in code facts</small><span class="id">local-runtime</span></a>
 
   <a class="node k-kernel" data-module="core" href="modules/architecture/context.md" style="left:296px;top:636px;width:288px;height:104px">
-    <span><b>Core engines</b> <span class="loc">17.6k</span></span><small>ChangeSet · policy · ledger · review</small><span class="id">core</span></a>
+    <span><b>Core engines</b> <span class="loc">16.7k</span></span><small>ChangeSet · policy · ledger · review</small><span class="id">core</span></a>
   <a class="node k-kernel" data-module="renderer" href="modules/architecture/context.md" style="left:632px;top:636px;width:264px;height:104px">
-    <span><b>Projection renderer</b> <span class="loc">5.8k</span></span><small>model → docs · provenance</small><span class="id">renderer</span></a>
+    <span><b>Projection renderer</b> <span class="loc">6.3k</span></span><small>model → docs · provenance</small><span class="id">renderer</span></a>
   <a class="node k-kernel" data-module="state-machine-engine" href="modules/architecture/context.md" style="left:944px;top:636px;width:208px;height:104px">
-    <span><b>State machine engine</b> <span class="loc">276</span></span><small>reachability · deadlocks</small><span class="id">state-machine-engine</span></a>
+    <span><b>State machines</b> <span class="loc">291</span></span><small>reachability · deadlocks</small><span class="id">state-machine-engine</span></a>
 
   <a class="node k-contract" data-module="contracts" href="modules/architecture/context.md" style="left:296px;top:844px;width:400px;height:104px">
-    <span><b>Contracts</b> <span class="loc">9.0k</span></span><small>schemas · envelopes · digests · ports</small><span class="id">contracts</span></a>
+    <span><b>Contracts</b> <span class="loc">11.6k</span></span><small>schemas · envelopes · digests · ports</small><span class="id">contracts</span></a>
   <a class="node k-contract" data-module="capability-root" href="modules/architecture/context.md" style="left:728px;top:844px;width:400px;height:104px">
-    <span><b>Capability root</b> <span class="loc">17.6k</span></span><small>published runtime schemas (schemas/)</small><span class="id">capability-root</span></a>
+    <span><b>Capability root</b> <span class="loc">24.4k</span></span><small>published repository and runtime schemas</small><span class="id">capability-root</span></a>
 
   <a class="node k-app" data-module="tooling" href="modules/architecture/context.md" style="left:296px;top:1052px;width:560px;height:104px">
-    <span><b>Dev tooling</b> <span class="loc">12.6k</span></span><small>verify · release · readbacks (scripts/)</small><span class="id">tooling</span></a>
+    <span><b>Dev tooling</b> <span class="loc">6.1k</span></span><small>verify · release · readbacks (scripts/)</small><span class="id">tooling</span></a>
 
-  <div class="zone" style="left:1224px;top:184px;width:392px;height:592px"></div>
-  <div class="zone-label" style="left:1248px;top:200px"><b>Cloud side · hosted</b> <span class="mono" style="font-size:12px">1.7k</span></div>
-  <a class="node k-remote" data-module="cloud" href="modules/architecture/context.md" style="left:1248px;top:248px;width:336px;height:104px">
-    <span><b>Control plane</b> <span class="loc">1.7k</span></span><small>OAuth · entitlements · billing</small><span class="id">cloud</span></a>
-  <div class="foot" style="left:1248px;top:376px;width:344px">Receives local capabilities through contracts ports only (constraint: cloud ⇏ local-runtime, cloud ⇏ surfaces).</div>
+  <div class="panel" style="left:1224px;top:184px;width:392px;height:288px">
+    <b>One local product</b>
+    <p>Start with the CLI. The singleton host serves repository requests, while core engines evaluate the declared model and measured code facts.</p>
+    <a href="modules/architecture/context.md">Read the capability document →</a>
+  </div>
 
   <svg class="edges" width="1680" height="1300">
     <defs>
@@ -181,58 +181,57 @@ table.matrix { border-collapse: separate; border-spacing: 4px; font-size: 13px; 
     <path class="e-import" d="M760 740 V796 H560 V840" marker-end="url(#a-import)"/>
     <path class="e-import" d="M1100 740 V840" marker-end="url(#a-import)"/>
     <path class="e-call" d="M880 840 V744" marker-end="url(#a-call)"/>
-    <path class="e-import" d="M1244 300 H1176 V820 H700 V840" marker-end="url(#a-import)"/>
+
     <path class="e-import" d="M292 1104 H252 V500 H292" marker-end="url(#a-import)"/>
   </svg>
-  <div class="badge" style="left:408px;top:368px">20</div>
-  <div class="badge" style="left:388px;top:576px">72</div>
-  <div class="badge" style="left:788px;top:576px">25</div>
-  <div class="badge" style="left:1068px;top:576px">5</div>
-  <div class="badge" style="left:278px;top:660px">50</div>
-  <div class="badge" style="left:428px;top:790px">26</div>
-  <div class="badge" style="left:594px;top:644px">5</div>
-  <div class="badge" style="left:594px;top:720px">2</div>
+  <div class="badge" style="left:408px;top:368px">33</div>
+  <div class="badge" style="left:388px;top:576px">76</div>
+  <div class="badge" style="left:788px;top:576px">31</div>
+  <div class="badge" style="left:1068px;top:576px">6</div>
+  <div class="badge" style="left:278px;top:660px">62</div>
+  <div class="badge" style="left:428px;top:790px">34</div>
+  <div class="badge" style="left:594px;top:644px">1</div>
+  <div class="badge" style="left:594px;top:720px">12</div>
   <div class="badge" style="left:906px;top:652px">1</div>
-  <div class="badge" style="left:768px;top:748px">10</div>
+  <div class="badge" style="left:768px;top:748px">23</div>
   <div class="badge" style="left:1108px;top:786px">1</div>
-  <div class="badge" style="left:1150px;top:560px">4</div>
-  <div class="badge" style="left:258px;top:800px">27</div>
-  <div class="elabel" style="left:888px;top:786px">declared: calls</div>
-  <div class="note" style="left:880px;top:1024px;width:288px">not drawn, counts on board 2:<br>surfaces → contracts 8 · core 7 · renderer 2 · cloud 1 · schemas 1<br>runtime → schemas 8<br>state machine engine → contracts 1 · core 1 · schemas 1<br>cloud → core 1<br>tooling → contracts 13 · core 13 · surfaces 4 · renderer 2</div>
-  <div class="foot" style="left:64px;top:1232px">Size: non-test LOC measured by measure.ts at eadea4a9. Every map module resolves to the one capability document (repo-harness/v1 profile). Undrawn model calls are internal to a map module; the full matrix is board 2.</div>
+
+  <div class="badge" style="left:258px;top:800px">10</div>
+  <div class="elabel" style="left:888px;top:786px">declared call</div>
+  <div class="note" style="left:880px;top:1024px;width:288px">Board 2 lists all measured imports, including the smaller links omitted here.</div>
+  <div class="foot" style="left:64px;top:1232px">Node sizes show non-test lines measured at 2df72eb3. Each node opens the shared capability document.</div>
 </div>
 </section>
 
 <!-- Board 2: dependency direction (measured) -->
 <section>
 <h2 class="caption">2 · Dependency direction (measured)</h2>
-<div class="board" style="height:820px">
-  <div class="kicker">ARCHCONTEXT · DEPENDENCIES · eadea4a9</div>
+<div class="board" style="height:1000px">
+  <div class="kicker">ARCHCONTEXT · DEPENDENCIES · 2df72eb3</div>
   <div class="title">Dependency direction (measured)</div>
-  <div class="legend"><span class="swatch h1"></span>1–5<span class="swatch h2"></span>6–20<span class="swatch h3"></span>21–50<span class="swatch h4"></span>51+ value imports<br><span class="swatch forbid"></span>forbidden, satisfied<span class="swatch attn"></span>allowed, worth attention</div>
+  <div class="legend"><span class="swatch h1"></span>1–5<span class="swatch h2"></span>6–20<span class="swatch h3"></span>21–50<span class="swatch h4"></span>51+ value imports<br><span class="swatch forbid"></span>forbidden, satisfied</div>
   <div class="panel" style="left:64px;top:184px;width:1180px">
     <table class="matrix">
-      <tr><th></th><th>contracts</th><th>schemas</th><th>core</th><th>renderer</th><th>sme</th><th>runtime</th><th>surfaces</th><th>cloud</th><th>tooling</th></tr>
-      <tr><th class="row">contracts</th><td>·</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td>—</td></tr>
-      <tr><th class="row">schemas</th><td>—</td><td>·</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
-      <tr><th class="row">core</th><td class="h3">26</td><td>—</td><td>·</td><td class="h1">5</td><td>—</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td>—</td></tr>
-      <tr><th class="row">renderer</th><td class="h2">10</td><td>—</td><td class="h1 attn">2<small>R-A1</small></td><td>·</td><td class="h1">1</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td>—</td></tr>
-      <tr><th class="row">sme</th><td class="h1">1</td><td class="h1">1</td><td class="h1">1</td><td>—</td><td>·</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td>—</td></tr>
-      <tr><th class="row">runtime</th><td class="h3">50</td><td class="h2">8</td><td class="h4">72</td><td class="h3">25</td><td class="h1">5</td><td>·</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td>—</td></tr>
-      <tr><th class="row">surfaces</th><td class="h2">8</td><td class="h1">1</td><td class="h2">7</td><td class="h1">2</td><td>—</td><td class="h2">20</td><td>·</td><td class="h1">1</td><td>—</td></tr>
-      <tr><th class="row">cloud</th><td class="h1">4</td><td>—</td><td class="h1">1</td><td>—</td><td>—</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td>·</td><td>—</td></tr>
-      <tr><th class="row">tooling</th><td class="h2">13</td><td>—</td><td class="h2">13</td><td class="h1">2</td><td>—</td><td class="h3">27</td><td class="h1">4</td><td>—</td><td>·</td></tr>
+      <tr><th></th><th>contracts</th><th>schemas</th><th>core</th><th>renderer</th><th>sme</th><th>runtime</th><th>surfaces</th><th>tooling</th></tr>
+      <tr><th class="row">contracts</th><td>·</td><td>—</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td>—</td></tr>
+      <tr><th class="row">schemas</th><td>—</td><td>·</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
+      <tr><th class="row">core</th><td class="h3">34</td><td>—</td><td>·</td><td class="h1">1</td><td>—</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td>—</td></tr>
+      <tr><th class="row">renderer</th><td class="h3">23</td><td>—</td><td class="h2">12</td><td>·</td><td class="h1">1</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td>—</td></tr>
+      <tr><th class="row">sme</th><td class="h1">1</td><td class="h1">1</td><td class="h1">1</td><td>—</td><td>·</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td>—</td></tr>
+      <tr><th class="row">runtime</th><td class="h4">62</td><td class="h2">6</td><td class="h4">76</td><td class="h3">31</td><td class="h2">6</td><td>·</td><td class="forbid">forbidden · 0</td><td>—</td></tr>
+      <tr><th class="row">surfaces</th><td class="h2">15</td><td class="h1">1</td><td class="h2">6</td><td class="h1">3</td><td>—</td><td class="h3">33</td><td>·</td><td>—</td></tr>
+      <tr><th class="row">tooling</th><td class="h2">8</td><td>—</td><td class="h1">4</td><td class="h1">2</td><td class="h1">1</td><td class="h2">10</td><td class="h1">4</td><td>·</td></tr>
     </table>
-    <p class="foot">Value imports only, tests excluded, tracked files only (measure.ts at eadea4a9). sme is state-machine-engine, packages/core/state-machine-engine: it imports schemas/repo/architecture-state-machine.schema.json. 8 tooling imports of workspace test factories stay unresolved (R-A2) and are not counted. renderer is packages/core/projection-engine: core ↔ renderer edges are intra-workspace and not governed by the constraints.</p>
+    <p class="foot">Value imports between groups, excluding tests and type-only edges. SME denotes the state machine engine. All measured imports resolved at 2df72eb3.</p>
   </div>
   <div class="panel" style="left:1284px;top:184px;width:332px">
-    <div class="meta mono" style="font-size:12px;color:#5A5F68">R-A1 · Medium</div>
-    <h3 style="margin:8px 0;font-size:17px">Import cycle core ↔ renderer</h3>
-    <p style="margin:0;font-size:13px;color:#4A4F57">core → renderer <span class="mono">5</span>, renderer → core <span class="mono">2</span>. No gate checks cycles inside packages/core.</p>
+    <div class="meta mono" style="font-size:12px;color:#5A5F68">R-A1 · Reading the matrix</div>
+    <h3 style="margin:8px 0;font-size:17px">Core and renderer</h3>
+    <p style="margin:0;font-size:13px;color:#4A4F57">Imports go both ways within core. The barrel re-export explains the edge to the renderer.</p>
   </div>
-  <div class="panel" style="left:1284px;top:368px;width:332px">
+  <div class="panel" style="left:1284px;top:408px;width:332px">
     <h3 style="margin:0 0 8px;font-size:15px">Who guards these directions</h3>
-    <p style="margin:0;font-size:13px;line-height:20px;color:#4A4F57">Checked by <span class="mono">scripts/package-boundary-audit.mjs</span> (bun run verify): cloud ⇏ runtime/surfaces, contracts ⇏ all, core ⇏ runtime/surfaces/cloud, runtime ⇏ surfaces/cloud — all five model constraints mirrored, all satisfied.<br>Not checked: import cycles inside a workspace (R-A1).</p>
+    <p style="margin:0;font-size:13px;line-height:20px;color:#4A4F57">The package boundary audit enforces the workspace rules. Contracts stay independent. Core can use contracts. The runtime can use both, and surfaces can call the runtime.</p>
   </div>
 </div>
 </section>
@@ -240,31 +239,31 @@ table.matrix { border-collapse: separate; border-spacing: 4px; font-size: 13px; 
 <!-- Board 3: runtime topology -->
 <section>
 <h2 class="caption">3 · Runtime topology</h2>
-<div class="board" style="height:900px">
-  <div class="kicker">ARCHCONTEXT · TOPOLOGY · eadea4a9</div>
+<div class="board" style="height:1000px">
+  <div class="kicker">ARCHCONTEXT · TOPOLOGY · 2df72eb3</div>
   <div class="title">Runtime topology</div>
-  <div class="legend">Solid box: process · Dashed box: not provided by the project · Grey line: channel, labeled with its transport</div>
+  <div class="legend">Solid box: process · Dashed box: not provided by the project · Grey line · local IPC &nbsp; Dashed line · browser connection</div>
 
   <div class="band" style="left:64px;top:184px;width:1104px;height:560px"></div>
-  <div class="layer" style="left:88px;top:200px"><b>Host</b> developer machine<small>one daemon per checkout</small></div>
+  <div class="layer" style="left:88px;top:200px"><b>Host</b> developer machine<small>one shared host</small></div>
 
   <div class="panel" style="left:296px;top:240px;width:300px;height:170px">
     <b style="font-size:15px">archctx CLI</b>
     <p class="mono" style="font-size:12px;color:#5A5F68;margin:8px 0 0">per-invocation process<br>bin launcher · fast hook-enqueue path</p>
   </div>
   <div class="panel" style="left:296px;top:440px;width:300px;height:170px">
-    <b style="font-size:15px">archctx MCP server</b>
-    <p class="mono" style="font-size:12px;color:#5A5F68;margin:8px 0 0">per-session process<br>stdio · loopback HTTP · secure tunnel</p>
+    <b style="font-size:15px">Agent hooks</b>
+    <p class="mono" style="font-size:12px;color:#5A5F68;margin:8px 0 0">CLI hook commands<br>changed paths · checkpoints</p>
   </div>
   <div class="panel" style="left:656px;top:240px;width:480px;height:370px">
-    <b style="font-size:15px">Runtime daemon</b> <span class="mono" style="font-size:12px;color:#5A5F68">long-lived</span>
+    <b style="font-size:15px">Singleton host</b> <span class="mono" style="font-size:12px;color:#5A5F68">long-lived</span>
     <p class="mono" style="margin:12px 0 0;font-size:12.5px;line-height:24px;color:#3B4048">
-      rpc-server — loopback RPC · auth · control files<br>
+      local IPC — admission · per-repository pool<br>
       projection-service — render entrypoints<br>
       explorer-server — HTTP · SSE · token revocation<br>
       SQLite local store — journals · ledger events<br>
       state-machine-check — rules · anchors · stateless<br>
-      process-liveness — signal-zero checks
+      repository daemon — per-workspace operations
     </p>
   </div>
   <div class="node k-external" style="left:656px;top:648px;width:480px;height:72px">
@@ -275,37 +274,30 @@ table.matrix { border-collapse: separate; border-spacing: 4px; font-size: 13px; 
     <path class="e-call" d="M596 300 H652" marker-end="url(#t-call)"/>
     <path class="e-call" d="M596 520 H652" marker-end="url(#t-call)"/>
     <path class="e-call e-dash" d="M896 644 V614" marker-end="url(#t-call)"/>
-    <path class="e-remote e-dash" d="M1140 300 H1244" marker-end="url(#t-call)"/>
-  </svg>
-  <div class="elabel" style="left:606px;top:278px">loopback RPC</div>
-  <div class="elabel" style="left:606px;top:498px">loopback RPC</div>
-  <div class="elabel" style="left:906px;top:624px">loopback HTTP · SSE</div>
-  <div class="elabel" style="left:1120px;top:168px">via contracts ports</div>
 
-  <div class="zone" style="left:1224px;top:184px;width:392px;height:560px"></div>
-  <div class="zone-label" style="left:1248px;top:200px"><b>Cloud side · hosted</b></div>
-  <div class="panel" style="left:1248px;top:248px;width:336px;height:300px">
-    <b style="font-size:15px">Control plane</b>
-    <p class="mono" style="margin:12px 0 0;font-size:12.5px;line-height:24px;color:#3B4048">
-      GitHub OAuth · device auth<br>
-      entitlements · Stripe webhook<br>
-      MCP · ChatGPT metadata<br>
-      notifications<br>
-      settings console
-    </p>
+  </svg>
+  <div class="elabel" style="left:606px;top:278px">IPC</div>
+  <div class="elabel" style="left:606px;top:498px">IPC</div>
+  <div class="elabel" style="left:906px;top:624px">loopback HTTP · SSE</div>
+
+
+  <div class="panel" style="left:1224px;top:184px;width:392px;height:288px">
+    <b>Local lifecycle</b>
+    <p>The CLI connects through a local socket. The host admits requests for a repository and workspace, drains active operations on shutdown and can hibernate when idle.</p>
+    <p>Some read commands run directly in the CLI process.</p>
   </div>
-  <div class="foot" style="left:64px;top:800px">Channels: loopback RPC (rpc-server), loopback HTTP + SSE (explorer-server), stdio + loopback HTTP (MCP). Daemon liveness checks are signal-zero probes (component.architecture-context.local-runtime.process-liveness); the model declares no child-process spawn/supervise stages, so no life-cycle strip is drawn.</div>
+  <div class="foot" style="left:64px;top:800px">The Explorer browser connects through loopback HTTP and SSE. Repository state stays on the developer machine.</div>
 </div>
 </section>
 
 <!-- Board 4: key sequence -->
 <section>
 <h2 class="caption">4 · Key sequence</h2>
-<div class="board" style="height:760px">
-  <div class="kicker">ARCHCONTEXT · SEQUENCE · eadea4a9</div>
-  <div class="title">Project the accepted architecture model into documentation</div>
+<div class="board" style="height:1000px">
+  <div class="kicker">ARCHCONTEXT · SEQUENCE · 2df72eb3</div>
+  <div class="title">Render architecture documentation</div>
   <div class="legend">Purple: caller side · Grey dashed: return · Amber note: side effect or decision</div>
-  <div class="lifehead" style="left:324px;top:184px">Trigger<br>CLI · MCP · daemon task</div>
+  <div class="lifehead" style="left:324px;top:184px">Trigger<br>CLI · daemon task</div>
   <div class="lifehead" style="left:1164px;top:184px">Projection renderer</div>
 
   <div class="phase" style="left:64px;top:280px;width:1552px;height:104px"></div>
@@ -320,46 +312,46 @@ table.matrix { border-collapse: separate; border-spacing: 4px; font-size: 13px; 
     <path class="e-call e-dash" d="M1260 608 H424" marker-end="url(#s-ret)" />
     <path class="e-call e-dash" d="M1260 664 H424" marker-end="url(#s-ret)" />
   </svg>
-  <div class="elabel" style="left:432px;top:314px">CLI/MCP request — entrypoint.architecture-context.projection-service · sink render (renderArchitectureDocsProjectionFromInputs)</div>
+  <div class="elabel" style="left:432px;top:314px">CLI request — entrypoint.architecture-context.projection-service · sink render (renderArchitectureDocsProjectionFromInputs)</div>
   <div class="elabel" style="left:432px;top:378px">daemon task-complete stamp render — entrypoint.architecture-context.daemon · sink render-daemon (completeTaskProjectionDrift)</div>
 
   <div class="phase" style="left:64px;top:424px;width:1552px;height:104px"></div>
   <div class="phase-label" style="left:80px;top:432px">② Render decision</div>
-  <div class="note" style="left:1120px;top:456px;width:300px">P1/P2 flow proof and scale signals must be measured; proof is recorded per capability</div>
+  <div class="note" style="left:1120px;top:456px;width:300px">P1/P2 flow proof and scale signals are measured per capability</div>
 
   <div class="phase dashed" style="left:64px;top:560px;width:1552px;height:136px"></div>
   <div class="phase-label" style="left:80px;top:568px">③ Return to trigger</div>
   <div class="elabel" style="left:560px;top:584px">projected: emit the projection plan and its per-target stamps → return the plan</div>
   <div class="elabel" style="left:560px;top:672px">unmeasured: refuse to project rather than print an unmeasured guess → return a typed projection failure</div>
-  <div class="foot" style="left:64px;top:690px">Steps, labels and outcomes are the model's own flow (flow.architecture-context.projection-render); both entries render through the same renderer sink.</div>
+  <div class="foot" style="left:64px;top:744px">The CLI and task completion use the same renderer, as declared by flow.architecture-context.projection-render.</div>
 </div>
 </section>
 
 <!-- Board 5: interfaces and mounts -->
 <section>
 <h2 class="caption">5 · Interfaces and mounts</h2>
-<div class="board" style="height:900px">
-  <div class="kicker">ARCHCONTEXT · INTERFACES · eadea4a9</div>
+<div class="board" style="height:1000px">
+  <div class="kicker">ARCHCONTEXT · INTERFACES · 2df72eb3</div>
   <div class="title">Public surface</div>
-  <div class="legend">Chips group what each module exposes; the dark card lists what the local store persists</div>
+  <div class="legend">Public commands · document generation · shared contracts · runtime storage</div>
 
   <div class="panel" style="left:64px;top:184px;width:744px;height:300px">
     <b style="font-size:15px">Local surfaces</b>
     <p class="mono" style="margin:12px 0 0;font-size:12.5px;line-height:24px;color:#3B4048">
       <b>CLI</b> — archctx bin · fast hook-enqueue path · command dispatcher<br>
       <b>CLI</b> — archctx state-machines check: built-in rules, guard protection, code anchors<br>
-      <b>MCP</b> — local ArchContext tools over stdio · loopback HTTP · tool-loop transcript<br>
-      <b>RPC</b> — loopback RPC · auth · bounded decode · daemon control files<br>
+      <b>CLI</b> — archctx checkpoint --verify-green · archctx debt --base<br>
+      <b>RPC</b> — local socket · scoped requests · bounded decode · private control files<br>
       <b>Explorer</b> — loopback HTTP · SSE · token expiry and revocation
     </p>
   </div>
   <div class="panel" style="left:848px;top:184px;width:768px;height:300px">
-    <b style="font-size:15px">Cloud surface</b>
+    <b style="font-size:15px">Documentation workflow</b>
     <p class="mono" style="margin:12px 0 0;font-size:12.5px;line-height:24px;color:#3B4048">
-      <b>cloud</b> — GitHub OAuth · device authorization<br>
-      <b>cloud</b> — entitlements · Stripe webhook<br>
-      <b>cloud</b> — MCP metadata · ChatGPT directory<br>
-      <b>cloud</b> — notifications · settings console
+      <b>sync --check</b> — verify freshness without writing<br>
+      <b>docs plan</b> — preview changes and bind the worktree digest<br>
+      <b>docs apply</b> — require approval and the planned digest<br>
+      <b>projection publish</b> — opt-in publication via a rolling PR
     </p>
   </div>
 
@@ -368,61 +360,54 @@ table.matrix { border-collapse: separate; border-spacing: 4px; font-size: 13px; 
     <p class="mono" style="margin:12px 0 0;font-size:12.5px;line-height:24px;color:#3B4048">
       <b>schemas/runtime</b> — envelope · projection-target · projection-manifest · state-machine-check<br>
       <b>schemas/repo</b> — architecture-state-machine (the .archcontext/model/state-machines file)<br>
-      <b>schemas/cloud</b> — cloud egress envelope · entitlement<br>
-      <span style="color:#5A5F68">79 schema files · 17.6k lines — the typed contract every consumer validates against</span>
+
+      <span style="color:#5A5F68">85 tracked files · 24,357 lines under schemas/</span>
     </p>
   </div>
 
   <div class="dark" style="left:848px;top:520px;width:768px;height:260px">
-    <h3>SQLite local store (runtime state, not architecture authority)</h3>
+    <h3>SQLite local store · runtime state</h3>
     <p class="tree">schema migrations
 ChangeSet journals + recovery
 architecture ledger events
 evidence bindings · recommendation runs
-agent jobs · freshness</p>
+projection receipts · freshness</p>
   </div>
-  <div class="foot" style="left:64px;top:820px">YAML under .archcontext/ is the sole declarative architecture authority; SQLite files under the state root are discardable local caches and indexes (docs/spec.md).</div>
+  <div class="foot" style="left:64px;top:820px">Git tracks the declarative model in .archcontext/. The local runtime owns transactional writes, journals and evidence.</div>
 </div>
 </section>
 
 <!-- Board 6: remarks -->
 <section>
-<h2 class="caption">6 · Remarks</h2>
-<div class="board" style="height:900px">
-  <div class="kicker">ARCHCONTEXT · REMARKS · eadea4a9 · observations only; not scheduled work</div>
-  <div class="title">Remarks · 5</div>
-  <div class="legend"><span class="swatch" style="background:#B42318"></span>High · correctness or security boundary<span class="swatch" style="background:#B7791F"></span>Medium · structural burden<span class="swatch" style="background:#9AA0A8"></span>Low · naming and cleanup</div>
+<h2 class="caption">6 · Remarks and module documents</h2>
+<div class="board" style="height:1000px">
+  <div class="kicker">ARCHCONTEXT · REMARKS · 2df72eb3</div>
+  <div class="title">How to read this map</div>
+  <div class="legend">Source references and limits of the measurement</div>
   <div class="remarks" style="left:64px;top:184px;width:1552px">
-    <div class="remark medium">
-      <div class="meta">R-A1 · Medium · structure</div>
-      <h3>Import cycle core ↔ renderer</h3>
-      <p>packages/core and packages/core/projection-engine import each other (5 vs 2 value imports), so neither workspace slice can be reasoned about alone. No gate checks cycles inside a workspace. Direction: let the engines consume the renderer through a contracts port, or fold the cycle into one slice deliberately.</p>
-      <div class="ref">packages/core/projection-engine/src/index.ts · measure.ts at eadea4a9</div>
+    <div class="remark">
+      <div class="meta">R-A1 · Structure</div>
+      <h3>Two directions within core</h3>
+      <p>The core barrel re-exports the renderer. The renderer imports domain logic. Inspect the individual files before treating those two directions as a cycle.</p>
+      <div class="ref">packages/core/src/index.ts:10<br>packages/core/projection/src/index.ts:30</div>
     </div>
-    <div class="remark medium">
-      <div class="meta">R-A2 · Medium · measurement blind spot</div>
-      <h3>8 unresolved workspace imports from tooling</h3>
-      <p>Readback scripts import workspace test factories via subpaths that package exports do not declare, so the import matrix under-counts tooling → runtime edges. Direction: declare the test-factory subpath in local-runtime exports, or import through the package root.</p>
-      <div class="ref">scripts/architecture-ledger-al10-chaos-security-readback.ts · @archcontext/local-runtime/test/*</div>
+    <div class="remark">
+      <div class="meta">R-A2 · Measurement scope</div>
+      <h3>Files outside the map</h3>
+      <p>The eight groups omit 15 files with 4,387 lines in total. The largest are the evaluation runner and the workflow hook library. These totals describe the map grouping only.</p>
+      <div class="ref">evals/run.ts:1<br>.ai/hooks/lib/workflow-state.sh:1</div>
     </div>
-    <div class="remark medium">
-      <div class="meta">R-A3 · Medium · coverage</div>
-      <h3>6.1k LOC of code outside every model footprint</h3>
-      <p>evals/run.ts (1.7k), .ai/hooks/lib/workflow-state.sh (1.7k) and packages/local-runtime/local-store-sqlite/test/factories.ts (1.5k) are unassigned: no model node owns them, so the map and freshness never watch them. Direction: give them model nodes or declare them out of architectural scope.</p>
-      <div class="ref">evals/run.ts · .ai/hooks/lib/workflow-state.sh · packages/local-runtime/local-store-sqlite/test/factories.ts</div>
+    <div class="remark">
+      <div class="meta">R-A3 · Ownership</div>
+      <h3>Repository and workspace scope</h3>
+      <p>One host serves multiple repositories. Each request carries both a repository anchor and a workspace root. Use both when tracing a checkpoint.</p>
+      <div class="ref">packages/local-runtime/host/src/protocol.ts:18</div>
     </div>
-    <div class="remark medium">
-      <div class="meta">R-A4 · Medium · stale references <span class="tag">needs owner decision</span></div>
-      <h3>Capability context still names deleted module pages</h3>
-      <p>.ai/context/capabilities.json points at deleted module pages under docs/architecture/modules/. The repo-harness 0.32 refresh removed the docs/architecture/index.md requirement from .ai/harness/policy.json. Direction: refresh capabilities.json from the repo-harness template.</p>
-      <div class="ref">.ai/context/capabilities.json:15</div>
-    </div>
-    <div class="remark medium">
-      <div class="meta">R-A5 · Medium · model gap <span class="tag">needs owner decision</span></div>
-      <h3>No behavior board: the state machine has no behaviorSpecs entry</h3>
-      <p>state-machine.architecture-context.agent-job is declared under .archcontext/model/state-machines/ and projected into the capability doc (7 reachable global states, 15 transitions), but no model node carries <span class="mono">extensions.behaviorSpecs</span>, so measure.ts reports an empty <span class="mono">modules[].behaviorSpecs</span> for every module and this map has no behavior (statechart) board. Direction: point component.architecture-context.core.state-machine-engine at the spec through extensions.behaviorSpecs, then refresh this map with the board.</p>
-      <div class="ref">.archcontext/model/state-machines/state-machine.architecture-context.agent-job.yaml · measure.ts behaviorSpecsByModule</div>
-    </div>
+  </div>
+  <div class="panel" style="left:64px;top:544px;width:1552px">
+    <h3>Module documents</h3>
+    <p>All eight groups belong to the same capability. Its shared document covers contracts, schemas, core engines, rendering, state machines, local runtime, CLI and tooling.</p>
+    <a href="modules/architecture/context.md">Architecture Context · capability document →</a>
   </div>
 </div>
 </section>
@@ -432,19 +417,18 @@ agent jobs · freshness</p>
 {
   "schema": "archimap/v1",
   "project": "ArchContext",
-  "base": "eadea4a9",
-  "generated": "2026-11-11",
+  "base": "2df72eb3",
+  "generated": "2026-12-12",
   "sources": [".archcontext/model", "measure.ts archimap-measure/v1"],
-  "boards": ["overview", "dependencies", "topology", "sequence", "interfaces", "remarks"],
+  "boards": ["overview", "dependencies", "topology", "sequence", "interfaces", "remarks-and-documents"],
   "modules": [
     { "id": "capability-root", "label": "Capability root", "include": ["schemas/**"], "exclude": [], "nodes": ["capability.architecture.context"], "docs": ["docs/architecture/modules/architecture/context.md"] },
     { "id": "contracts", "label": "Contracts", "include": ["packages/contracts/src/**"], "exclude": ["packages/contracts/test/**"], "nodes": ["module.architecture-context.contracts"], "docs": ["docs/architecture/modules/architecture/context.md"] },
-    { "id": "core", "label": "Core engines", "include": ["packages/core/**/src/**"], "exclude": ["packages/core/**/test/**", "packages/core/projection-engine/src/**", "packages/core/state-machine-engine/src/**"], "nodes": ["module.architecture-context.core", "component.architecture-context.core.agent-orchestrator", "component.architecture-context.core.application", "component.architecture-context.core.architecture-delta", "component.architecture-context.core.architecture-domain", "component.architecture-context.core.architecture-ledger", "component.architecture-context.core.changeset-engine", "component.architecture-context.core.context-compiler", "component.architecture-context.core.module-statistics", "component.architecture-context.core.policy-engine", "component.architecture-context.core.practice-catalog", "component.architecture-context.core.practice-engine", "component.architecture-context.core.pressure-engine", "component.architecture-context.core.recommendation-engine", "component.architecture-context.core.reconcile-engine", "component.architecture-context.core.refactor-assessment", "component.architecture-context.core.refactor-decision", "component.architecture-context.core.retrieval", "component.architecture-context.core.review-engine"], "docs": ["docs/architecture/modules/architecture/context.md"] },
-    { "id": "renderer", "label": "Projection renderer", "include": ["packages/core/projection-engine/src/**"], "exclude": [], "nodes": ["component.architecture-context.projection-renderer"], "docs": ["docs/architecture/modules/architecture/context.md"] },
-    { "id": "state-machine-engine", "label": "State machine engine", "include": ["packages/core/state-machine-engine/src/**"], "exclude": [], "nodes": ["component.architecture-context.core.state-machine-engine"], "docs": ["docs/architecture/modules/architecture/context.md"] },
-    { "id": "local-runtime", "label": "Local runtime", "include": ["packages/local-runtime/**/src/**"], "exclude": ["packages/local-runtime/**/test/**"], "nodes": ["module.architecture-context.local-runtime", "component.architecture-context.local-runtime.agent-jobs", "component.architecture-context.local-runtime.architecture-book", "component.architecture-context.local-runtime.audit", "component.architecture-context.local-runtime.control-file-security", "component.architecture-context.local-runtime.egress-admission", "component.architecture-context.local-runtime.explorer-server", "component.architecture-context.local-runtime.external-documentation", "component.architecture-context.local-runtime.ledger-admin", "component.architecture-context.local-runtime.local-store-sqlite", "component.architecture-context.local-runtime.process-liveness", "component.architecture-context.local-runtime.projection-apply", "component.architecture-context.local-runtime.projection-paths", "component.architecture-context.local-runtime.projection-service", "component.architecture-context.local-runtime.public-entrypoints", "component.architecture-context.local-runtime.recommendations", "component.architecture-context.local-runtime.rpc-client", "component.architecture-context.local-runtime.rpc-server", "component.architecture-context.local-runtime.runtime-daemon", "component.architecture-context.local-runtime.runtime-state-paths"], "docs": ["docs/architecture/modules/architecture/context.md"] },
-    { "id": "surfaces", "label": "Surfaces", "include": ["packages/surfaces/**/src/**"], "exclude": ["packages/surfaces/**/test/**"], "nodes": ["module.architecture-context.surfaces", "component.architecture-context.surfaces.cli", "component.architecture-context.surfaces.mcp-local"], "docs": ["docs/architecture/modules/architecture/context.md"] },
-    { "id": "cloud", "label": "Cloud control plane", "include": ["packages/cloud/**/src/**"], "exclude": ["packages/cloud/**/test/**"], "nodes": ["module.architecture-context.cloud", "component.architecture-context.cloud.control-plane"], "docs": ["docs/architecture/modules/architecture/context.md"] },
+    { "id": "core", "label": "Core engines", "include": ["packages/core/**/src/**"], "exclude": ["packages/core/**/test/**", "packages/core/projection/src/**", "packages/core/analysis/state-machine-engine/src/**"], "nodes": ["module.architecture-context.core", "component.architecture-context.core.application", "component.architecture-context.core.architecture-delta", "component.architecture-context.core.architecture-domain", "component.architecture-context.core.architecture-ledger", "component.architecture-context.core.changeset-engine", "component.architecture-context.core.context-compiler", "component.architecture-context.core.module-statistics", "component.architecture-context.core.policy-engine", "component.architecture-context.core.practice-catalog", "component.architecture-context.core.practice-engine", "component.architecture-context.core.pressure-engine", "component.architecture-context.core.recommendation-engine", "component.architecture-context.core.refactor-assessment", "component.architecture-context.core.refactor-decision", "component.architecture-context.core.retrieval", "component.architecture-context.core.review-engine"], "docs": ["docs/architecture/modules/architecture/context.md"] },
+    { "id": "renderer", "label": "Projection renderer", "include": ["packages/core/projection/src/**"], "exclude": [], "nodes": ["component.architecture-context.projection-renderer"], "docs": ["docs/architecture/modules/architecture/context.md"] },
+    { "id": "state-machine-engine", "label": "State machine engine", "include": ["packages/core/analysis/state-machine-engine/src/**"], "exclude": [], "nodes": ["component.architecture-context.core.state-machine-engine"], "docs": ["docs/architecture/modules/architecture/context.md"] },
+    { "id": "local-runtime", "label": "Local runtime", "include": ["packages/local-runtime/**/src/**"], "exclude": ["packages/local-runtime/**/test/**"], "nodes": ["module.architecture-context.local-runtime", "component.architecture-context.local-runtime.egress-admission", "component.architecture-context.local-runtime.explorer-server", "component.architecture-context.local-runtime.external-documentation", "component.architecture-context.local-runtime.local-store-sqlite", "component.architecture-context.local-runtime.projection-paths", "component.architecture-context.local-runtime.projection-service", "component.architecture-context.local-runtime.public-entrypoints", "component.architecture-context.local-runtime.recommendations", "component.architecture-context.local-runtime.rpc-client", "component.architecture-context.local-runtime.rpc-server", "component.architecture-context.local-runtime.runtime-daemon", "component.architecture-context.local-runtime.runtime-state-paths"], "docs": ["docs/architecture/modules/architecture/context.md"] },
+    { "id": "surfaces", "label": "Surfaces", "include": ["packages/surfaces/**/src/**"], "exclude": ["packages/surfaces/**/test/**"], "nodes": ["module.architecture-context.surfaces", "component.architecture-context.surfaces.cli"], "docs": ["docs/architecture/modules/architecture/context.md"] },
     { "id": "tooling", "label": "Dev tooling", "include": ["scripts/**"], "exclude": ["scripts/**/*.test.ts"], "nodes": ["module.architecture-context.tooling"], "docs": ["docs/architecture/modules/architecture/context.md"] }
   ]
 }

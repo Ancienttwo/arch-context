@@ -1,5 +1,5 @@
 id: "relation.architecture-context.rpc-control.runtime-state-paths"
-intent: "Resolve daemon connection, lock and review-run paths through the shared state path authority"
+intent: "Resolve host connection, lock and repository storage paths"
 kind: "calls"
 schemaVersion: "archcontext.relation/v1"
 source: "component.architecture-context.local-runtime.rpc-server"

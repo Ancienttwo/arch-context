@@ -18,5 +18,6 @@ source:
     - "packages/local-runtime/host/runtime-daemon/src/projection-adoption.ts"
     - "packages/local-runtime/host/runtime-daemon/src/projection-check.ts"
     - "packages/local-runtime/host/runtime-daemon/src/projection-protocol.ts"
+    - "packages/local-runtime/host/runtime-daemon/src/projection-writer.ts"
 status: "active"
-summary: "Owns documentation and agent-context projection rendering, adoption, fixed points, receipt delivery and recovery for typed daemon requests shared by CLI and MCP."
+summary: "Renders documentation and agent context, manages projection adoption, checks freshness and coordinates approved writes and their receipts."

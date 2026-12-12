@@ -1,0 +1,6 @@
+id: "relation.architecture-context.rpc-server.runtime-daemon"
+intent: "Dispatch authorized operations to the repository daemon"
+kind: "calls"
+schemaVersion: "archcontext.relation/v1"
+source: "component.architecture-context.local-runtime.rpc-server"
+target: "component.architecture-context.local-runtime.runtime-daemon"
