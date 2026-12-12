@@ -339,6 +339,10 @@ describe("machine-wide singleton archctxd host & shared pools", () => {
       expect(concurrentElapsedMs).toBeLessThan(15_000);
 
       // Explicit (repositoryAnchor, workspaceRoot) scope is required on RPC requests.
+      // TODO(oven-sh/bun#33261): Bun 1.4.5's `.rejects` pumps the event loop synchronously. Entered
+      // straight from the status reply's pipe read callback, it blocks the Windows read re-arm, so the
+      // reply arrives only after the RPC deadline. Remove this turn once the pinned Bun ships the fix.
+      await new Promise<void>((resolveTurn) => setImmediate(resolveTurn));
       await expect(clients[0]!.request("host.codeFacts.inspect")).rejects.toMatchObject({
         code: "AC_SCHEMA_INVALID",
         reasonCode: "rpc-input-invalid"
