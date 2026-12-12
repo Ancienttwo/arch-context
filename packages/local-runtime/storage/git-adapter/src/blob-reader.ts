@@ -66,7 +66,7 @@ export function readOnlyGit(root: string, operation: GitReadOperation, args: str
 export async function readOnlyGitAsync(root: string, operation: GitReadOperation, args: string[], options: GitReadOptions = {}): Promise<Buffer> {
   const argv = readOnlyGitArgv(operation, args, options);
   const maxBytes = gitReadMaxBytes(options);
-  const { failure, stdout, stderr } = await new Promise<{ failure: GitReadFailure | undefined; stdout: Buffer; stderr: Buffer }>((settle) => {
+  const { failure, stdout, stderr } = await new Promise<{ failure: GitReadFailure | undefined; stdout: Buffer; stderr: Buffer }>((resolveRead) => {
     const child = spawn("git", argv, { cwd: root, env: localGitEnv(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
@@ -78,6 +78,13 @@ export async function readOnlyGitAsync(root: string, operation: GitReadOperation
       child.kill();
     };
     const timer = setTimeout(() => stop("timeout"), options.timeoutMs ?? NATIVE_CONTEXT_LIMITS.gitTimeoutMs);
+    let settled = false;
+    const settle = (failed: GitReadFailure | undefined) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolveRead({ failure: failed, stdout: Buffer.concat(out), stderr: Buffer.concat(err) });
+    };
     child.stdout.on("data", (chunk: Buffer) => {
       outBytes += chunk.length;
       if (outBytes > maxBytes) stop("overflow");
@@ -90,12 +97,9 @@ export async function readOnlyGitAsync(root: string, operation: GitReadOperation
     });
     // Git may exit before it reads all input; the exit status reports that, not the broken pipe.
     child.stdin.on("error", () => {});
-    child.once("error", () => { failure ??= "unavailable"; });
-    child.once("close", (status) => {
-      clearTimeout(timer);
-      if (status !== 0) failure ??= "unavailable";
-      settle({ failure, stdout: Buffer.concat(out), stderr: Buffer.concat(err) });
-    });
+    // A process that never started emits `error` and may emit no `close`.
+    child.once("error", () => settle(failure ?? "unavailable"));
+    child.once("close", (status) => settle(failure ?? (status === 0 ? undefined : "unavailable")));
     child.stdin.end(options.input);
   });
   return checkedGitReadOutput(operation, options, failure, stdout, stderr);

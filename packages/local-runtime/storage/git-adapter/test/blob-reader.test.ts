@@ -36,6 +36,7 @@ describe("checked Git blob reader", () => {
     expect(() => readOnlyGit("/missing/repo", "rev-parse", ["--output=outside"])).toThrow("native-context-git-read-failed");
     expect(() => readOnlyGit("/missing/repo", "checkout" as any, ["HEAD"])).toThrow("native-context-git-read-failed");
     await expect(readOnlyGitAsync("/missing/repo", "cat-file", ["--filters", "HEAD"])).rejects.toThrow("native-context-git-read-failed");
+    await expect(readOnlyGitAsync("/missing/repo", "rev-parse", ["HEAD"])).rejects.toMatchObject({ reasonCode: "native-context-git-read-failed", details: { category: "unavailable" } });
   });
   test("history log accepts only its fixed NUL-delimited shape", () => {
     const sha = readOnlyGit(process.cwd(), "rev-parse", ["HEAD"]).toString().trim();
