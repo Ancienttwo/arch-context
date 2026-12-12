@@ -1,6 +1,7 @@
 import {
   REFACTOR_RESOLUTION_EVIDENCE_SCHEMA_VERSION,
   digestJson,
+  outcomeSatisfied,
   refactorResolutionEvidenceDigest,
   refactorSnapshotScopeDigest,
   refactorVerifyInvariantIssues,
@@ -21,6 +22,7 @@ import {
 } from "@archcontext/contracts";
 import {
   bidirectionalModulePairs,
+  modelDigest,
   residualCycleMemberCount,
   resolveOwnership,
   type ModuleStatisticsTrackedFileV1
@@ -394,7 +396,7 @@ export function evaluateResolution(input: RefactorResolutionInputV1): RefactorRe
   // The relation kill list is decided against `afterModel` and the path kill list against
   // `afterTrackedFiles`, but the measured metrics come from `afterSnapshot`. Two reads of the same
   // HEAD can diverge, so both are re-derived and compared to what the snapshot bound.
-  const modelBound = nativeModelDigest(input.afterModel) === input.afterSnapshot.modelDigest;
+  const modelBound = modelDigest(input.afterModel, []) === input.afterSnapshot.modelDigest;
   if (!modelBound) {
     residuals.push({ code: "after-model-mismatch", subject: input.afterSnapshot.modelDigest, severity: "error" });
   }
@@ -467,12 +469,8 @@ export function evaluateResolution(input: RefactorResolutionInputV1): RefactorRe
         const memberSet = new Set(members);
         const allStillPresent = members.every((id) => input.afterSnapshot.modules.some((m) => m.nodeId === id));
         if (allStillPresent) {
-          const sumMemberEdges = (snap: ModuleStatisticsSnapshotV1) =>
-            snap.moduleDependencies
-              .filter((edge) => memberSet.has(edge.fromNodeId) && memberSet.has(edge.toNodeId))
-              .reduce((total, edge) => total + edge.distinctFileEdgeCount, 0);
-          const beforeEdges = sumMemberEdges(before);
-          const afterEdges = sumMemberEdges(input.afterSnapshot);
+          const beforeEdges = memberEdgeCount(before, memberSet);
+          const afterEdges = memberEdgeCount(input.afterSnapshot, memberSet);
           const footprintChanged = members.some((id) => {
             const bMod = before.modules.find((m) => m.nodeId === id);
             const aMod = input.afterSnapshot.modules.find((m) => m.nodeId === id);
@@ -713,25 +711,13 @@ function decideDisposition(input: {
   return satisfied === 0 ? "not_improved" : "partially_resolved";
 }
 
-/**
- * The frozen `outcomeSatisfied` rule from `packages/contracts`, which does not export it. The
- * authority stays there: `refactorVerifyInvariantIssues` recomputes every `satisfied` flag and
- * `evaluateResolution` throws on any disagreement, so a drift between the two fails closed rather
- * than shipping a verdict this file invented.
- */
-function outcomeSatisfied(outcome: RefactorTargetOutcomeV1, observedValue: number | null): boolean {
-  switch (outcome.operator) {
-    case "absent":
-      return observedValue === null || observedValue === 0;
-    case "present":
-      return observedValue !== null && observedValue !== 0;
-    case "equals":
-      return observedValue !== null && outcome.value !== null && observedValue === outcome.value;
-    case "greater_than":
-      return observedValue !== null && outcome.value !== null && observedValue > outcome.value;
-    case "less_than":
-      return observedValue !== null && outcome.value !== null && observedValue < outcome.value;
+/** Count both directions inside the measured member set. */
+export function memberEdgeCount(snapshot: ModuleStatisticsSnapshotV1, members: ReadonlySet<string>): number {
+  let count = 0;
+  for (const edge of snapshot.moduleDependencies) {
+    if (members.has(edge.fromNodeId) && members.has(edge.toNodeId)) count += edge.distinctFileEdgeCount;
   }
+  return count;
 }
 
 function sealOutcome(outcome: Omit<RefactorTargetOutcomeV1, "outcomeId">): RefactorTargetOutcomeV1 {
@@ -757,19 +743,6 @@ function dedupeOutcomes(outcomes: readonly RefactorTargetOutcomeV1[]): RefactorT
 /** Ordered by id, exactly as the snapshot builder orders every model collection before digesting. */
 function byDeclaredId(left: { id: string }, right: { id: string }): number {
   return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
-}
-
-/**
- * The snapshot builder's `modelDigest`, recomputed. `@archcontext/core/module-statistics` exports
- * no helper for it, so this is `digestJson` over the same canonical input the builder digests; a
- * drift between the two reads as an unbound model and forces `stale` rather than a silent pass.
- */
-function nativeModelDigest(model: NativeModel): string {
-  return digestJson({
-    nodes: [...model.nodes].sort(byDeclaredId),
-    relations: [...model.relations].sort(byDeclaredId),
-    flows: [...(model.flows ?? [])].sort(byDeclaredId)
-  } as unknown as Json);
 }
 
 /**

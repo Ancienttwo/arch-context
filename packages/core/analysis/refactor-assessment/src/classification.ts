@@ -1,9 +1,6 @@
 import {
-  digestJson,
   type ArchitectureMajorChangeReasonCode,
-  type DependencyConstraintV1,
   type EvidenceCoverageLevelV2,
-  type Json,
   type ModuleStatisticsSnapshotV1,
   type ModuleStatisticsV1,
   type RefactorAssessmentV1,
@@ -339,16 +336,6 @@ export function derivePressure(observations: RefactorObservationV1[], snapshot: 
     score,
     signalIds: [...new Set(observations.flatMap((observation) => observation.signalIds))].sort()
   };
-}
-
-/** Mirrors the snapshot builder's model digest; it is the only way to bind a model to a snapshot. */
-export function modelDigest(model: NativeModel, constraints: DependencyConstraintV1[]): string {
-  return digestJson({
-    nodes: [...model.nodes].sort((left, right) => compare(left.id, right.id)),
-    relations: [...model.relations].sort((left, right) => compare(left.id, right.id)),
-    flows: [...(model.flows ?? [])].sort((left, right) => compare(left.id, right.id)),
-    ...(constraints.length === 0 ? {} : { constraints: [...constraints].sort((left, right) => compare(left.id, right.id)) })
-  } as unknown as Json);
 }
 
 export function compare(left: string, right: string): number {

@@ -18,7 +18,7 @@ import {
 } from "@archcontext/contracts";
 import { ancestorChain, bindRepository, type NativeNode } from "@archcontext/core/architecture-domain";
 import { resolveOwnership } from "@archcontext/core/module-statistics";
-import { deriveObservationOutcomes, readSnapshotMetric, type RefactorResolutionMetric, type SymbolKillListResolutionFactV1 } from "@archcontext/core/refactor-assessment";
+import { deriveObservationOutcomes, memberEdgeCount, readSnapshotMetric, type RefactorResolutionMetric, type SymbolKillListResolutionFactV1 } from "@archcontext/core/refactor-assessment";
 import { verifyBuiltinSymbolKillList } from "@archcontext/local-runtime/builtin-code-facts";
 import { listGitVisibleFiles, localGitEnv, readCurrentBranch, readHeadSha, readGitBlobTree, resolveNativeGitSnapshot } from "@archcontext/local-runtime/git-adapter";
 import { runtimeStatePaths } from "@archcontext/local-runtime/local-store-sqlite";
@@ -175,9 +175,7 @@ function isCoChangeWindowDecay(
   const allPresent = decision.affectedNodeIds.every((id) => snapshot.modules.some((mod) => mod.nodeId === id));
   if (!allPresent) return false;
 
-  const afterPairEdges = snapshot.moduleDependencies
-    .filter((edge) => memberIds.has(edge.fromNodeId) && memberIds.has(edge.toNodeId))
-    .reduce((sum, edge) => sum + edge.distinctFileEdgeCount, 0);
+  const afterPairEdges = memberEdgeCount(snapshot, memberIds);
   const beforePairEdges = decision.observationMetrics?.modulePairEdgeCount ?? null;
   if (beforePairEdges !== null && beforePairEdges > 0 && afterPairEdges >= beforePairEdges) {
     return true;

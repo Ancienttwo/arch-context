@@ -33,7 +33,7 @@ ArchContext 是嵌入 Agentic Coding Runtime 的本地优先软件架构控制�
   - **Runtime & Workspaces**: TypeScript + Node.js `>=22.22 <27` + Bun (`1.4.5`) workspaces，收口为 4 个包边界：`@archcontext/contracts`（纯契约与 JSON Schema）、`@archcontext/core`（纯领域逻辑，禁止依赖 runtime/surfaces）、`@archcontext/local-runtime`（进程内运行宿与适配器）、`@archcontext/surfaces`（CLI 入口与分发表面）。单一公开 CLI 包交付：`archctx`（及同版本公共契约包 `archctx-contracts`）。
   - **Built-In Content-Addressed Code Facts Engine (ADR-0059)**: 内置 `@archcontext/local-runtime/code-facts-extractor`、`code-facts-store` 与 `builtin-code-facts`，使用 `web-tree-sitter` WASM 语法（`@vscode/tree-sitter-wasm`）覆盖 TypeScript、TSX、JavaScript、Python、Go 与 Rust。单文件 AST 事实以 `(blob_sha256, language, extractor_version)` 为键去重存储在仓库级 `<stateRoot>/repositories/<storage-repository-id>/code-facts.sqlite`（`git_oid_map`、`blob_facts`、`blob_declarations`、`blob_imports`、`blob_occurrences`、`blob_decl_fts`），跨工作树共享且工作区零写入（禁止产生 `.codegraph/` 或 `$TMPDIR` 数据库克隆）。
   - **Git YAML Sole Declarative Authority**: `.archcontext/model/`（节点、关系、约束、流、状态机）、`.archcontext/manifest.yaml`、`.archcontext/policies/`、`.archcontext/refactor-decisions/` 与 `docs/adr/` 是唯一声明式事实真源。本地工作树缓存 `<stateRoot>/repositories/<storage-repository-id>/worktrees/<storage-workspace-id>/local-cache-v2.sqlite` 仅保存可丢弃的架构债务基准缓存、外置文档缓存及 `kv_cache` 运行记录；ADR-0040 的四阶段 SQLite 混合账本晋级状态机（`yaml → dual → ledger-shadow → ledger-authoritative`）已退役，所有变更通过轻量事务性 `ChangeSetJournalPort` 原子落盘到 Git YAML 文件。
-  - **Stateless Read Paths**: `resolve`、`docs anchors`、`flows check`、`deps`、`checkpoint`、`freshness`、`verify` 与 `export native` 均在进程内以只读方式运行（不启动后台守护进程，不向工作树写入临时状态）。
+  - **Stateless Read Paths**: `resolve`、`docs anchors`、`flows check`、`deps`、普通 `checkpoint`、`freshness`、`verify` 与 `export native` 均在进程内以只读方式运行（不启动后台守护进程，不向工作树写入临时状态）。
 - **Privacy & Security**:
   - 零源码上传与零秘密泄漏：SQLite 缓存、事件记录、证据绑定与公开错误信封（`FailureError` / `archcontext.envelope/v1`）严禁持久化源码正文、原始 diff/patch、Prompt/Completion 或凭证；越界与敏感字段在持久化边界和公开信封边界 fail-closed 拦截。
   - 本地离线默认安全：除显式开启的可选 `context7` 外置文档查询或用户主动调用 `archctx projection publish` 外，Local Core 全流程无网络出站。
@@ -94,6 +94,12 @@ keeps its explicit `docs apply` route. Missing floors retain the existing behavi
 layout; renders preserve declared floors.
 
 ### Accepted Projection Delivery Recovery
+
+**Compatibility scope for 0.21.x** — The following guarantees apply to historical receipt
+producers and their recovery tooling. The current CLI exposes neither `projection recover`
+nor `projection readback`. The published recovery schemas remain available to read older
+records. A lost response requires operator reconciliation with the original compatible
+producer. Current snapshot and drift checks alone cannot establish delivery.
 
 Committed projection failures preserve `AC_PROJECTION_APPLY_COMMITTED`, severity `error`,
 `retryable: false` and action `readback-committed-projection-apply`. Their dedicated closed
@@ -243,6 +249,11 @@ Stateless read commands (`resolve`, `docs anchors`, `flows check`, `deps`, `chec
 `verify`, `export native`) execute in process against Git YAML and read-only `code-facts.sqlite`.
 `flows check` and `projection freshness` may refresh `code-facts.sqlite` when invoked for freshness
 checks (ADR-0056); `verify` and `docs anchors` never mutate `code-facts.sqlite`.
+
+The ordinary `checkpoint` reads debt in process. The CLI routes `checkpoint --verify-green`
+and `debt --delta` through the singleton host. When a projection manifest exists, green
+verification requires a successful sync check carrying explicit freshness evidence.
+A failed check propagates its error. Without a baseline, intent verification still works.
 
 ## Release State
 
