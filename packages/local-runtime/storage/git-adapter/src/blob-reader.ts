@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { NativeContextError, NATIVE_CONTEXT_LIMITS, nativeByteCompare } from "@archcontext/contracts";
@@ -41,6 +41,77 @@ export function localGitEnv(): NodeJS.ProcessEnv {
 
 /** Whitelisted read operations only; never a shell, lazy fetch, filter or index writer. */
 export function readOnlyGit(root: string, operation: GitReadOperation, args: string[], options: GitReadOptions = {}): Buffer {
+  const argv = readOnlyGitArgv(operation, args, options);
+  const result = spawnSync("git", argv, {
+    cwd: root,
+    env: localGitEnv(),
+    input: options.input,
+    maxBuffer: gitReadMaxBytes(options),
+    timeout: options.timeoutMs ?? NATIVE_CONTEXT_LIMITS.gitTimeoutMs,
+    stdio: ["pipe", "pipe", "pipe"]
+  });
+  const code = (result.error as NodeJS.ErrnoException | undefined)?.code;
+  const failure: GitReadFailure | undefined = code === "ENOBUFS" ? "overflow"
+    : code === "ETIMEDOUT" ? "timeout"
+    : result.error || result.status !== 0 ? "unavailable"
+    : undefined;
+  return checkedGitReadOutput(operation, options, failure, result.stdout, result.stderr);
+}
+
+/**
+ * `readOnlyGit` without blocking the event loop, for the long-lived daemon that serves many
+ * worktrees at once: on Windows each Git process costs 100-200 ms, so synchronous reads serialize
+ * every caller. Same whitelist, environment, limits and failures as `readOnlyGit`.
+ */
+export async function readOnlyGitAsync(root: string, operation: GitReadOperation, args: string[], options: GitReadOptions = {}): Promise<Buffer> {
+  const argv = readOnlyGitArgv(operation, args, options);
+  const maxBytes = gitReadMaxBytes(options);
+  const { failure, stdout, stderr } = await new Promise<{ failure: GitReadFailure | undefined; stdout: Buffer; stderr: Buffer }>((resolveRead) => {
+    const child = spawn("git", argv, { cwd: root, env: localGitEnv(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    const out: Buffer[] = [];
+    const err: Buffer[] = [];
+    let outBytes = 0;
+    let errBytes = 0;
+    let failure: GitReadFailure | undefined;
+    const stop = (reason: GitReadFailure) => {
+      failure ??= reason;
+      child.kill();
+    };
+    const timer = setTimeout(() => stop("timeout"), options.timeoutMs ?? NATIVE_CONTEXT_LIMITS.gitTimeoutMs);
+    let settled = false;
+    const settle = (failed: GitReadFailure | undefined) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolveRead({ failure: failed, stdout: Buffer.concat(out), stderr: Buffer.concat(err) });
+    };
+    child.stdout.on("data", (chunk: Buffer) => {
+      outBytes += chunk.length;
+      if (outBytes > maxBytes) stop("overflow");
+      else out.push(chunk);
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      errBytes += chunk.length;
+      if (errBytes > maxBytes) stop("overflow");
+      else err.push(chunk);
+    });
+    // Git may exit before it reads all input; the exit status reports that, not the broken pipe.
+    child.stdin.on("error", () => {});
+    // A process that never started emits `error` and may emit no `close`.
+    child.once("error", () => settle(failure ?? "unavailable"));
+    child.once("close", (status) => settle(failure ?? (status === 0 ? undefined : "unavailable")));
+    child.stdin.end(options.input);
+  });
+  return checkedGitReadOutput(operation, options, failure, stdout, stderr);
+}
+
+type GitReadFailure = "overflow" | "timeout" | "unavailable";
+
+function gitReadMaxBytes(options: GitReadOptions): number {
+  return options.maxBytes ?? NATIVE_CONTEXT_LIMITS.treeListingBytes;
+}
+
+function readOnlyGitArgv(operation: GitReadOperation, args: string[], options: GitReadOptions): string[] {
   if (!["rev-parse", "ls-tree", "ls-files", "cat-file", "log"].includes(operation)) throw new NativeContextError("native-context-git-read-failed", { category: "unsupported-operation" });
   const unsafeArguments = (): never => { throw new NativeContextError("native-context-git-read-failed", { operation, category: "unsupported-read-arguments" }); };
   if (operation === "rev-parse") {
@@ -68,24 +139,17 @@ export function readOnlyGit(root: string, operation: GitReadOperation, args: str
     if (args.length !== 1 || !["--batch", "--batch-check"].includes(args[0]!)) unsafeArguments();
     if (options.input && (!options.input.endsWith("\n") || options.input.slice(0, -1).split("\n").some(oid => !OBJECT_ID.test(oid)))) unsafeArguments();
   }
-  const result = spawnSync("git", ["--no-pager", "--no-replace-objects", "-c", "core.fsmonitor=false", ...(operation === "log" ? ["-c", "log.showSignature=false"] : []), operation, ...args], {
-    cwd: root,
-    env: localGitEnv(),
-    input: options.input,
-    maxBuffer: options.maxBytes ?? NATIVE_CONTEXT_LIMITS.treeListingBytes,
-    timeout: options.timeoutMs ?? NATIVE_CONTEXT_LIMITS.gitTimeoutMs,
-    stdio: ["pipe", "pipe", "pipe"]
-  });
-  if (result.error || result.status !== 0) {
-    const code = (result.error as NodeJS.ErrnoException | undefined)?.code;
-    if (code === "ENOBUFS") throw new NativeContextError("native-context-limit-exceeded", { limit: "git-read-output", maximum: options.maxBytes ?? NATIVE_CONTEXT_LIMITS.treeListingBytes });
-    throw new NativeContextError("native-context-git-read-failed", { operation, category: code === "ETIMEDOUT" ? "timeout" : "unavailable" });
-  }
+  return ["--no-pager", "--no-replace-objects", "-c", "core.fsmonitor=false", ...(operation === "log" ? ["-c", "log.showSignature=false"] : []), operation, ...args];
+}
+
+function checkedGitReadOutput(operation: GitReadOperation, options: GitReadOptions, failure: GitReadFailure | undefined, stdout: Buffer, stderr: Buffer): Buffer {
+  if (failure === "overflow") throw new NativeContextError("native-context-limit-exceeded", { limit: "git-read-output", maximum: gitReadMaxBytes(options) });
+  if (failure !== undefined) throw new NativeContextError("native-context-git-read-failed", { operation, category: failure === "timeout" ? "timeout" : "unavailable" });
   // Git's normal disambiguation preference is not an unambiguous native selector.
-  if (operation === "rev-parse" && /warning: refname .+ is ambiguous\./.test(result.stderr.toString("utf8"))) {
+  if (operation === "rev-parse" && /warning: refname .+ is ambiguous\./.test(stderr.toString("utf8"))) {
     throw new NativeContextError("native-context-ref-unavailable", { category: "ambiguous" });
   }
-  return result.stdout;
+  return stdout;
 }
 
 export function stripGitLineTerminator(value: string): string {

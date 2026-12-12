@@ -33,7 +33,9 @@ import {
   readGitBlobTree,
   readGitBlobs,
   readHeadSha,
+  readHeadShaAsync,
   readOnlyGit,
+  readOnlyGitAsync,
   resolveNativeGitSnapshot,
   type GitBlobDecodeLimits,
   type GitBlobRequest
@@ -327,10 +329,11 @@ interface StagedIndexRecord {
   path: string;
 }
 
-function readGitStageEntries(root: string): StagedIndexRecord[] {
-  const raw = decodeUtf8(
-    readOnlyGit(root, "ls-files", ["--stage", "-z", "--"], { maxBytes: TREE_LISTING_MAX_BYTES })
-  );
+const STAGE_LISTING_ARGS = ["--stage", "-z", "--"];
+const WORKTREE_STATUS_ARGS = ["--modified", "--deleted", "--others", "--exclude-standard", "-z", "--"];
+
+function parseGitStageEntries(listing: Buffer): StagedIndexRecord[] {
+  const raw = decodeUtf8(listing);
   const out: StagedIndexRecord[] = [];
   for (const token of raw.split("\0")) {
     if (!token) continue;
@@ -350,22 +353,39 @@ function readGitStageEntries(root: string): StagedIndexRecord[] {
   return out;
 }
 
-function readWorktreeStatusPaths(root: string): Set<string> {
-  const raw = decodeUtf8(
-    readOnlyGit(
-      root,
-      "ls-files",
-      ["--modified", "--deleted", "--others", "--exclude-standard", "-z", "--"],
-      { maxBytes: TREE_LISTING_MAX_BYTES }
-    )
-  );
+function parseWorktreeStatusPaths(listing: Buffer): Set<string> {
   const dirty = new Set<string>();
-  for (const path of raw.split("\0")) {
+  for (const path of decodeUtf8(listing).split("\0")) {
     if (path && isRepoRelativePosixPath(path)) {
       dirty.add(path);
     }
   }
   return dirty;
+}
+
+/** What Git reports about a worktree: everything a worktree manifest reads from Git before it touches files. */
+interface WorktreeGitState {
+  headSha: string;
+  staged: StagedIndexRecord[];
+  dirtyPaths: Set<string>;
+}
+
+function readWorktreeGitState(root: string): WorktreeGitState {
+  return {
+    headSha: readHeadSha(root),
+    staged: parseGitStageEntries(readOnlyGit(root, "ls-files", STAGE_LISTING_ARGS, { maxBytes: TREE_LISTING_MAX_BYTES })),
+    dirtyPaths: parseWorktreeStatusPaths(readOnlyGit(root, "ls-files", WORKTREE_STATUS_ARGS, { maxBytes: TREE_LISTING_MAX_BYTES }))
+  };
+}
+
+/** `readWorktreeGitState` with its three Git reads running at once, off the event loop. */
+async function readWorktreeGitStateAsync(root: string): Promise<WorktreeGitState> {
+  const [headSha, staged, dirty] = await Promise.all([
+    readHeadShaAsync(root),
+    readOnlyGitAsync(root, "ls-files", STAGE_LISTING_ARGS, { maxBytes: TREE_LISTING_MAX_BYTES }),
+    readOnlyGitAsync(root, "ls-files", WORKTREE_STATUS_ARGS, { maxBytes: TREE_LISTING_MAX_BYTES })
+  ]);
+  return { headSha, staged: parseGitStageEntries(staged), dirtyPaths: parseWorktreeStatusPaths(dirty) };
 }
 
 interface DiskFileRecord {
@@ -409,9 +429,15 @@ export function buildWorktreeTreeManifest(
   store?: CodeFactsBlobStore
 ): BuiltinTreeManifestBuildResult {
   const resolvedRoot = resolve(root);
-  const headSha = readHeadSha(resolvedRoot);
-  const staged = readGitStageEntries(resolvedRoot);
-  const dirtyPaths = readWorktreeStatusPaths(resolvedRoot);
+  return buildWorktreeTreeManifestFromGitState(resolvedRoot, readWorktreeGitState(resolvedRoot), store);
+}
+
+function buildWorktreeTreeManifestFromGitState(
+  resolvedRoot: string,
+  gitState: WorktreeGitState,
+  store?: CodeFactsBlobStore
+): BuiltinTreeManifestBuildResult {
+  const { headSha, staged, dirtyPaths } = gitState;
 
   const cleanOidByPath = new Map<string, string>();
   const visibleSet = new Set<string>();
@@ -700,11 +726,13 @@ export async function syncBuiltinTreeFacts(
   const databasePath = options.databasePath ?? defaultCodeFactsStorePath(resolvedRoot);
   const nowMs = options.nowMs ?? Date.now();
 
+  // Read Git before taking the store's writer lock, so concurrent syncs overlap their Git processes.
+  const worktreeGitState = options.ref === undefined ? await readWorktreeGitStateAsync(resolvedRoot) : undefined;
   const store = CodeFactsBlobStore.openWritable(databasePath);
   try {
-    const built = options.ref !== undefined
-      ? buildRefTreeManifest(resolvedRoot, options.ref, store)
-      : buildWorktreeTreeManifest(resolvedRoot, store);
+    const built = worktreeGitState === undefined
+      ? buildRefTreeManifest(resolvedRoot, options.ref!, store)
+      : buildWorktreeTreeManifestFromGitState(resolvedRoot, worktreeGitState, store);
 
     const mappedGitOids = store.putGitOidMappings(built.newOidMappings);
 

@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NativeContextError } from "@archcontext/contracts";
-import { assertNativeGitRevision, decodeGitBlobBatch, decodeGitTreeEntries, readOnlyGit } from "../src/blob-reader";
+import { assertNativeGitRevision, decodeGitBlobBatch, decodeGitTreeEntries, readOnlyGit, readOnlyGitAsync } from "../src/blob-reader";
 const objectId = (body: Buffer, algorithm = "sha1") => createHash(algorithm).update(`blob ${body.length}\0`).update(body).digest("hex");
 const oid = objectId(Buffer.from("x"));
 const blob = (body: Buffer, oid = objectId(body)) => Buffer.concat([Buffer.from(`${oid} blob ${body.length}\n`), body, Buffer.from("\n")]);
@@ -31,10 +31,12 @@ describe("checked Git blob reader", () => {
   test("corrupted body with a superficially correct header fails OID verification", () => {
     expect(() => decodeGitBlobBatch(Buffer.from(`${oid} blob 1\ny\n`), [{ objectId: oid }])).toThrow("native-context-blob-unavailable");
   });
-  test("generic helper rejects filter/write-shaped arguments before spawning Git", () => {
+  test("generic helper rejects filter/write-shaped arguments before spawning Git", async () => {
     expect(() => readOnlyGit("/missing/repo", "cat-file", ["--filters", "HEAD"])).toThrow("native-context-git-read-failed");
     expect(() => readOnlyGit("/missing/repo", "rev-parse", ["--output=outside"])).toThrow("native-context-git-read-failed");
     expect(() => readOnlyGit("/missing/repo", "checkout" as any, ["HEAD"])).toThrow("native-context-git-read-failed");
+    await expect(readOnlyGitAsync("/missing/repo", "cat-file", ["--filters", "HEAD"])).rejects.toThrow("native-context-git-read-failed");
+    await expect(readOnlyGitAsync("/missing/repo", "rev-parse", ["HEAD"])).rejects.toMatchObject({ reasonCode: "native-context-git-read-failed", details: { category: "unavailable" } });
   });
   test("history log accepts only its fixed NUL-delimited shape", () => {
     const sha = readOnlyGit(process.cwd(), "rev-parse", ["HEAD"]).toString().trim();
@@ -87,8 +89,26 @@ describe("checked Git blob reader", () => {
   test("safe commit-ish forms survive the shared lexical guard", () => {
     for (const ref of ["HEAD", "HEAD~1", "v1.2.3", oid, "refs/heads/topic", "a".repeat(64)]) expect(() => assertNativeGitRevision(ref)).not.toThrow();
   });
-  test("Git output cap is typed and contains no stderr body", () => {
-    try { readOnlyGit(process.cwd(), "rev-parse", ["HEAD"], { maxBytes: 1 }); throw new Error("expected cap failure"); }
-    catch (error) { expect(error).toBeInstanceOf(NativeContextError); expect((error as NativeContextError).reasonCode).toBe("native-context-limit-exceeded"); expect((error as NativeContextError).details).not.toHaveProperty("stderr"); }
+  test("Git output cap is typed and contains no stderr body", async () => {
+    const read = [
+      async () => readOnlyGit(process.cwd(), "rev-parse", ["HEAD"], { maxBytes: 1 }),
+      () => readOnlyGitAsync(process.cwd(), "rev-parse", ["HEAD"], { maxBytes: 1 })
+    ];
+    for (const attempt of read) {
+      const error = await attempt().then(() => new Error("expected cap failure"), (caught: unknown) => caught);
+      expect(error).toBeInstanceOf(NativeContextError);
+      expect((error as NativeContextError).reasonCode).toBe("native-context-limit-exceeded");
+      expect((error as NativeContextError).details).not.toHaveProperty("stderr");
+    }
+  });
+  test("the async reader returns the synchronous reader's bytes, input included, and maps a failed Git", async () => {
+    const head = readOnlyGit(process.cwd(), "rev-parse", ["HEAD"]);
+    expect(await readOnlyGitAsync(process.cwd(), "rev-parse", ["HEAD"])).toEqual(head);
+    const input = `${head.toString("utf8").trim()}\n`;
+    expect(await readOnlyGitAsync(process.cwd(), "cat-file", ["--batch-check"], { input })).toEqual(readOnlyGit(process.cwd(), "cat-file", ["--batch-check"], { input }));
+    await expect(readOnlyGitAsync(process.cwd(), "rev-parse", ["--verify", "--end-of-options", "refs/heads/archctx-missing-ref"])).rejects.toMatchObject({
+      reasonCode: "native-context-git-read-failed",
+      details: { operation: "rev-parse", category: "unavailable" }
+    });
   });
 });
