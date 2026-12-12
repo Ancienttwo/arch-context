@@ -4,55 +4,104 @@
 
 > Code with an architect on standby.
 
-ArchContext is a software architecture control loop embedded in the Agentic Coding Runtime. It compiles architecture context before a task, detects structural pressure during development, pushes evidence-based refactors when necessary, and synchronizes and verifies system state before a task completes.
+ArchContext is a local-first architecture control loop for coding agents. Before a task, it compiles architecture context. During the task, it measures structural pressure and debt. When the evidence requires it, it asks for a refactor. Before the task completes, it checks that the code, the architecture model and the generated docs agree.
 
-This repository is the product, architecture, and execution contract skeleton for the ArchContext MVP, and includes the contracts, local runtime, surfaces, and cloud scaffold.
+Everything runs on your machine. ArchContext needs no cloud account, subscription or LLM provider.
 
-## Product Shape
+## Install
 
-- Local Core is the product center: one `archctx` install ships CLI, `archctxd`, MCP stdio adapter, local RPC schema, local SQLite migrations, CodeGraph adapter compatibility, and runtime provenance.
+```bash
+npm install -g archctx@latest
+archctx doctor
+```
 
-## ChangeSet & Ledger Integrity
+- Node.js `>=22.22 <27`.
+- One package, one command: `archctx`. It contains the CLI and the `archctxd` daemon.
+- Run it inside a Git worktree. Outside one, commands fail with `AC_REPO_NOT_FOUND` (`git-worktree-required`).
 
-- ChangeSet apply is fail-closed end to end: an invalid model is rejected and rolled back instead of committed, file intent is journaled before any destructive rename, draft preconditions compare the declared HEAD/worktree/model base digests, and ledger append plus journal commit share one SQLite transaction (`PRAGMA synchronous=FULL`).
-- Writes under `.archcontext/` are contained by realpath parent resolution, so a symlinked write target cannot escape the repository; ledger persistence enforces a single privacy gate that rejects secret-shaped, raw-diff, or free-text payloads before they reach storage.
-- Ledger state, replay, FTS, and snapshots partition by the full worktree cursor (repository, worktree, branch, HEAD, digest) with base/resulting graph digest CAS enforced on append; crash recovery is isolated per journal entry and startup cleanup work is bounded per run.
+## Quick Start
 
-## Practice Assets Trust Boundary
+```bash
+cd /path/to/my-repo
+archctx init --name "My App"     # write the model under .archcontext/
+archctx index seed               # build the local code-facts store
+archctx sync                     # render generated architecture docs
+archctx prepare --task "Add CSV export"
+# ... edit code ...
+archctx check --changed src/export.ts
+archctx complete
+archctx daemon stop
+```
 
-ArchContext Practice Assets v1 has two deliberately separate inputs:
+Commit `.archcontext/`. It is the architecture model, and nothing can rebuild it from a cache.
 
-- Static Practice Assets: versioned YAML assets shipped with the product plus
-  explicit repo overlays under `.archcontext/practices/`. They are
-  deterministic, provenance checked, packaged in the npm tarball, and usable
-  offline through `archctx practices list/show/validate/sources`.
-- Dynamic Documentation References: optional Context7 resources fetched only
-  through explicit `archctx docs resolve|pin|fetch` commands with
-  `--allow-network`. They are cached as external, unverified, advisory-only
-  resources and cannot create complete-stage enforcement.
+## The Agent Loop
 
-Local Core does not need ArchContext Cloud, an LLM provider, or Context7 to
-run practice matching, checkpoint, complete, or MCP. By default
-there is no source body, diff, prompt, model output, secret, or unredacted path
-sent to a documentation provider. See `docs/runbooks/practice-assets-v1.md` for
-repo practice authoring, enforcement promotion, waiver, hook, Context7 pinning,
-source-update, rollout, and rollback operations.
+| Stage | Command | Result |
+|---|---|---|
+| Before editing | `archctx prepare --task "<task>"`, `archctx context --path <file>` | Task context: posture, relevant nodes, constraints, pressure |
+| While editing | `archctx check --changed <paths...>`, `archctx checkpoint --changed-path <path>` | Ownership, debt and practice findings for changed paths |
+| Model change | `archctx plan` → `archctx apply --approved` | One atomic ChangeSet to `.archcontext/` and generated docs |
+| Before a PR | `archctx check --base origin/main --slice`, `archctx verify --base origin/main` | Composite check and an architecture slice of the diff |
+| Before done | `archctx complete` | Final review against HEAD, model and code facts |
 
-## Repository Map
+Agents can follow the same loop through the skills in [`skills/`](skills/) and the hooks from `archctx hooks install --host codex|claude|generic`.
 
-- `docs/spec.md`: stable product truth.
-- `docs/runbooks/local-core-quickstart.md`: Local Core first-run path.
-- `docs/runbooks/practice-assets-v1.md`: Practice Assets v1 authoring,
-  privacy, rollout, and rollback operations.
-- `docs/prds/20260619-2039-archcontext.prd.md`: ArchContext PRD v2.0.
-- `docs/researches/`: research material and historical PRD baselines.
-- `docs/architecture/`: architecture index, diagrams, and entrypoints for later snapshots.
-- `packages/contracts/`: M0 contract types, Envelope, Digest, path guards, and the minimal JSON Schema validator.
-- `AGENTS.md` / `CLAUDE.md`: root working contracts for Codex and Claude.
+## Command Map
 
-## Current State
+`archctx help` lists every command. `archctx <command> --help` shows usage without side effects. Output is a JSON envelope (`archcontext.envelope/v1`).
 
-- Repo-harness workflow/context/task gates are initialized.
-- CodeGraph project index is initialized for source navigation.
-- `bun test` and `bun run verify` are the current local code gates.
-- Repo-harness runtime helpers come from the global `rh` CLI (the `repo-harness` package name); local generated wrappers under `scripts/` are ignored compatibility files and may be absent. Use `rh run <helper>`.
+| Area | Commands |
+|---|---|
+| Model | `init`, `validate`, `model validate\|resolve\|export\|history\|show`, `resolve`, `hash`, `plan`, `apply`, `manifest` |
+| Code facts | `index seed`, `deps`, `flows check`, `state-machines check`, `constraints check` |
+| Refactor radar | `scan`, `decide`, `refactor scan\|simulate\|verify`, `recommendations`, `debt`, `impact`, `history` |
+| Docs projection | `sync`, `docs drift\|plan\|apply\|anchors`, `projection freshness\|snapshot\|publish\|publish-status\|verify-pr` |
+| Practices | `practices list\|show\|validate\|sources\|waive\|waivers\|checkpoint` |
+| Agent hosts | `hooks install\|status\|remove`, `hook checkpoint`, `export native` |
+| Runtime | `doctor`, `paths`, `status`, `daemon stop`, `update --check`, `explore start --foreground`, `capabilities` |
+
+## How It Works
+
+- **One authority.** The YAML under `.archcontext/` (model, manifest, policies, refactor decisions) and `docs/adr/` are the only declarative truth. All writes go through a ChangeSet: a fail-closed plan, explicit approval, digest checks and an atomic apply.
+- **Built-in code facts.** A `web-tree-sitter` engine extracts imports, calls and declarations for TypeScript, TSX, JavaScript, Python, Go and Rust. Facts are keyed by blob SHA-256 in one `code-facts.sqlite` per repository, which all worktrees share. Nothing is written into the worktree.
+- **Discardable caches.** SQLite files under the state root (`archctx paths` shows it) are caches. Delete them and no node, relation or decision is lost.
+- **Read-only paths.** `resolve`, `deps`, `flows check`, `checkpoint`, `verify`, `docs anchors`, `projection freshness` and `export native` run in process. They start no daemon.
+- **One daemon.** Commands that need runtime state start one `archctxd` per state root on demand. It stops after 15 idle minutes or on `archctx daemon stop`.
+
+## Generated Architecture Docs
+
+ArchContext renders docs from the model into `docs/architecture/`. The profile selects the outputs: module pages, Mermaid, Structurizr and LikeC4 diagrams, architecture history and agent-context regions. `docs/architecture/.projection-manifest.json` records each output digest.
+
+- Text inside `ARCHCONTEXT:generated` markers is generated. Text outside them belongs to humans and is kept.
+- Two profiles: `default` (a page per node) and `repo-harness/v1` (a page per capability, for [repo-harness](https://github.com/aimpact-inc/repo-harness)).
+- `archctx projection publish` is writer mode. It renders on the remote base and keeps one rolling `archctx/projection` pull request up to date. `archctx projection verify-pr` proves that such a PR changes generated output only.
+
+## Privacy And Network
+
+- Nothing leaves the machine by default. ArchContext never stores source bodies, raw diffs, prompts, model output or secrets in its caches, ledgers or error envelopes.
+- Only three channels go out: Context7 documentation lookups (`archctx docs resolve|pin|fetch --allow-network`), the npm update check, and `archctx projection publish`.
+- `ARCHCONTEXT_EGRESS_MODE=local-only` blocks all three.
+- Practice assets ship inside the package and work offline. Repository overlays live in `.archcontext/practices/`.
+
+## Develop This Repository
+
+```bash
+bun install
+bun test
+bun run verify
+```
+
+| Package | Role |
+|---|---|
+| `packages/contracts` | Contract types and JSON Schemas (published as `archctx-contracts`) |
+| `packages/core` | Pure domain logic: model, changeset, analysis, projection |
+| `packages/local-runtime` | Code facts, storage, daemon host, egress admission |
+| `packages/surfaces` | The `archctx` CLI |
+
+## Documentation
+
+- [`docs/spec.md`](docs/spec.md): product spec and release state.
+- [`docs/runbooks/`](docs/runbooks/): operations, for example [projections](docs/runbooks/architecture-documentation-projections.md), [projection writer](docs/runbooks/projection-writer.md), [code facts readiness](docs/runbooks/code-facts-readiness.md), [practice assets](docs/runbooks/practice-assets-v1.md), [troubleshooting](docs/runbooks/troubleshooting.md).
+- [`docs/adr-index.md`](docs/adr-index.md): architecture decisions.
+- [`docs/architecture/archimap.html`](docs/architecture/archimap.html): this repository's own architecture map.
