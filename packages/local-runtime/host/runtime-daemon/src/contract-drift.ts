@@ -1,9 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
-import { join, posix } from "node:path";
+import { join } from "node:path";
 import {
   ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH,
   FailureError,
+  GIT_OID_REGEX,
+  SYNC_CHECK_SCHEMA_VERSION,
+  type SyncCheckOutputV1,
   isRepoRelativePosixPath,
   type ContractDriftPacketV1,
   type DriftComparisonScope
@@ -16,9 +19,11 @@ import {
 } from "@archcontext/core/practice-catalog";
 import {
   createModelParseFailureDriftPacket,
+  driftRelativeImportCandidates,
   evaluateContractDrift,
   parseUnifiedDiffHunks,
   type DiffHunkAttribution,
+  type FileDiffAttribution,
   type DriftAnalyzedFile,
   type DriftDeclarationFact,
   type DriftImportFact,
@@ -70,26 +75,16 @@ interface CachedRepoArchContext {
 
 interface CachedGitDiffHunks {
   signature: string;
-  diffText: string;
-  ok: boolean;
+  hunks: FileDiffAttribution[];
 }
 
-interface CachedContractDriftPacket {
-  archSignature: string;
-  gitSignature: string;
-  extraPaths: readonly string[];
-  extraSignature: string;
-  packet: ContractDriftPacketV1;
-}
-
+const GIT_OID = new RegExp(GIT_OID_REGEX);
 const BLOB_DRIFT_CACHE_LIMIT = 512;
 const blobDriftFactsCache = new Map<string, CachedBlobDriftFacts>();
 const REPO_ARCHCONTEXT_CACHE_LIMIT = 32;
 const repoArchContextCache = new Map<string, CachedRepoArchContext>();
 const GIT_DIFF_CACHE_LIMIT = 128;
 const gitDiffCache = new Map<string, CachedGitDiffHunks>();
-const PACKET_CACHE_LIMIT = 64;
-const warmPacketCache = new Map<string, CachedContractDriftPacket>();
 
 function readCachedDriftFacts(key: string): CachedBlobDriftFacts | undefined {
   const hit = blobDriftFactsCache.get(key);
@@ -159,12 +154,12 @@ function resolveHeadShaFast(root: string): string {
   if (gitDir) {
     try {
       const headValue = readFileSync(join(gitDir, "HEAD"), "utf8").trim();
-      if (/^[a-f0-9]{40}$/.test(headValue)) return headValue;
+      if (GIT_OID.test(headValue)) return headValue;
       if (headValue.startsWith("ref: ")) {
         const refPath = join(gitDir, headValue.slice(5).trim());
         if (existsSync(refPath)) {
           const sha = readFileSync(refPath, "utf8").trim();
-          if (/^[a-f0-9]{40}$/.test(sha)) return sha;
+          if (GIT_OID.test(sha)) return sha;
         }
       }
     } catch {
@@ -244,31 +239,6 @@ export function readIncrementalContractDrift(
     throw new FailureError("AC_SCHEMA_INVALID", "changed-path-invalid");
   }
   const explicitPaths = [...new Set(changedPaths)].sort();
-  const canUseWarmPacketCache =
-    explicitPaths.length > 0 &&
-    options.baseRef === undefined &&
-    options.model === undefined &&
-    options.files === undefined &&
-    options.compiledIntents === undefined &&
-    options.databasePath === undefined &&
-    (!options.checkProjectionFreshness || !existsSync(join(root, ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH)));
-
-  const warmCacheKey = canUseWarmPacketCache
-    ? `${root}\0${options.allowUnconfigured === true ? "1" : "0"}\0${explicitPaths.join("\0")}`
-    : undefined;
-  let warmArchSig: string | undefined;
-  let warmGitSig: string | undefined;
-  if (warmCacheKey) {
-    warmArchSig = archContextTreeSignature(root);
-    warmGitSig = gitWorktreeStateSignature(root, "HEAD", explicitPaths);
-    const cached = warmPacketCache.get(warmCacheKey);
-    if (cached && cached.archSignature === warmArchSig && warmGitSig !== undefined && cached.gitSignature === warmGitSig) {
-      const currentExtraSig = cached.extraPaths.map((p) => `${p}=${statToken(join(root, p))}`).join(";");
-      if (currentExtraSig === cached.extraSignature) {
-        return cached.packet;
-      }
-    }
-  }
 
   const pathsInfo = runtimeStatePaths(root);
   const repositoryId = pathsInfo.storageRepositoryId;
@@ -323,9 +293,9 @@ export function readIncrementalContractDrift(
   const headCommitSha = resolveHeadShaFast(root);
   let baseSha = headCommitSha;
   let comparisonScope: DriftComparisonScope = "head-to-worktree";
-  let diffText = "";
+  let parsedHunks: FileDiffAttribution[] = [];
   let headUnborn = headCommitSha === "unborn";
-  // Set only when diffText is not relative to HEAD and cannot tell whether the worktree is dirty.
+  // Set only when the diff is not relative to HEAD and cannot tell whether the worktree is dirty.
   let trackedChangesSinceHead: boolean | undefined;
 
   if (options.baseRef !== undefined) {
@@ -333,20 +303,21 @@ export function readIncrementalContractDrift(
       throw new FailureError("AC_SCHEMA_INVALID", "cli-input-invalid");
     }
     const resolvedBase = tryGitRevParseCommit(root, options.baseRef);
-    const diffAttempt = resolvedBase ? tryGitDiffU3(root, options.baseRef, explicitPaths) : { ok: false, stdout: "" };
+    const diffAttempt = resolvedBase ? tryGitDiffU3(root, resolvedBase, explicitPaths) : { ok: false, hunks: [] };
     if (diffAttempt.ok && resolvedBase) {
-      diffText = diffAttempt.stdout;
+      parsedHunks = diffAttempt.hunks;
       baseSha = resolvedBase;
+      if (resolvedBase !== headCommitSha) trackedChangesSinceHead = hasTrackedChangesSinceHead(root);
       comparisonScope = "base-to-worktree";
     } else {
       comparisonScope = "head-to-worktree";
-      if (!headUnborn) diffText = tryGitDiffU3(root, "HEAD", explicitPaths).stdout;
+      if (!headUnborn) parsedHunks = tryGitDiffU3(root, headCommitSha, explicitPaths).hunks;
     }
   } else if (explicitPaths.length > 0) {
     comparisonScope = "changed-paths";
     if (!headUnborn) {
-      const headAttempt = tryGitDiffU3Cached(root, "HEAD", explicitPaths);
-      if (headAttempt.ok) diffText = headAttempt.diffText;
+      const headAttempt = tryGitDiffU3Cached(root, headCommitSha, explicitPaths);
+      if (headAttempt.ok) parsedHunks = headAttempt.hunks;
       else headUnborn = readHeadSha(root) === "unborn";
     }
   } else if (!headUnborn) {
@@ -357,16 +328,15 @@ export function readIncrementalContractDrift(
       ? tryGitDiffU3(root, mergeBase, [])
       : undefined;
     if (mergeBase !== undefined && baseAttempt?.ok) {
-      diffText = baseAttempt.stdout;
+      parsedHunks = baseAttempt.hunks;
       baseSha = mergeBase;
       comparisonScope = "base-to-worktree";
       trackedChangesSinceHead = hasTrackedChangesSinceHead(root);
     } else {
-      diffText = tryGitDiffU3(root, "HEAD", []).stdout;
+      parsedHunks = tryGitDiffU3(root, headCommitSha, []).hunks;
     }
   }
 
-  const parsedHunks = parseUnifiedDiffHunks(diffText);
   const hunksByPath = new Map<string, DiffHunkAttribution[]>(parsedHunks.map((entry) => [entry.path, entry.hunks]));
   const missingHunkPaths = explicitPaths.filter((filePath) => !hunksByPath.has(filePath));
   const untrackedSet = new Set(
@@ -528,24 +498,7 @@ export function readIncrementalContractDrift(
     } else {
       const resolved = new Set<string>(targetPaths);
       for (const { from, specifier } of relativeImportsNeedResolution) {
-        const base = posix.normalize(posix.join(posix.dirname(from), specifier));
-        const candidates = [
-          base,
-          `${base}.ts`,
-          `${base}.tsx`,
-          `${base}.js`,
-          `${base}.jsx`,
-          `${base}.mts`,
-          `${base}.cts`,
-          `${base}/index.ts`,
-          `${base}/index.tsx`,
-          `${base}/index.js`
-        ];
-        if (/\.(?:mjs|cjs|js|jsx)$/.test(base)) {
-          const stem = base.replace(/\.(?:mjs|cjs|js|jsx)$/, "");
-          candidates.push(`${stem}.ts`, `${stem}.tsx`, `${stem}.mts`, `${stem}.cts`);
-        }
-        for (const candidate of candidates) {
+        for (const candidate of driftRelativeImportCandidates(from, specifier)) {
           if (!isRepoRelativePosixPath(candidate)) continue;
           if (existsSync(join(root, candidate))) {
             resolved.add(candidate);
@@ -564,16 +517,19 @@ export function readIncrementalContractDrift(
     existsSync(join(root, ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH))
   ) {
     const syncResult = runSyncCheckCommand(root);
-    if (syncResult.ok && syncResult.data) {
-      const data = syncResult.data as { fresh?: boolean; pendingGeneratedPaths?: string[] };
-      if (data.fresh === false) {
-        projectionFresh = false;
-        staleProjectionPaths = Array.isArray(data.pendingGeneratedPaths) ? data.pendingGeneratedPaths : [];
-      }
+    const failure = syncResult.error;
+    if (!syncResult.ok && failure?.reasonCode) {
+      throw new FailureError(failure.code, failure.reasonCode, failure.details, failure);
     }
+    const data = syncResult.data as Partial<SyncCheckOutputV1> | undefined;
+    if (!syncResult.ok || data?.schemaVersion !== SYNC_CHECK_SCHEMA_VERSION || typeof data.fresh !== "boolean") {
+      throw new FailureError("AC_SCHEMA_INVALID", "projection-result-invalid");
+    }
+    projectionFresh = data.fresh;
+    if (!projectionFresh && Array.isArray(data.pendingGeneratedPaths)) staleProjectionPaths = data.pendingGeneratedPaths;
   }
 
-  const packet = evaluateContractDrift({
+  return evaluateContractDrift({
     compiledIntents,
     model,
     repositoryId,
@@ -587,25 +543,6 @@ export function readIncrementalContractDrift(
     allVisiblePaths,
     workspacePackages
   });
-
-  if (warmCacheKey && warmArchSig !== undefined && warmGitSig !== undefined) {
-    const extraPaths = [...new Set(["package.json", ...allVisiblePaths.filter((p) => !explicitPaths.includes(p))])].sort();
-    const extraSignature = extraPaths.map((p) => `${p}=${statToken(join(root, p))}`).join(";");
-    if (warmPacketCache.has(warmCacheKey)) warmPacketCache.delete(warmCacheKey);
-    else if (warmPacketCache.size >= PACKET_CACHE_LIMIT) {
-      const oldest = warmPacketCache.keys().next().value;
-      if (oldest !== undefined) warmPacketCache.delete(oldest);
-    }
-    warmPacketCache.set(warmCacheKey, {
-      archSignature: warmArchSig,
-      gitSignature: warmGitSig,
-      extraPaths,
-      extraSignature,
-      packet
-    });
-  }
-
-  return packet;
 }
 
 function locateModelParseFailure(root: string, error: unknown): { file: string; line: number; reason: string } {
@@ -659,7 +596,7 @@ function tryGitRevParseCommit(root: string, ref: string): string | undefined {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"]
     }).trim();
-    return /^[a-f0-9]{40}$/.test(sha) ? sha : undefined;
+    return GIT_OID.test(sha) ? sha : undefined;
   } catch {
     return undefined;
   }
@@ -670,13 +607,13 @@ function tryDefaultMergeBase(root: string, headSha: string): string | undefined 
     const commit = tryGitRevParseCommit(root, candidate);
     if (!commit) continue;
     try {
-      const base = execFileSync("git", ["merge-base", candidate, headSha], {
+      const base = execFileSync("git", ["merge-base", commit, headSha], {
         cwd: root,
         env: localGitEnv(),
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"]
       }).trim();
-      if (/^[a-f0-9]{40}$/.test(base)) return base;
+      if (GIT_OID.test(base)) return base;
     } catch {
       continue;
     }
@@ -688,41 +625,42 @@ function tryGitDiffU3Cached(
   root: string,
   ref: string,
   paths: readonly string[]
-): { ok: boolean; diffText: string } {
+): { ok: boolean; hunks: FileDiffAttribution[] } {
   const signature = gitWorktreeStateSignature(root, ref, paths);
   const cacheKey = `${root}\0${ref}\0${paths.join("\0")}`;
   if (signature !== undefined) {
     const hit = gitDiffCache.get(cacheKey);
     if (hit && hit.signature === signature) {
-      return { ok: hit.ok, diffText: hit.diffText };
+      return { ok: true, hunks: hit.hunks };
     }
   }
   const fresh = tryGitDiffU3(root, ref, paths);
-  if (signature !== undefined) {
+  if (fresh.ok && signature !== undefined) {
     if (gitDiffCache.has(cacheKey)) gitDiffCache.delete(cacheKey);
     else if (gitDiffCache.size >= GIT_DIFF_CACHE_LIMIT) {
       const oldest = gitDiffCache.keys().next().value;
       if (oldest !== undefined) gitDiffCache.delete(oldest);
     }
-    gitDiffCache.set(cacheKey, { signature, ok: fresh.ok, diffText: fresh.stdout });
+    gitDiffCache.set(cacheKey, { signature, hunks: fresh.hunks });
   }
-  return { ok: fresh.ok, diffText: fresh.stdout };
+  return fresh;
 }
 
-function tryGitDiffU3(root: string, ref: string, paths: readonly string[]): { ok: boolean; stdout: string } {
+function tryGitDiffU3(root: string, ref: string, paths: readonly string[]): { ok: boolean; hunks: FileDiffAttribution[] } {
+  let stdout: string;
   try {
     const args = ["diff", "-U3", "--no-ext-diff", "--no-textconv", ref, ...(paths.length > 0 ? ["--", ...paths] : [])];
-    const stdout = execFileSync("git", args, {
+    stdout = execFileSync("git", args, {
       cwd: root,
       env: localGitEnv(),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
       maxBuffer: 32 * 1024 * 1024
     });
-    return { ok: true, stdout };
   } catch {
-    return { ok: false, stdout: "" };
+    return { ok: false, hunks: [] };
   }
+  return { ok: true, hunks: parseUnifiedDiffHunks(stdout) };
 }
 
 function hasTrackedChangesSinceHead(root: string): boolean {

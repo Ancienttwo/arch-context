@@ -23,6 +23,7 @@ import {
 import { compileTaskContext } from "@archcontext/core/context-compiler";
 import {
   createModelParseFailureDriftPacket,
+  driftRelativeImportCandidates,
   evaluateContractDrift,
   parseUnifiedDiffHunks
 } from "../src/index";
@@ -568,6 +569,7 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
     expect(packet.blockers.some((b) => b.diffAttribution.file === "src/egress-admission/telemetry.ts")).toBe(false);
 
     const workerBlocker = packet.blockers.find((b) => b.diffAttribution.offendingSpecifier === "node:fs")!;
+    expect(workerBlocker.blastRadius.downstreamTargets).toContain("capability.domain");
     expect(workerBlocker.blastRadius.upstreamCallers).toContain("flow.checkout.submit");
     expect(workerBlocker.agentRepairDirective.verifyCommand).toBe("archctx checkpoint --verify-green --json");
 
@@ -590,6 +592,8 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
       allVisiblePaths: [],
       changedFiles: []
     });
+    expect(stalePacket.blockers[0]!.agentRepairDirective.howToFix).toContain("archctx docs plan --id");
+    expect(stalePacket.blockers[0]!.agentRepairDirective.howToFix).toContain("--expected-worktree-digest");
     expect(stalePacket.light).toBe("red");
     expect(stalePacket.autoExtinguishReady).toBe(false);
     expect(stalePacket.blockers[0]!.kind).toBe("projection-stale");
@@ -613,6 +617,51 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
     expect(publishedSchemaIssues("runtime/contract-drift-packet.schema.json", parseErrPacket)).toEqual([]);
   });
 
+  test("verify-green propagates a failed projection check instead of certifying repairs", async () => {
+    const root = setupIntentRepoFixture(["cloudflare-serverless-low-cost"]);
+    const manifest = "docs/architecture/.projection-manifest.json";
+    writeRepoFile(root, manifest, JSON.stringify({
+      schemaVersion: "archcontext.architecture-docs-projection-manifest/v999"
+    }));
+    const sync = await runCli("sync", ["--check", "--json"], root);
+    expect(sync.ok, JSON.stringify(sync)).toBe(false);
+    const verify = await runCli("checkpoint", ["--verify-green", "--json"], root, { runtimeClient: {} as any });
+    expect(verify.ok, JSON.stringify(verify)).toBe(false);
+    if (!("error" in sync) || !sync.error) throw new Error("expected a sync failure");
+    expect(verify).toMatchObject({ error: sync.error });
+    expect(verify.requestId).toBe("checkpoint");
+    // A project without a projection baseline may still verify its intent.
+    rmSync(join(root, manifest));
+    const recovered = await runCli("checkpoint", ["--verify-green", "--json"], root, { runtimeClient: {} as any });
+    expect(recovered.data).toMatchObject({ light: "green", autoExtinguishReady: true });
+  });
+
+  test("fresh drift reads cannot inherit a previous caller's edits to its packet", () => {
+    const root = setupIntentRepoFixture(["cloudflare-serverless-low-cost"]);
+    const path = "src/workers/index.ts";
+    writeRepoFile(root, path, 'import "node:fs";\n');
+    const opts = { changedPaths: [path] };
+    const first = readIncrementalContractDrift(root, opts)!;
+    expect(first.blockers).toHaveLength(1);
+    const digest = first.packetDigest;
+    first.blockers.length = 0;
+    const next = readIncrementalContractDrift(root, opts)!;
+    expect(next.blockers).toHaveLength(1);
+    expect(next.packetDigest).toBe(digest);
+    expect(contractDriftPacketIssues(next)).toEqual([]);
+    writeRepoFile(root, path, 'export function handleCheckout() { return "ok"; }\n');
+    expect(readIncrementalContractDrift(root, opts)?.light).toBe("green");
+  });
+
+  test("drift discovery and resolution share ordered relative import candidates", () => {
+    const candidates = driftRelativeImportCandidates("src/routes/index.ts", "../store.js");
+    expect(candidates[0]).toBe("src/store.js");
+    expect(candidates.slice(-4)).toEqual(["src/store.ts", "src/store.tsx", "src/store.mts", "src/store.cts"]);
+    expect(driftRelativeImportCandidates("src/index.ts", "./store").slice(-3)).toEqual([
+      "src/store/index.ts", "src/store/index.tsx", "src/store/index.js"
+    ]);
+  });
+
   test("default scope keeps branch-committed drift when an unrelated uncommitted file appears", () => {
     const root = setupIntentRepoFixture(["cloudflare-serverless-low-cost"]);
     git(root, "branch", "-M", "main");
@@ -631,6 +680,7 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
     expect(clean.provenance.comparisonScope).toBe("base-to-worktree");
     expect(clean.baseSha).toBe(mergeBase);
     expect(clean.headSha).toBe(headSha);
+    expect(readIncrementalContractDrift(root, { baseRef: "main" })).toEqual(clean);
     expect(clean.light).toBe("red");
     expect(clean.blockers.map((item) => [item.kind, item.diffAttribution.file, item.diffAttribution.offendingSpecifier])).toEqual([
       ["intent-forbidden-runtime-import", "src/workers/index.ts", "node:fs"]
@@ -643,7 +693,29 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
     expect(dirty.headSha).toBe("working-tree");
     expect(dirty.light).toBe("red");
     expect(dirty.blockers).toEqual(clean.blockers);
+    expect(readIncrementalContractDrift(root, { baseRef: "main" })).toEqual(dirty);
   });
+
+  test("debt keeps standalone head evidence separate from an explicit comparison", async () => {
+    const root = setupIntentRepoFixture(["cloudflare-serverless-low-cost"]);
+    git(root, "branch", "-M", "main");
+    git(root, "checkout", "-q", "-b", "feature/drift");
+    writeRepoFile(root, "src/workers/index.ts", 'import "node:fs";\n');
+    git(root, "add", "-A");
+    git(root, "commit", "-qm", "change worker");
+    const head = readArchitectureDebt(root);
+    expect(head.contractDrift?.light).toBe("red");
+    for (const base of ["main", "HEAD"]) {
+      const result = await runCli("debt", ["--base", base, "--json"], root);
+      expect(result.ok, JSON.stringify(result)).toBe(true);
+      const delta = result.data as unknown as ArchitectureDebtDeltaReportV1;
+      expect(delta.head.debt).toEqual(head);
+      expect(delta.contractDrift?.baseSha).toBe(git(root, "rev-parse", base));
+      expect(delta.contractDrift?.light).toBe(base === "main" ? "red" : "green");
+      expect(contractDriftPacketIssues(delta.contractDrift!)).toEqual([]);
+      if (base === "main") expect(delta.contractDrift).toEqual(head.contractDrift);
+    }
+  }, 30000);
 
   test("incremental drift rejects a changed path that is not repository-relative POSIX", () => {
     const root = setupIntentRepoFixture(["cloudflare-serverless-low-cost"]);
@@ -879,6 +951,19 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
       expect((verifyGreenPass.data as any).light).toBe("green");
       expect((verifyGreenPass.data as any).autoExtinguishReady).toBe(true);
       expect((verifyGreenPass.data as any).blockers).toEqual([]);
+      expect(inspectSingletonDaemonStatus(stateDir).pid).toBe(daemonStatusAfterCheckpoint.pid);
+
+      // A previous green packet cannot certify a newly unreadable projection over RPC.
+      const manifest = "docs/architecture/.projection-manifest.json";
+      writeRepoFile(root, manifest, JSON.stringify({
+        schemaVersion: "archcontext.architecture-docs-projection-manifest/v999"
+      }));
+      const invalidProjection = await runCli("checkpoint", ["--verify-green", "--json"], root);
+      expect(invalidProjection.ok).toBe(false);
+      expect(invalidProjection).toHaveProperty("error");
+      rmSync(join(root, manifest));
+      const afterRemoval = await runCli("checkpoint", ["--verify-green", "--json"], root);
+      expect(afterRemoval.data).toMatchObject({ light: "green", autoExtinguishReady: true });
       expect(inspectSingletonDaemonStatus(stateDir).pid).toBe(daemonStatusAfterCheckpoint.pid);
 
       const checkGreen = await runCli("check", ["--changed", "src/workers/checkout.ts", "--json"], root);

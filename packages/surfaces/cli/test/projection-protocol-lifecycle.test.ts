@@ -350,6 +350,7 @@ test("projection apply accepts the major change it observes in one request (#261
     const applied = projectionResult(await projectionRun(request("apply", "projection_request.observed_apply", { acceptObservedMajorChange: true })));
     expect(applied.status).toBe("applied");
     expect(applied.refreshSignals).toHaveLength(1);
+    expect(applied.refreshSignals[0]!.projectionReceiptDigest).toBe(applied.receiptDigest);
     const acceptedChange = applied.refreshSignals[0]!.acceptedChange!;
     expect(acceptedChange).toMatchObject({ reasonCodes: observedSignal.reasonCodes, affectedNodeIds: observedSignal.affectedNodeIds });
     expect(acceptedChange.changeSetId).toMatch(/^changeset\.observed-major-change-[a-f0-9]{16}$/);

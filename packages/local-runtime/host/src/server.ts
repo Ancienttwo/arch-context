@@ -657,7 +657,7 @@ export class SingletonHostServer {
 
     if (req.method === "host.checkpointRead") {
       await this.pool.ensureWasmPreloaded();
-      const repoEntry = await this.pool.acquireRepoPoolEntry(scope);
+      const repoEntry = await this.pool.acquireRepoPoolEntry(scope, { openStore: false });
       const { runArchitectureDebtCommand, runContractDriftCommand } = await loadArchitectureDebt();
       const canonicalRoot = canonicalHostPath(scope.workspaceRoot);
       const changedPaths = Array.isArray(params.changedPaths)
@@ -686,7 +686,7 @@ export class SingletonHostServer {
 
     if (req.method === "host.debtDelta") {
       await this.pool.ensureWasmPreloaded();
-      const repoEntry = await this.pool.acquireRepoPoolEntry(scope);
+      const repoEntry = await this.pool.acquireRepoPoolEntry(scope, { openStore: false });
       const { runContractDriftCommand } = await loadArchitectureDebt();
       const canonicalRoot = canonicalHostPath(scope.workspaceRoot);
       const changedPaths = Array.isArray(params.changedPaths)
