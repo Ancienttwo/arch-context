@@ -1,6 +1,6 @@
 # Local Product Lifecycle
 
-This runbook is the Local Core lifecycle policy for FG1. It covers the local `archctx` package, `archctxd`, MCP host configuration, repository architecture files, and OS user-data runtime state. It does not cover Cloud accounts or subscriptions.
+This runbook is the Local Core lifecycle policy for FG1. It covers the local `archctx` package, `archctxd`, Agent Host hook configuration, repository architecture files, and OS user-data runtime state. It does not cover Cloud accounts or subscriptions.
 
 ## Install
 
@@ -10,18 +10,19 @@ This runbook is the Local Core lifecycle policy for FG1. It covers the local `ar
    bun install
    ```
 
-2. Verify the packaged CLI entrypoint exists and can own CLI, daemon, and MCP surfaces.
+2. Verify the packaged CLI entrypoint exists and owns the CLI and the daemon launcher.
 
    ```bash
    node scripts/packaged-cli-smoke.mjs
    ```
 
-3. Configure the local Agent Host MCP entrypoint without copying runtime state into the host.
+3. Print the Agent Host hook configuration and add it to the host. The command writes no file.
 
    ```bash
-   archctx mcp install --host codex
-   archctx mcp status --host codex
+   archctx hooks install --host codex
    ```
+
+   To verify, read the hook entry in the host config file (`~/.codex/hooks.json` for Codex), then make one edit and check that the host shows an `archcontext.hook-debt-checkpoint/v1` result.
 
 4. Confirm local readiness before first use.
 
@@ -32,10 +33,9 @@ This runbook is the Local Core lifecycle policy for FG1. It covers the local `ar
 
 Expected install state:
 
-- One `archctx` command owns CLI, daemon launcher, and MCP stdio entrypoint.
+- One `archctx` command owns the CLI and the daemon launcher.
 - The CLI entry and the daemon it spawns run only on Node.js `>=22.22 <27` (`ARCHCONTEXT_NODE_RANGE`). Any other Node.js version fails every command with `AC_NODE_VERSION_UNSUPPORTED` (not retryable; `error.details` carries `nodeVersion` and `supportedRange`) before a daemon starts.
-- MCP host config points to `archctx mcp`; it does not create a second store or code facts handle.
-- MCP runtime tool calls start the same local daemon on first use when needed; `mcp status` remains a host configuration readback and does not prove daemon health.
+- The host hook runs `archctx hook checkpoint`. It fails open, has no network egress and does not start the daemon. `archctx hooks status` prints the same configuration example as `hooks install` and does not read the host file. It does not prove that the hook is connected or that the daemon is healthy.
 - Runtime commands start the daemon lazily. `archctx daemon stop` stops it.
 - No Cloud account, subscription, or LLM provider is required for Local Core.
 
@@ -80,10 +80,10 @@ Upgrade invariants:
 
 ## Uninstall
 
-1. Remove MCP host configuration or host marker output.
+1. Remove the host hook configuration and the host marker output. `archctx hooks remove` prints the entries to remove; it writes no file.
 
    ```bash
-   archctx mcp remove --host codex
+   archctx hooks remove --host codex
    archctx uninstall --host codex --content "<host file content>"
    ```
 
@@ -121,7 +121,7 @@ Manual cleanup policy:
 - Deleting the workspace runtime state directory reported by `archctx paths` removes derived daemon/session state and can be rebuilt from Git-tracked model files plus the built-in code facts store.
 - Deleting `.archcontext/model` removes the repository architecture source of truth and is not part of uninstall.
 - `.archcontext/.local` remains ignored for legacy migration, explicit overrides, and non-secret discovery pointers; it is not the canonical runtime state location.
-- Destructive data deletion must be an explicit user action, not a side effect of `archctx uninstall`, `archctx mcp remove`, or package removal.
+- Destructive data deletion must be an explicit user action, not a side effect of `archctx uninstall`, `archctx hooks remove`, or package removal.
 
 ## Verification
 
@@ -132,6 +132,6 @@ node scripts/packaged-cli-smoke.mjs
 
 ## Local health authentication
 
-Use `archctx doctor` or `RuntimeRpcClient.health()` to probe daemon health. The HTTP health route requires the bearer token from the private daemon connection file. The CLI's sanitized daemon-ready output does not contain that token.
+Use `archctx doctor` (`data.runtime`) or `archctx status` to probe daemon health. The daemon answers on a local socket under the state root, not on HTTP.
 
-Daemon and Explorer requests must use the Host from their issued loopback URL. Browser requests must have the same Origin; native clients may omit Origin. Explorer health also requires its unexpired session token. Cross-origin and mismatched-Host requests return 403, and unauthenticated health requests return 401.
+Explorer requests must use the Host from the issued loopback URL. Browser requests must have the same Origin; native clients may omit Origin. Every Explorer read, `/health` included, also requires the unexpired session token. Cross-origin and mismatched-Host requests return 403, and unauthenticated requests return 401.
