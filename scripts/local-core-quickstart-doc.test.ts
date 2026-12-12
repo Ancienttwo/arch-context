@@ -29,7 +29,6 @@ describe("local core quickstart runbook", () => {
       "archctx prepare --task",
       "archctx status",
       "archctx hooks install --host codex",
-      "archctx hooks status --host codex",
       "archctx daemon stop",
       "bun run readback:release"
     ]) {

@@ -60,10 +60,9 @@ Print the hook configuration for an Agent Host when needed:
 
 ```bash
 archctx hooks install --host codex
-archctx hooks status --host codex
 ```
 
-`--host` is `codex`, `claude` or `generic`. The command writes no file. It prints `configExample` with the host config path (`~/.codex/hooks.json` for Codex, `~/.claude/settings.json` for Claude) and the hook command. Add that configuration to the host yourself. The hook runs `archctx hook checkpoint --event post-edit --changed-path <changed-path>` after an edit. The checkpoint fails open, has no network egress and does not start the daemon. `archctx hooks remove --host codex` prints the entries to remove.
+`--host` is `codex`, `claude` or `generic`. The command writes no file. It prints `configExample` with the host config path (`~/.codex/hooks.json` for Codex, `~/.claude/settings.json` for Claude) and the hook command. Add that configuration to the host yourself. The hook runs `archctx hook checkpoint --event post-edit --changed-path <changed-path>` after an edit. The checkpoint fails open, has no network egress and does not start the daemon. `archctx hooks status` prints the same example and does not read the host file, so it cannot prove that the hook is connected. To verify, read the hook entry in the host config file, then make one edit and check that the host shows an `archcontext.hook-debt-checkpoint/v1` result. `archctx hooks remove --host codex` prints the entries to remove.
 
 The agent skills in `skills/` (`archcontext-bootstrap`, `archcontext-develop`, `archcontext-intervene`, `archcontext-review`) describe the same loop: `prepare`, `check --changed`, `plan` and `apply`, then `complete`.
 

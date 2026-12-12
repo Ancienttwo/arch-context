@@ -20,8 +20,9 @@ This runbook is the Local Core lifecycle policy for FG1. It covers the local `ar
 
    ```bash
    archctx hooks install --host codex
-   archctx hooks status --host codex
    ```
+
+   To verify, read the hook entry in the host config file (`~/.codex/hooks.json` for Codex), then make one edit and check that the host shows an `archcontext.hook-debt-checkpoint/v1` result.
 
 4. Confirm local readiness before first use.
 
@@ -34,7 +35,7 @@ Expected install state:
 
 - One `archctx` command owns the CLI and the daemon launcher.
 - The CLI entry and the daemon it spawns run only on Node.js `>=22.22 <27` (`ARCHCONTEXT_NODE_RANGE`). Any other Node.js version fails every command with `AC_NODE_VERSION_UNSUPPORTED` (not retryable; `error.details` carries `nodeVersion` and `supportedRange`) before a daemon starts.
-- The host hook runs `archctx hook checkpoint`. It fails open, has no network egress and does not start the daemon. `hooks status` reads back the host configuration; it does not prove daemon health.
+- The host hook runs `archctx hook checkpoint`. It fails open, has no network egress and does not start the daemon. `archctx hooks status` prints the same configuration example as `hooks install` and does not read the host file. It does not prove that the hook is connected or that the daemon is healthy.
 - Runtime commands start the daemon lazily. `archctx daemon stop` stops it.
 - No Cloud account, subscription, or LLM provider is required for Local Core.
 
