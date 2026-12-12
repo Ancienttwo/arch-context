@@ -45,7 +45,7 @@ Commit `.archcontext/`. It is the architecture model, and nothing can rebuild it
 | Before a PR | `archctx check --base origin/main --slice`, `archctx verify --base origin/main` | Composite check and an architecture slice of the diff |
 | Before done | `archctx complete` | Final review against HEAD, model and code facts |
 
-Agents can follow the same loop through the skills in [`skills/`](skills/) and the hooks from `archctx hooks install --host codex|claude|generic`.
+Agents can follow the same loop through the skills in [`skills/`](skills/). `archctx hooks install --host codex|claude|generic` prints a host hook config that runs `archctx hook checkpoint` after each edit. It writes no file: add the config to the host yourself.
 
 ## Command Map
 
@@ -58,7 +58,7 @@ Agents can follow the same loop through the skills in [`skills/`](skills/) and t
 | Refactor radar | `scan`, `decide`, `refactor scan\|simulate\|verify`, `recommendations`, `debt`, `impact`, `history` |
 | Docs projection | `sync`, `docs drift\|plan\|apply\|anchors`, `projection freshness\|snapshot\|publish\|publish-status\|verify-pr` |
 | Practices | `practices list\|show\|validate\|sources\|waive\|waivers\|checkpoint` |
-| Agent hosts | `hooks install\|status\|remove`, `hook checkpoint`, `export native` |
+| Agent hosts | `hooks install\|status\|remove\|doctor`, `hook checkpoint`, `export native` |
 | Runtime | `doctor`, `paths`, `status`, `daemon stop`, `update --check`, `explore start --foreground`, `capabilities` |
 
 ## How It Works

@@ -45,7 +45,7 @@ archctx daemon stop
 | 提 PR 前 | `archctx check --base origin/main --slice`、`archctx verify --base origin/main` | 组合检查，以及该 diff 的架构切片 |
 | 完成前 | `archctx complete` | 基于 HEAD、模型与 code facts 的最终审查 |
 
-Agent 可以通过 [`skills/`](skills/) 中的 skill，以及 `archctx hooks install --host codex|claude|generic` 安装的 hook 走同一个循环。
+Agent 可以通过 [`skills/`](skills/) 中的 skill 走同一个循环。`archctx hooks install --host codex|claude|generic` 输出一份 host hook 配置，每次编辑后运行 `archctx hook checkpoint`。它不写任何文件，需要你自己把配置加到 host 中。
 
 ## 命令地图
 
@@ -58,7 +58,7 @@ Agent 可以通过 [`skills/`](skills/) 中的 skill，以及 `archctx hooks ins
 | 重构雷达 | `scan`、`decide`、`refactor scan\|simulate\|verify`、`recommendations`、`debt`、`impact`、`history` |
 | 文档投影 | `sync`、`docs drift\|plan\|apply\|anchors`、`projection freshness\|snapshot\|publish\|publish-status\|verify-pr` |
 | Practices | `practices list\|show\|validate\|sources\|waive\|waivers\|checkpoint` |
-| Agent host | `hooks install\|status\|remove`、`hook checkpoint`、`export native` |
+| Agent host | `hooks install\|status\|remove\|doctor`、`hook checkpoint`、`export native` |
 | 运行时 | `doctor`、`paths`、`status`、`daemon stop`、`update --check`、`explore start --foreground`、`capabilities` |
 
 ## 工作原理
