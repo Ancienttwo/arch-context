@@ -7,4 +7,4 @@ parent: module.architecture-context.core
 summary: "Plans, previews, and applies journaled ChangeSets against model files with expected-hash preconditions and rollback."
 source:
   include:
-    - "packages/core/changeset-engine/src/**"
+    - "packages/core/changeset/changeset-engine/src/**"

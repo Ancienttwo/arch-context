@@ -10,7 +10,7 @@ import {
 } from "./schema-kit";
 
 export const ARCHCONTEXT_PRODUCT_NAME = "archctx" as const;
-export const ARCHCONTEXT_PRODUCT_VERSION = "0.20.0" as const;
+export const ARCHCONTEXT_PRODUCT_VERSION = "0.21.1" as const;
 export const ARCHCONTEXT_PACKAGE_MANAGER = "bun@1.4.5" as const;
 export const ARCHCONTEXT_NODE_RANGE = ">=22.22 <27" as const;
 export const LOCAL_RUNTIME_RPC_SCHEMA_VERSION = "archcontext.runtime-rpc/v2" as const;
@@ -22,7 +22,7 @@ export const PRODUCT_VERSION_MANIFEST_SCHEMA_VERSION = "archcontext.product-vers
  * `local-runtime` tests keep both in step.
  */
 export const ARCHCONTEXT_CODE_FACTS_PROVIDER = "builtin" as const;
-export const ARCHCONTEXT_CODE_FACTS_EXTRACTION_VERSION = 3 as const;
+export const ARCHCONTEXT_CODE_FACTS_EXTRACTION_VERSION = 4 as const;
 export const ARCHCONTEXT_CODE_FACTS_VERSION = `builtin-v${ARCHCONTEXT_CODE_FACTS_EXTRACTION_VERSION}` as const;
 export const ARCHCONTEXT_CODE_FACTS_GRAMMAR_PACKAGE = "@vscode/tree-sitter-wasm" as const;
 export const ARCHCONTEXT_CODE_FACTS_GRAMMAR_VERSION = "0.3.1" as const;
@@ -109,7 +109,7 @@ export function productVersionManifest(): ProductVersionManifest {
       daemon: {
         packageName: "@archcontext/local-runtime",
         version: ARCHCONTEXT_PRODUCT_VERSION,
-        entrypoint: "archctx daemon start",
+        entrypoint: "archctx",
         rpcSchemaVersion: LOCAL_RUNTIME_RPC_SCHEMA_VERSION
       }
     },

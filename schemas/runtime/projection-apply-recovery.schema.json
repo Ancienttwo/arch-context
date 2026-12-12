@@ -41,7 +41,7 @@
       "required": ["codeFactsProvider", "codeFactsVersion", "codeFactsStatus"],
       "properties": {
         "codeFactsProvider": { "const": "builtin" },
-        "codeFactsVersion": { "const": "builtin-v3" },
+        "codeFactsVersion": { "const": "builtin-v4" },
         "codeFactsStatus": { "enum": ["ready", "unavailable"] }
       }
     },

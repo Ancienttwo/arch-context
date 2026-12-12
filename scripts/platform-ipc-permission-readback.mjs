@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
@@ -8,6 +9,7 @@ const workspaceRoot = process.cwd();
 const root = mkdtempSync(join(tmpdir(), "archctx-platform-ipc-"));
 const stateRoot = mkdtempSync(join(tmpdir(), "archctx-platform-ipc-state-"));
 const archctxCommand = resolveInstalledArchctxCommand();
+const bunCommand = process.platform === "win32" ? "bun.exe" : "bun";
 
 try {
   gitInit();
@@ -15,13 +17,26 @@ try {
   const help = runArchctx();
   const paths = runArchctx("paths");
   const doctor = runArchctx("doctor");
+  const doctorDaemonConnectionCreated = existsSync(paths.data.daemonConnectionPath);
+  const doctorDaemonLockCreated = existsSync(paths.data.daemonLockPath);
   const initialized = runArchctx("init", "--name", "Platform Readback");
-  const cacheLockPath = `${paths.data.localStorePath}.cache.lock`;
+  const cacheLockPath = `${paths.data.localStorePath}.writer.lockdb`;
+  const cacheLockHeldWhileRunning = osLockHeld(cacheLockPath);
 
   const stateDirMode = posixMode(paths.data.workspaceStateDir);
   const storeMode = posixMode(paths.data.localStorePath);
+  const daemonDirMode = posixMode(paths.data.daemonDir);
+  const daemonConnectionMode = posixMode(paths.data.daemonConnectionPath);
+  const daemonLockMode = posixMode(paths.data.daemonLockPath);
+  const daemonConnectionCreated = existsSync(paths.data.daemonConnectionPath);
+  const daemonLockCreated = existsSync(paths.data.daemonLockPath);
+  const daemonLockHeldWhileRunning = osLockHeld(paths.data.daemonLockPath);
+
+  const stop = runArchctx("daemon", "stop");
+  const stopAgain = runArchctx("daemon", "stop");
+
   const readback = {
-    schemaVersion: "archcontext.platform-ipc-permission-readback/v2",
+    schemaVersion: "archcontext.platform-ipc-permission-readback/v3",
     platform: process.platform,
     node: process.version,
     bun: bunVersion(),
@@ -31,7 +46,7 @@ try {
       helpOk: help.ok === true,
       hasIndexCommand: Array.isArray(help.data?.commands) && help.data.commands.includes("index"),
       hasDoctorCommand: Array.isArray(help.data?.commands) && help.data.commands.includes("doctor"),
-      daemonRemoved: Array.isArray(help.data?.commands) && !help.data.commands.includes("daemon"),
+      hasDaemonCommand: Array.isArray(help.data?.commands) && help.data.commands.includes("daemon"),
       mcpRemoved: Array.isArray(help.data?.commands) && !help.data.commands.includes("mcp")
     },
     runtimeState: {
@@ -44,36 +59,73 @@ try {
       npmGlobalInstallState: paths.data.npmGlobalInstallState,
       stateDirExists: existsSync(paths.data.workspaceStateDir),
       localStoreExists: existsSync(paths.data.localStorePath),
-      daemonConnectionCreated: existsSync(paths.data.daemonConnectionPath),
-      daemonLockCreated: existsSync(paths.data.daemonLockPath),
-      cacheLockRemaining: existsSync(cacheLockPath),
+      doctorDaemonConnectionCreated,
+      doctorDaemonLockCreated,
+      daemonConnectionCreated,
+      daemonLockCreated,
+      daemonLockHeldWhileRunning,
+      cacheLockHeldWhileRunning,
+      daemonConnectionRemaining: existsSync(paths.data.daemonConnectionPath),
+      daemonLockHeldAfterStop: osLockHeld(paths.data.daemonLockPath),
+      cacheLockHeldAfterStop: osLockHeld(cacheLockPath),
+      cacheSidecarsRemaining: ["-wal", "-shm", "-journal"].filter((suffix) => existsSync(`${paths.data.localStorePath}${suffix}`)),
       stateDirMode,
-      storeMode
+      storeMode,
+      daemonDirMode,
+      daemonConnectionMode,
+      daemonLockMode
     },
     lifecycle: {
       doctorOk: doctor.ok === true,
-      initOk: initialized.ok === true
+      initOk: initialized.ok === true,
+      stopOutcome: stop.data?.outcome,
+      repeatedStopOutcome: stopAgain.data?.outcome
     }
   };
 
   assert(readback.install.helpOk, "installed archctx bin must render help");
   assert(readback.install.hasIndexCommand, "installed archctx bin must expose index command");
   assert(readback.install.hasDoctorCommand, "installed archctx bin must expose doctor command");
-  assert(readback.install.daemonRemoved && readback.install.mcpRemoved, "installed archctx bin must omit daemon and mcp commands");
-  assert(readback.runtimeState.mode === "in-process", "doctor must report in-process runtime mode");
+  assert(readback.install.hasDaemonCommand, "installed archctx bin must expose the daemon stop command");
+  assert(readback.install.mcpRemoved, "installed archctx bin must omit the mcp command");
+  assert(readback.runtimeState.mode === "singleton-daemon", "doctor must report singleton-daemon runtime mode");
   assert(readback.runtimeState.npmGlobalInstallState === "forbidden", "mutable runtime state must not use npm global installation directories");
   assert(readback.runtimeState.stateDirExists && readback.runtimeState.localStoreExists, "runtime cache directory and SQLite store must exist");
-  assert(!readback.runtimeState.daemonConnectionCreated && !readback.runtimeState.daemonLockCreated, "daemonless commands must never create daemon control files");
-  assert(!readback.runtimeState.cacheLockRemaining, "SQLite cache writer lock must be released after command exit");
-  assert(readback.lifecycle.doctorOk && readback.lifecycle.initOk, "in-process doctor/init readback failed");
+  assert(!readback.runtimeState.doctorDaemonConnectionCreated && !readback.runtimeState.doctorDaemonLockCreated, "doctor must never create daemon control files");
+  assert(readback.runtimeState.daemonConnectionCreated && readback.runtimeState.daemonLockCreated, "init must start singleton archctxd and write daemon control files");
+  assert(readback.runtimeState.daemonLockHeldWhileRunning && readback.runtimeState.cacheLockHeldWhileRunning, "the running daemon must hold its OS lock and the cache writer lock");
+  assert(!readback.runtimeState.daemonConnectionRemaining && !readback.runtimeState.daemonLockHeldAfterStop, "singleton daemon must remove its connection file and release its OS lock after graceful exit");
+  assert(!readback.runtimeState.cacheLockHeldAfterStop, "SQLite cache writer lock must be released after singleton daemon exit");
+  assert(readback.runtimeState.cacheSidecarsRemaining.length === 0, `SQLite cache must leave no sidecars after daemon stop, found ${readback.runtimeState.cacheSidecarsRemaining.join(", ")}`);
+  assert(readback.lifecycle.stopOutcome === "stopped" && readback.lifecycle.repeatedStopOutcome === "not-running", "archctx daemon stop must stop the daemon once and then report not-running");
+  assert(readback.lifecycle.doctorOk && readback.lifecycle.initOk, "singleton-daemon doctor/init readback failed");
   if (process.platform !== "win32") {
     assert(stateDirMode === "700", `workspace state dir must be 0700 on POSIX, got ${stateDirMode}`);
+    assert(daemonDirMode === "700", `daemon dir must be 0700 on POSIX, got ${daemonDirMode}`);
+    assert(daemonConnectionMode === "600", `daemon connection file must be 0600 on POSIX, got ${daemonConnectionMode}`);
+    assert(daemonLockMode === "600", `daemon lock file must be 0600 on POSIX, got ${daemonLockMode}`);
   }
 
   process.stdout.write(`${JSON.stringify(readback, null, 2)}\n`);
 } finally {
+  runArchctx("daemon", "stop", { allowFailure: true });
   rmSync(root, { recursive: true, force: true });
   rmSync(stateRoot, { recursive: true, force: true });
+}
+
+/** An archctx OS lock is held while a read of its lock database reports SQLITE_BUSY. */
+function osLockHeld(lockPath) {
+  if (!existsSync(lockPath)) return false;
+  const db = new DatabaseSync(lockPath, { readOnly: true });
+  try {
+    db.exec("PRAGMA busy_timeout = 0; SELECT count(*) FROM sqlite_master;");
+    return false;
+  } catch (error) {
+    if (/database is locked/.test(String(error?.message))) return true;
+    throw error;
+  } finally {
+    db.close();
+  }
 }
 
 function gitInit() {
@@ -103,8 +155,7 @@ function runArchctx(...args) {
 }
 
 function bunVersion() {
-  const bun = process.platform === "win32" ? "bun.exe" : "bun";
-  const result = spawnSync(bun, ["--version"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  const result = spawnSync(bunCommand, ["--version"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   return result.stdout.trim();
 }
 

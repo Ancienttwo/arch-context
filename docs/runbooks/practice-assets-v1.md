@@ -244,8 +244,8 @@ Rollback switches:
 - Context7 off: no provider config or provider health `enabled: false`.
 - Hook off: `practices.checkpointHooks.enabled: false` or remove host hook
   config with `archctx hooks remove --host <host>`.
-- Package rollback: reinstall the previous `archctx` package and rerun
-  `archctx daemon upgrade`.
+- Package rollback: run `archctx daemon stop`, then reinstall the previous
+  `archctx` package. The next command starts the reinstalled version.
 
 Readback commands:
 

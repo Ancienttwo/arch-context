@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { validateJsonSchema, type Json } from "../src/index";
 import schema from "../../../schemas/runtime/ref-impact.schema.json";
-import { computeRefImpact } from "../../local-runtime/model-store-yaml/src/ref-impact";
-import { fixtureModel } from "../../local-runtime/model-store-yaml/test/fixtures/native-context/fixture";
+import { computeRefImpact } from "../../local-runtime/storage/model-store-yaml/src/ref-impact";
+import { fixtureModel } from "../../local-runtime/storage/model-store-yaml/test/fixtures/native-context/fixture";
 
 test("published ref-impact schema accepts unknown coverage and rejects fake known emptiness", () => {
   const model = { ...fixtureModel(), sourcePaths: { nodes: {}, relations: {}, flows: {} } };

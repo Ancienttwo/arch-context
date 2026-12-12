@@ -8,8 +8,8 @@ import { architectureDebtReportIssues, digestJson, type Json } from "@archcontex
 import { repositoryFingerprint } from "@archcontext/core/architecture-domain";
 import { loadNativeModelFromArchContext } from "@archcontext/core/projection-engine";
 import { listGitVisibleFiles } from "@archcontext/local-runtime/git-adapter";
-import { inspectBuiltinRepositoryCodeFacts as inspectRepositoryCodeFacts, openBuiltinSymbolReader as openCodeGraphSymbolReader } from "@archcontext/local-runtime/builtin-code-facts";
-import { readArchitectureDebt, readCompleteTaskArchitectureDebt } from "../packages/local-runtime/runtime-daemon/src/architecture-debt";
+import { inspectBuiltinRepositoryCodeFacts, openBuiltinSymbolReader } from "@archcontext/local-runtime/builtin-code-facts";
+import { readArchitectureDebt, readCompleteTaskArchitectureDebt } from "../packages/local-runtime/host/runtime-daemon/src/architecture-debt";
 import { benchmarkByteWitness, FIXTURE_VOLATILE_CONTENT } from "./architecture-debt-benchmark-inputs";
 
 const engineRoot = resolve(flag("--engine-root") || resolve(import.meta.dir, ".."));
@@ -33,7 +33,7 @@ const subjects = [
   { name: "representative", root: "/private/tmp/archcontext-d5-bench-repo-harness", repoSha: "90cd97fb84fb92e242c70f8f7f1a6eb4411d9a49",
     paths: ["acceptance-receipt.ts", "capability-config.ts", "capability-resolver.ts", "change-assessment.ts", "check-skill-version.ts"].map(p => "assets/templates/helpers/" + p) },
   { name: "control", root: "/private/tmp/archcontext-d5-bench-arch-context", repoSha: "a697adad7bf686f309405d7a9feef8173d8140a5",
-    paths: ["packages/contracts/src/architecture-debt.ts", "packages/core/review-engine/src/architecture-debt.ts", "packages/local-runtime/runtime-daemon/src/architecture-debt.ts", "packages/local-runtime/runtime-daemon/src/practice-checkpoint.ts", "packages/surfaces/cli/src/main.ts"] }
+    paths: ["packages/contracts/src/architecture-debt.ts", "packages/core/analysis/review-engine/src/architecture-debt.ts", "packages/local-runtime/host/runtime-daemon/src/architecture-debt.ts", "packages/local-runtime/host/runtime-daemon/src/practice-checkpoint.ts", "packages/surfaces/cli/src/main.ts"] }
 ];
 const env = { ...process.env, DO_NOT_TRACK: "1", CODEGRAPH_NO_DOWNLOAD: "1", CODEGRAPH_INSTALL_DIR: "/tmp/archcontext-d5-codegraph-user",
   ARCHCONTEXT_EGRESS_MODE: "local-only", PATH: join(engineRoot, "node_modules/.bin") + ":" + (process.env.PATH ?? "") };
@@ -62,10 +62,10 @@ for (const subject of subjects) {
   const holder = new Database(join(subject.root, ".codegraph/codegraph.db"));
   holder.query("SELECT count(*) FROM sqlite_master").get();
   try {
-    const available = openCodeGraphSymbolReader(subject.root);
+    const available = openBuiltinSymbolReader(subject.root);
     if (available.availability !== "ready") throw new Error("representative symbol coverage unavailable: " + available.reasonCode);
     available.reader.close();
-    const codeFacts = inspectRepositoryCodeFacts(subject.root);
+    const codeFacts = inspectBuiltinRepositoryCodeFacts(subject.root);
     if (codeFacts.state !== "ready") throw new Error("complete index not ready: " + JSON.stringify(codeFacts));
     const visible = listGitVisibleFiles(subject.root);
     const baseBytes = benchmarkByteWitness(subject.root, state);
@@ -85,7 +85,7 @@ for (const subject of subjects) {
         if (benchmarkByteWitness(subject.root, state) !== baseBytes) throw new Error("subject changed before sample");
         const argv = kind === "edit"
           ? [process.execPath, record.engine.entry, "checkpoint", "--json", ...subject.paths.flatMap(path => ["--changed-path", path])]
-          : [process.execPath, "--eval", "import {readCompleteTaskArchitectureDebt} from " + JSON.stringify(join(engineRoot, "packages/local-runtime/runtime-daemon/src/architecture-debt.ts")) + "; process.stdout.write(JSON.stringify(readCompleteTaskArchitectureDebt(process.cwd())));"];
+          : [process.execPath, "--eval", "import {readCompleteTaskArchitectureDebt} from " + JSON.stringify(join(engineRoot, "packages/local-runtime/host/runtime-daemon/src/architecture-debt.ts")) + "; process.stdout.write(JSON.stringify(readCompleteTaskArchitectureDebt(process.cwd())));"];
         const start = process.hrtime.bigint();
         const child = Bun.spawn(argv, { cwd: subject.root, env: { ...env, ARCHCONTEXT_STATE_DIR: state }, stdout: "pipe", stderr: "pipe" });
         const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);

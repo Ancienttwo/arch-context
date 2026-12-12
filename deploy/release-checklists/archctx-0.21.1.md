@@ -1,0 +1,57 @@
+# archctx / archctx-contracts 0.21.1 preparation
+
+The release covers the fixes after `v0.21.0` (`4269ef0`) on `main`.
+This patch release makes archctx the single authority for local store admission (#699) and adds a public way to stop the singleton daemon.
+
+## Release notes
+
+archctx 0.21.1 takes every writer lock from the operating system, admits SQLite sidecars only under that lock, and adds `archctx daemon stop`.
+
+- **Writer locks are OS locks (`store-admission-v1`):**
+  - Exclusive ownership of a local cache store, the code-facts store and the singleton daemon comes from a lock that the kernel holds for the process and releases when the process exits, however it exits. archctx uses SQLite's own file lock (`fcntl` on POSIX, `LockFileEx` on Windows) on a small lock database beside the guarded file: `<store>.writer.lockdb`, `code-facts.sqlite.writer.lockdb` and `daemon/archctxd.lockdb`. The holder keeps the lock database open in exclusive locking mode for as long as it owns the store.
+  - A store or daemon holder is live exactly while it holds the OS lock. The store and daemon locks record no pid and no process start time. A second writer fails with `runtime-writer-owned` within 250 ms (1 s for code facts). After a crash, `kill -9` or a power loss, the next writer takes the lock at once. The projection writer keeps its pid record beside its OS lock and refuses while that pid is alive, so a record from an earlier build that held no OS lock still blocks a second writer.
+  - Processes that race for a free lock leave exactly one owner: a holder takes the exclusive lock inside `BEGIN EXCLUSIVE` and only then switches to exclusive locking mode.
+  - A lock database appears atomically as a complete, empty SQLite file in rollback-journal mode, marked with `application_id` `0x4143544c` and `user_version` 1 (written in a private staging file and published with `link(2)`). No acquisition writes to it, and archctx never deletes it, so every writer locks the same file. archctx reads the file header before SQLite opens the file: any other file at the lock path (another SQLite database, a WAL database, a directory, a symlink, or a lock database with a `-wal`, `-shm` or `-journal` beside it) fails with `runtime-writer-lock-unrecognized`, which names the file in `details.lockPath`, and every file stays byte-for-byte unchanged. In 0.21.0 the lock path names no file, so no 0.21.0 file can be there.
+  - A process never opens and closes a plain descriptor of a file whose POSIX lock it holds, because closing one would drop the lock. A store path that names a lock database (`*.lockdb`) or a path under the state root's `daemon/` directory fails with `local-store-unproven-file` before anything opens it.
+  - The daemon takes its OS lock before it touches its connection record or socket, and only the lock holder writes or removes them. It removes a connection record only when it parses as an archctx connection record, a socket path only when it is a socket that no longer answers, and it rewrites the record only while it is a regular file that holds its own record. Any other file at those paths fails the start with `daemon-control-file-unrecognized` and stays as it is. The daemon log is opened with `O_NOFOLLOW`.
+  - A client attaches to a daemon whose socket answers, and starts a daemon only while the daemon lock is free and nothing answers at the daemon socket. A daemon that answers without the lock (a running 0.21.0 daemon, or one that is still draining) is waited for; if it still answers at the deadline, the command fails with `daemon-foreign-running`. A daemon that loses the lock to another exits.
+- **Sidecar admission:** a store opener takes the OS lock first. A free lock means that the last writer closed or died, so a residual `-wal`/`-shm` beside the database is that writer's: SQLite replays it, after a staged copy proves the replayed store is a v2 cache. A replay that is not a v2 cache, a sidecar without its database, and any `-journal` are refused with `local-store-unproven-file`, and the database and sidecars stay byte-for-byte unchanged. Every file-backed local cache connection runs under the writer lock.
+- **Clean shutdown leaves no sidecars:** a clean close of the local cache store removes `-wal` and `-shm`, also under Bun on macOS, whose system SQLite otherwise keeps them. A read-only code-facts connection leaves `-wal` and `-shm` by SQLite design; the daemon removes them when it closes its pool, with one read-write open and close under the code-facts writer lock. The lock databases stay; they hold no data.
+- **`archctx daemon stop` (`daemon-stop-v1`):** stops the singleton `archctxd` of the current state root (`ARCHCONTEXT_STATE_DIR` or the OS user-data root) through the `host.shutdown` drain. The daemon answers `host.shutdown` after the drain: in-flight requests have finished and its stores are closed, so the reply lists every local cache store and code-facts store it opened, also through an `ARCHCONTEXT_LOCAL_STORE_PATH` override. The command reports `data.outcome: "stopped"` only when it received that reply, the daemon lock is free, the connection record and the daemon socket are gone, and none of those stores, nor a workspace or code-facts store of the state root, has a residual `-wal`, `-shm` or `-journal`. A lost or late reply does not end the command: it still waits for the lock and checks the files, and reports `daemon-stop-timeout` or `daemon-stop-unclean`. It reports `"not-running"` (exit 0) when no process holds the daemon lock. It fails with `daemon-stop-timeout` when the lock is still held at the deadline, and with `daemon-stop-unclean` when the lock is free but the reply was lost or the daemon left its connection record, its socket or store sidecars; `details.leftovers` names at most 8 paths that the failure contract accepts (absolute, at most 1,024 UTF-8 bytes), `leftoverCount` counts all of them, and the command removes none of them. `pid` comes from the connection record and is absent when the daemon had not written one. It never starts a daemon.
+- **`debt --delta` takes the cache writer lock:** `archctx debt --delta` opens the local cache only under its writer lock, for the base read and for the save. A concurrent run, or any other process that holds the cache store, makes it fail with `runtime-writer-owned`; retry it after the other run ends.
+- **`ARCHCONTEXT_LOCAL_STORE_PATH` resolves to an absolute path** against the current directory once, where archctx reads it.
+
+### Compatibility notes
+
+Upgrade `archctx` and `archctx-contracts` together. The Node.js engine range (`>=22.22 <27`), `archcontext.runtime-rpc/v2`, the projection manifest and the local-cache SQLite schema are unchanged from `0.21.0`.
+
+- **Stop 0.21.0 first.** `.cache.lock`, `.write.lock` and `daemon/archctxd.lock` prove nothing to 0.21.1, which neither reads nor removes them. A 0.21.0 daemon does not take the new OS locks. 0.21.1 treats a daemon that answers at the socket as alive and starts no daemon beside it: it asks the old daemon to shut down, waits until nothing answers, and otherwise fails with `daemon-foreign-running`. A 0.21.0 CLI command that runs without the daemon (for example `debt --delta`) is not visible to 0.21.1. Stop every 0.21.0 daemon and command before the upgrade (with the 0.21.0 CLI still installed, let the daemon idle out, or end the process). You may delete the old lock files once no 0.21.0 process runs.
+- **The lock needs hard links and working file locks.** The lock database appears through `link(2)`. On a filesystem without hard links (FAT, exFAT, some SMB shares) the acquisition fails with `runtime-writer-lock-filesystem-unsupported`, including `EISDIR`, which Node 24 reports for `link()` on exFAT. A network filesystem whose file locks do not work (NFS without a lock daemon) gives no exclusion; keep the state directory on a local disk.
+- **Real daemon commands only:** the `rpc-version-mismatch` message and its `upgradeCommand` fact now name `archctx daemon stop` (was `archctx daemon upgrade`, which does not exist). The product-version manifest names the daemon entrypoint `archctx` (was `archctx daemon start`). A consumer that matches the old `upgradeCommand` value must accept the new one.
+- **Daemon connection record:** `archcontext.daemon-connection/v1` keeps its fields; the daemon no longer reads `ARCHCONTEXT_DAEMON_BOOT_TOKEN`.
+- **Failure reasons:** new `daemon-foreign-running` (`AC_PRECONDITION_FAILED`, retryable), `daemon-control-file-unrecognized` (a host start error, not a CLI envelope reason), `runtime-writer-lock-unrecognized` (`AC_PRECONDITION_FAILED`, not retryable, fact `lockPath`), `runtime-writer-lock-filesystem-unsupported` (`AC_PRECONDITION_FAILED`, not retryable, fact `lockPath`), `daemon-stop-timeout` (`AC_RUNTIME_UNAVAILABLE`, retryable, optional fact `pid`) and `daemon-stop-unclean` (`AC_PRECONDITION_FAILED`, not retryable, facts `leftovers`, `leftoverCount` and optional `pid`). `runtime-writer-lock-stale-cleanup-failed` is removed: no lock is ever stale or cleaned up.
+- **New capability flags:** `daemon-stop-v1` and `store-admission-v1`.
+- **Downstream store checks:** callers that probe the local cache before launch (sidecar blacklists, writer-lock parsers, staged v2-schema copies, pid liveness checks) can rely on archctx instead once they require `store-admission-v1`.
+
+### Known residuals
+
+- A process that ignores the writer lock (for example, a restore tool or a copy) can put a `-wal` beside a store while no writer holds it. archctx replays it when the replayed store is still a v2 cache.
+- `daemon stop` that does not receive the shutdown reply (another stop already started the drain, or the daemon is still starting) reports `daemon-stop-unclean` with the leftovers it can see, or with none; the store list of that daemon is unknown.
+- A 0.21.0 daemon closes its listener as soon as its drain starts, before its in-flight requests finish. In that window nothing answers, so a 0.21.1 daemon can start while a 0.21.0 request still writes. Stopping 0.21.0 before the upgrade avoids it.
+- A code-facts reader in another process (read-only, outside the daemon) can leave `-wal` and `-shm` beside a code-facts store; a `daemon stop` at that moment reports `daemon-stop-unclean` for them.
+- A store writer does not watch its lock path. If someone replaces a store's lock database while a writer holds it, a second writer can lock the new file. The acquirer checks the file identity after it locks, and the daemon watches its own lock path and drains when it changes.
+
+## Evidence and remaining gates
+
+- [x] Version authorities synchronized to `0.21.1`. The practice catalog digest is `sha256:8d6c1869865135ac7a47925ae8a464a10d5a01ad4442a943255003bf121d6015`.
+- [ ] Merge the release PR on green `verify`.
+- [ ] Publish `archctx@0.21.1` and `archctx-contracts@0.21.1` interactively with npm web authentication.
+- [ ] Create the `v0.21.1` tag and GitHub Release attaching `archctx-0.21.1.tgz`, `archctx-contracts-0.21.1.tgz`, and `SHA256SUMS`.
+
+## Publication
+
+Follow [the npm release runbook](../../docs/runbooks/npm-release.md) for the publication steps.
+
+## Rollback
+
+Before publication, run `git revert <squash-commit>` to restore the `0.21.0` version authorities. Once an upload is accepted, wait for registry visibility. Published versions are immutable, so a fix after publication needs a new version.

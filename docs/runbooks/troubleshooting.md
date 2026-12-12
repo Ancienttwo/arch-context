@@ -2,7 +2,7 @@
 
 ## Runtime unavailable
 
-Runtime commands and runtime-dependent MCP tool calls normally start `archctxd` lazily. If a command still returns `AC_RUNTIME_UNAVAILABLE`, run `archctx doctor` and `archctx daemon status`. If runtime state is stale, run `archctx daemon start` or `archctx daemon upgrade`, then rerun `archctx sync`.
+Runtime commands and runtime-dependent MCP tool calls normally start `archctxd` lazily. If a command still returns `AC_RUNTIME_UNAVAILABLE`, run `archctx doctor`. If runtime state is stale, run `archctx daemon stop`, then rerun `archctx sync`; the command starts a new daemon.
 
 ## Unsupported Node.js version
 
@@ -10,7 +10,7 @@ Runtime commands and runtime-dependent MCP tool calls normally start `archctxd` 
 
 ## Daemon left behind by a deleted worktree
 
-A daemon exits within its idle window once its worktree is deleted. To stop it sooner, run `archctx daemon list` from any existing directory, then `archctx daemon stop --state-dir <stateDir>` or `archctx daemon stop --workspace-id <storageWorkspaceId>` for each entry with `rootExists: false` and `pidAlive: true`.
+One daemon serves every worktree of a state root. It drops a deleted worktree and exits after its idle window (15 minutes by default). To stop it sooner, run `archctx daemon stop` from any existing directory with the same `ARCHCONTEXT_STATE_DIR`.
 
 ## Argument errors
 
@@ -26,4 +26,4 @@ Rerun `archctx prepare --task "<task>"` and repeat the checkpoint before applyin
 
 ## Privacy audit failure
 
-Run `archctx privacy-audit` and `bun run verify`. Remove any cloud route or schema that accepts private content payloads.
+Run `bun run verify`. Remove any cloud route or schema that accepts private content payloads.

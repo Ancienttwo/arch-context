@@ -7,5 +7,5 @@ parent: module.architecture-context.core
 summary: "Loads and validates practice assets, sources, and profiles into an effective practice catalog."
 source:
   include:
-    - "packages/core/practice-catalog/src/**"
-    - "packages/core/practice-catalog/assets/**"
+    - "packages/core/analysis/practice-catalog/src/**"
+    - "packages/core/analysis/practice-catalog/assets/**"

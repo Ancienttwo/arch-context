@@ -4,24 +4,24 @@
   "kind": "import-edge-added",
   "strength": "observed",
   "polarity": "positive",
-  "origin": "codegraph",
+  "origin": "builtin",
   "subject": "relation.module-api-imports-runtime",
   "selector": {
     "kind": "relation",
     "id": "relation.module-api-imports-runtime",
-    "path": "packages/core/application/src/index.ts",
+    "path": "packages/core/changeset/application/src/index.ts",
     "startLine": 1,
     "endLine": 1
   },
-  "summary": "CodeGraph observed an import edge for the changed subject.",
+  "summary": "Built-in code-facts engine observed an import edge for the changed subject.",
   "coverage": {
     "level": "partial",
     "scope": "changed-paths"
   },
   "supports": ["recommendation", "checkpoint"],
   "provenance": {
-    "producer": "codegraph-adapter",
-    "command": "codegraph explore",
+    "producer": "builtin-code-facts",
+    "command": "archctx index seed",
     "inputDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
   },
   "createdAt": "2026-06-25T00:00:00.000Z",

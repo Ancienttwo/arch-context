@@ -7,14 +7,14 @@ import { spawnSync } from "node:child_process";
 const root = process.cwd();
 const sourceExtensions = [".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".json"];
 const blockedSourceTokens = [
-  "MockCodeGraphProvider",
+  "MockCodeFactsProvider",
   "TestLocalStore",
   "InMemoryLocalStore"
 ];
 const blockedBundleMarkers = [
   ...blockedSourceTokens,
   "@archcontext/local-runtime/test",
-  "codegraph-adapter/test",
+  "builtin-code-facts/test",
   "local-store-sqlite/test",
   "/test/factories"
 ];
@@ -212,7 +212,7 @@ function runRuntimeProductionAssertion() {
       if (report.productionSafe !== true) throw new Error("expected productionSafe=true");
       const expectedAdapters = {
         codeFacts: "builtin",
-        codeGraphProviderFactory: "builtin",
+        codeFactsProviderFactory: "builtin",
         modelStore: "yaml",
         localStore: "sqlite",
         changeSetEngine: "default"
@@ -220,9 +220,9 @@ function runRuntimeProductionAssertion() {
       for (const [key, value] of Object.entries(expectedAdapters)) {
         if (report.adapters[key] !== value) throw new Error("unexpected adapter " + key + "=" + report.adapters[key]);
       }
-      const blockedKeys = ["codeFacts", "codeGraphProviderFactory", "modelStore", "localStore", "changeSetEngine", "clock"];
+      const blockedKeys = ["codeFacts", "codeFactsProviderFactory", "modelStore", "localStore", "changeSetEngine", "clock"];
       for (const key of blockedKeys) {
-        const injected = key === "clock" ? (() => "2026-06-20T00:00:00.000Z") : key === "codeGraphProviderFactory" ? (() => ({})) : {};
+        const injected = key === "clock" ? (() => "2026-06-20T00:00:00.000Z") : key === "codeFactsProviderFactory" ? (() => ({})) : {};
         try {
           assertProductionRuntimeDeps({ [key]: injected });
           throw new Error("accepted production injection " + key);

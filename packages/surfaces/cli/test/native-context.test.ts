@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { NATIVE_CONTEXT_LIMITS, NativeContextError } from "@archcontext/contracts";
 import { runCli } from "../src/main";
 import { runNativeContextCommand } from "../src/native-context";
-import { commitFixture, createNativeFixture, fixtureModel, writeFixtureFile } from "../../../local-runtime/model-store-yaml/test/fixtures/native-context/fixture";
+import { commitFixture, createNativeFixture, fixtureModel, writeFixtureFile } from "../../../local-runtime/storage/model-store-yaml/test/fixtures/native-context/fixture";
 const forbiddenReader = () => { throw new Error("argument preflight performed a read"); };
 describe("native export CLI", () => {
   test.each(["ref", "worktree"])("%s schema failures print the parsed source path through the real CLI", source => {

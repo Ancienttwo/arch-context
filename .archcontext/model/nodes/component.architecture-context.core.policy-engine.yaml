@@ -7,4 +7,4 @@ parent: module.architecture-context.core
 summary: "Enforces the ArchContext path allowlist and evaluates candidate architecture deltas and compatibility contracts against policy."
 source:
   include:
-    - "packages/core/policy-engine/src/**"
+    - "packages/core/domain/policy-engine/src/**"

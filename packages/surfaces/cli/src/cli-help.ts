@@ -120,7 +120,7 @@ export const CLI_HELP_COMMANDS = [
   "capabilities", "projection", "init", "index", "sync", "validate", "check", "model",
   "context", "status", "repo", "landscape", "recommendations", "refactor", "scan", "decide",
   "explore", "prepare", "practices", "checkpoint", "hook", "hooks", "plan", "apply", "hash",
-  "review", "complete", "manifest", "install", "uninstall", "doctor", "update",
+  "review", "complete", "manifest", "install", "uninstall", "doctor", "daemon", "update",
   "paths", "export", "resolve", "impact", "verify", "history", "flows",
   "state-machines", "deps", "constraints", "debt"
 ] as const;
@@ -137,7 +137,7 @@ export const CLI_HELP_EXAMPLES = [
   "archctx sync --json",
   "archctx sync --check --no-instructions --json",
   "archctx model validate --json",
-  "archctx model resolve --path packages/core/projection-engine/src/index.ts",
+  "archctx model resolve --path packages/core/projection/src/index.ts",
   "archctx model export native --worktree --json",
   "archctx context --path src/app.ts --json",
   "archctx projection run --request-json '{...}'",
@@ -170,11 +170,12 @@ export const CLI_HELP_EXAMPLES = [
   "archctx paths",
   "archctx update --check",
   "archctx doctor --check-updates",
+  "archctx daemon stop",
   "archctx explore start --foreground",
   "archctx docs anchors --json",
   "archctx export native --worktree --json",
   "archctx export native --ref HEAD --profile repo-harness/v1 --json",
-  "archctx resolve --path packages/core/projection-engine/src/index.ts",
+  "archctx resolve --path packages/core/projection/src/index.ts",
   "archctx refactor scan --import-node-limit 100000 --json",
   "archctx resolve --paths-from changed-paths.txt",
   "archctx flows check --json",
@@ -244,6 +245,14 @@ export function cliHelpEnvelope(command: string, args: string[]): JsonEnvelope {
       command: "archctx model",
       usage: "archctx model <validate|resolve|export|history|show> [options] [--json]",
       description: "Read-only model query and validation namespace."
+    });
+  case "daemon":
+    return okEnvelope("help", {
+      command: "archctx daemon stop",
+      usage: "archctx daemon stop [--json]",
+      description: "Stop the singleton archctxd of the current state root (ARCHCONTEXT_STATE_DIR, or the OS user-data root). The daemon serves every worktree under that state root, so all of them lose it. Other state roots keep their daemons.",
+      result: "data.outcome is stopped when the daemon drained in-flight requests, closed its stores, released its OS lock and left no store sidecar, or not-running when no process held the daemon lock. It never starts a daemon. If the lock is still held at the deadline, the command fails with daemon-stop-timeout; if files of an unclean exit remain, it fails with daemon-stop-unclean and names them.",
+      writes: "none; the daemon removes its own connection file and socket as it stops. Lock databases (*.lockdb) stay; the operating system releases the locks."
     });
   case "plan":
     return okEnvelope("plan", CLI_PLAN_HELP as unknown as Json);

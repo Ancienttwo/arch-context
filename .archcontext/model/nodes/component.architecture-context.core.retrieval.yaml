@@ -7,4 +7,4 @@ parent: module.architecture-context.core
 summary: "Provides the lexical retriever, tokenizer, and scoring used to rank constraint and practice documents."
 source:
   include:
-    - "packages/core/retrieval/src/**"
+    - "packages/core/context/retrieval/src/**"

@@ -7,4 +7,4 @@ parent: module.architecture-context.core
 summary: "Schedules recommendation runs and builds ranked recommendations with explanation trees and feedback records."
 source:
   include:
-    - "packages/core/recommendation-engine/src/**"
+    - "packages/core/analysis/recommendation-engine/src/**"

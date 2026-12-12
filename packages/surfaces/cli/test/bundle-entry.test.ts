@@ -2,9 +2,12 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { execFileSync, spawn } from "node:child_process";
 import { type RmDirOptions, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync as nodeRmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ARCHCONTEXT_NODE_RANGE, stableYaml, type Json } from "@archcontext/contracts";
+import { inspectSingletonDaemonStatus, isDaemonLockHeld, shutdownSingletonHost } from "@archcontext/local-runtime/host";
+import { isLocalStoreWriterOwned } from "@archcontext/local-runtime/local-store-sqlite";
+import { daemonControlPaths } from "@archcontext/local-runtime/runtime-state-paths";
 import { selectDarwinSqliteLibrary } from "../bin/bun-darwin-sqlite";
 
 /**
@@ -128,6 +131,7 @@ describe("bundled bin/archctx.mjs (#297)", () => {
       expect(existsSync(join(repo, NODE_FILE))).toBe(true);
     } finally {
       await runBundle(repo, ["daemon", "stop"], { env, allowFailure: true }).catch(() => undefined);
+      await shutdownSingletonHost(stateDir).catch(() => undefined);
       rmSync(repo, { recursive: true, force: true });
       rmSync(stateDir, { recursive: true, force: true });
     }
@@ -287,12 +291,116 @@ describe("bundled bin/archctx.mjs (#297)", () => {
           reasonCode: "local-store-unproven-file"
         });
         expect(readFileSync(blockedDbPath)).toEqual(bytesBefore);
-        expect(readdirSync(dirname(blockedDbPath)).sort()).toEqual(dirBefore);
+        // The writer lock comes first, so its lock file is the one file the refused open may add.
+        const lockName = `${basename(blockedDbPath)}.writer.lockdb`;
+        expect(readdirSync(dirname(blockedDbPath)).filter((name) => name !== lockName).sort()).toEqual(dirBefore.filter((name) => name !== lockName));
       }
     } finally {
+      await shutdownSingletonHost(stateDir).catch(() => undefined);
       rmSync(repo, { recursive: true, force: true });
       rmSync(stateDir, { recursive: true, force: true });
       rmSync(dbDir, { recursive: true, force: true });
+    }
+  }, TEST_TIMEOUT_MS);
+});
+
+describe("archctx daemon stop (#699)", () => {
+  test("stops only the daemon of the current state root, leaves its stores without sidecars, and is idempotent", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "archctx-bundle-daemon-stop-"));
+    const rootA = join(workspace, "state-a");
+    const rootB = join(workspace, "state-b");
+    const envA = { ...process.env, ARCHCONTEXT_STATE_DIR: rootA };
+    const envB = { ...process.env, ARCHCONTEXT_STATE_DIR: rootB };
+    const repo = join(workspace, "repo");
+    const linked = join(workspace, "repo-linked");
+    const other = join(workspace, "other");
+    try {
+      for (const dir of [repo, other]) {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "README.md"), "# daemon stop\n", "utf8");
+        execFileSync("git", ["init", "-q"], { cwd: dir });
+        execFileSync("git", ["add", "."], { cwd: dir });
+        execFileSync("git", ["-c", "user.name=ArchContext Test", "-c", "user.email=archcontext@example.test", "commit", "-q", "-m", "fixture"], { cwd: dir });
+      }
+      execFileSync("git", ["worktree", "add", "-q", linked], { cwd: repo });
+
+      // Root A serves two worktrees of one repository; root B serves another repository.
+      const stores: string[] = [];
+      for (const cwd of [repo, linked]) {
+        expect((await runBundle(cwd, ["status", "--json"], { env: envA })).ok).toBe(true);
+        stores.push(String((await runBundle(cwd, ["paths", "--json"], { env: envA })).data?.localStorePath));
+      }
+      expect((await runBundle(other, ["status", "--json"], { env: envB })).ok).toBe(true);
+      const daemonA = inspectSingletonDaemonStatus(rootA);
+      const daemonB = inspectSingletonDaemonStatus(rootB);
+      expect(daemonA.running && daemonB.running).toBe(true);
+      expect(stores[0]).not.toBe(stores[1]);
+      for (const store of stores) expect(isLocalStoreWriterOwned(store)).toBe(true);
+
+      const stopped = await runBundle(linked, ["daemon", "stop", "--json"], { env: envA });
+      expect(stopped).toMatchObject({ ok: true, requestId: "daemon.stop", data: { stateRoot: rootA, outcome: "stopped", pid: daemonA.pid } });
+      expect(inspectSingletonDaemonStatus(rootA).running).toBe(false);
+      expect(isDaemonLockHeld(daemonControlPaths(rootA))).toBe(false);
+      for (const store of stores) {
+        expect(existsSync(store)).toBe(true);
+        expect(isLocalStoreWriterOwned(store)).toBe(false);
+        for (const leftover of ["-wal", "-shm", "-journal"]) expect(existsSync(`${store}${leftover}`)).toBe(false);
+      }
+
+      // Root B keeps its daemon and still answers.
+      expect(inspectSingletonDaemonStatus(rootB)).toMatchObject({ running: true, pid: daemonB.pid });
+      expect((await runBundle(other, ["status", "--json"], { env: envB })).ok).toBe(true);
+      expect(inspectSingletonDaemonStatus(rootB).pid).toBe(daemonB.pid);
+
+      // A second stop succeeds and starts nothing.
+      const again = await runBundle(repo, ["daemon", "stop"], { env: envA });
+      expect(again).toMatchObject({ ok: true, requestId: "daemon.stop", data: { stateRoot: rootA, outcome: "not-running" } });
+      expect(inspectSingletonDaemonStatus(rootA).running).toBe(false);
+      expect(existsSync(daemonControlPaths(rootA).daemonConnectionPath)).toBe(false);
+
+      const unknown = await runBundle(repo, ["daemon", "start"], { env: envA, allowFailure: true, expectExitCode: 1 });
+      expect(unknown).toMatchObject({ ok: false, error: { code: "AC_SCHEMA_INVALID" } });
+      expect(inspectSingletonDaemonStatus(rootA).running).toBe(false);
+    } finally {
+      await shutdownSingletonHost(rootA).catch(() => undefined);
+      await shutdownSingletonHost(rootB).catch(() => undefined);
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  }, TEST_TIMEOUT_MS);
+
+  test("checks every store the daemon opened, also one of an override that the stopping shell lacks", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "archctx-bundle-daemon-stop-override-"));
+    const stateRoot = join(workspace, "state");
+    const repo = join(workspace, "repo");
+    const override = join(workspace, "override", "cache.sqlite");
+    const env: NodeJS.ProcessEnv = { ...process.env, ARCHCONTEXT_STATE_DIR: stateRoot };
+    delete env.ARCHCONTEXT_LOCAL_STORE_PATH;
+    try {
+      mkdirSync(repo, { recursive: true });
+      mkdirSync(dirname(override), { recursive: true });
+      writeFileSync(join(repo, "README.md"), "# override store\n", "utf8");
+      execFileSync("git", ["init", "-q"], { cwd: repo });
+      execFileSync("git", ["add", "."], { cwd: repo });
+      execFileSync("git", ["-c", "user.name=ArchContext Test", "-c", "user.email=archcontext@example.test", "commit", "-q", "-m", "fixture"], { cwd: repo });
+
+      expect((await runBundle(repo, ["status", "--json"], { env: { ...env, ARCHCONTEXT_LOCAL_STORE_PATH: override } })).ok).toBe(true);
+      const daemon = inspectSingletonDaemonStatus(stateRoot);
+      expect(isLocalStoreWriterOwned(override)).toBe(true);
+      // A residual beside the override store that the daemon's clean close does not remove.
+      const residual = `${override}-journal`;
+      writeFileSync(residual, "residual", "utf8");
+
+      const stopped = await runBundle(repo, ["daemon", "stop", "--json"], { env, allowFailure: true, expectExitCode: 1 });
+      expect(stopped).toMatchObject({
+        ok: false,
+        requestId: "daemon.stop",
+        error: { reasonCode: "daemon-stop-unclean", details: { pid: daemon.pid, leftovers: [residual], leftoverCount: 1 } }
+      });
+      expect(isDaemonLockHeld(daemonControlPaths(stateRoot))).toBe(false);
+      expect(readFileSync(residual, "utf8")).toBe("residual");
+    } finally {
+      await shutdownSingletonHost(stateRoot).catch(() => undefined);
+      rmSync(workspace, { recursive: true, force: true });
     }
   }, TEST_TIMEOUT_MS);
 });

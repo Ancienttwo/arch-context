@@ -3,8 +3,9 @@ import {
   type ArchitectureDebtCheck, type ArchitectureDebtDeltaReportV1, type ArchitectureDebtKind,
   type ArchitectureDebtReportV1, type Json, type JsonEnvelope
 } from "@archcontext/contracts";
+import { hasIntentConfiguration } from "@archcontext/core/practice-catalog";
 import {
-  readArchitectureDebt, readCompleteTaskArchitectureDebt, selectedProducerFailureEnvelope, unadoptedDebt
+  readArchitectureDebt, readCompleteTaskArchitectureDebt, readIncrementalContractDrift, selectedProducerFailureEnvelope, unadoptedDebt
 } from "@archcontext/local-runtime/architecture-debt";
 import {
   preloadCodeFactsGrammars,
@@ -51,12 +52,16 @@ export async function runArchitectureDebtDeltaCommand(cwd: string, ref: string, 
     };
     const base = await readBaseDebt(root, join(paths.sharedCacheDir, "architecture-debt.sqlite"), key, signal);
     signal?.throwIfAborted();
+    const contractDrift = hasIntentConfiguration(root)
+      ? readIncrementalContractDrift(root, { baseRef: baseSha })
+      : undefined;
     const report: ArchitectureDebtDeltaReportV1 = {
       schemaVersion: ARCHITECTURE_DEBT_DELTA_SCHEMA_VERSION,
       head: { sha: headSha, debt: head },
       base: { ref, sha: baseSha, debtDigest: base.digest, coverage: base.coverage, coverageReasonCodes: base.coverageReasonCodes },
       introduced: debtAbsentFrom(head, base),
-      resolvedIds: debtAbsentFrom(base, head).map(item => item.id)
+      resolvedIds: debtAbsentFrom(base, head).map(item => item.id),
+      ...(contractDrift === undefined ? {} : { contractDrift })
     };
     // SAFETY: The delta and its checked debt report contain only JSON fields.
     return okEnvelope("debt", report as unknown as Json);
@@ -87,39 +92,44 @@ async function syncDetachedWorktreeFacts(worktree: string, signal?: AbortSignal)
   }
 }
 
-async function readBaseDebt(root: string, cachePath: string, key: ArchitectureDebtBaseCacheKey, signal?: AbortSignal): Promise<ArchitectureDebtReportV1> {
+/** Each cache access holds the store's writer lock only for that access, not for the measurement. */
+async function withDebtCache<T>(cachePath: string, run: (store: SqliteLocalStore) => Promise<T>): Promise<T> {
   const store = new SqliteLocalStore(cachePath);
   try {
-    const cached = existsSync(cachePath) ? await store.readArchitectureDebtBase(key) : undefined;
-    if (cached !== undefined) return cached;
-    signal?.throwIfAborted();
-    const report = await withDetachedGitWorktree(root, key.baseSha, async worktree => {
-      signal?.throwIfAborted();
-      if (!existsSync(join(worktree, ".archcontext/manifest.yaml"))) {
-        return readDebtForDelta(worktree, key.measurementProfile);
-      }
-      if (key.measurementProfile === "complete") {
-        await syncDetachedWorktreeFacts(worktree, signal);
-        signal?.throwIfAborted();
-        return readDebtForDelta(worktree, "complete");
-      }
-      const editTime = readDebtForDelta(worktree, "edit-time");
-      if (hasCodeFactsGap(editTime)) {
-        await syncDetachedWorktreeFacts(worktree, signal);
-        signal?.throwIfAborted();
-        return readDebtForDelta(worktree, "edit-time");
-      }
-      return editTime;
-    });
-    signal?.throwIfAborted();
-    if (report.checks.every(check => check.coverage === "complete" || check.reasonCodes.every(reason =>
-      ["not-evaluated", "deferred-to-complete", "not-enabled", "model-not-adopted"].includes(reason)))) {
-      await store.saveArchitectureDebtBase(key, report);
-    }
-    return report;
+    return await run(store);
   } finally {
     store.close();
   }
+}
+
+async function readBaseDebt(root: string, cachePath: string, key: ArchitectureDebtBaseCacheKey, signal?: AbortSignal): Promise<ArchitectureDebtReportV1> {
+  const cached = existsSync(cachePath) ? await withDebtCache(cachePath, (store) => store.readArchitectureDebtBase(key)) : undefined;
+  if (cached !== undefined) return cached;
+  signal?.throwIfAborted();
+  const report = await withDetachedGitWorktree(root, key.baseSha, async worktree => {
+    signal?.throwIfAborted();
+    if (!existsSync(join(worktree, ".archcontext/manifest.yaml"))) {
+      return readDebtForDelta(worktree, key.measurementProfile);
+    }
+    if (key.measurementProfile === "complete") {
+      await syncDetachedWorktreeFacts(worktree, signal);
+      signal?.throwIfAborted();
+      return readDebtForDelta(worktree, "complete");
+    }
+    const editTime = readDebtForDelta(worktree, "edit-time");
+    if (hasCodeFactsGap(editTime)) {
+      await syncDetachedWorktreeFacts(worktree, signal);
+      signal?.throwIfAborted();
+      return readDebtForDelta(worktree, "edit-time");
+    }
+    return editTime;
+  });
+  signal?.throwIfAborted();
+  if (report.checks.every(check => check.coverage === "complete" || check.reasonCodes.every(reason =>
+    ["not-evaluated", "deferred-to-complete", "not-enabled", "model-not-adopted"].includes(reason)))) {
+    await withDebtCache(cachePath, (store) => store.saveArchitectureDebtBase(key, report));
+  }
+  return report;
 }
 
 /** Reports are already sorted. Only an opposing check with complete coverage proves absence. */

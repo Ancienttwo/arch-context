@@ -164,7 +164,7 @@ test("state machine schema refuses characters that break statechart tables and c
   };
   const refusedPaths = (patch: Parameters<typeof build>[0]) => validateJsonSchema(schema, build(patch)).issues.map((issue) => issue.path);
 
-  expect(validateJsonSchema(schema, build({ symbol: "SqliteLocalStore.enqueueRuntimeAgentJob", path: "packages/local-runtime/local-store-sqlite/src/index.ts" })).valid).toBe(true);
+  expect(validateJsonSchema(schema, build({ symbol: "SqliteLocalStore.enqueueRuntimeAgentJob", path: "packages/local-runtime/storage/local-store-sqlite/src/index.ts" })).valid).toBe(true);
   for (const char of ["|", "`"]) {
     expect(refusedPaths({ tracking: `https://github.com/x/y/issues/1${char}` })).toEqual(["$.rules[1].finding.tracking"]);
     expect(refusedPaths({ symbol: `A${char}b` })).toEqual(["$.events[0].source.symbol"]);
@@ -365,7 +365,7 @@ test("projection result contract denies raw bodies and keeps deterministic resul
       ...valid.inputSnapshot,
       generatedFrom: {
         codeFactsProvider: "builtin",
-        codeFactsVersion: "builtin-v3"
+        codeFactsVersion: "builtin-v4"
       }
     }
   } as any).valid).toBe(false);
@@ -759,7 +759,7 @@ function recoveryProofFixture(intent: ProjectionApplyRecoveryIntentV1): Projecti
     layoutVersion: "archcontext.docs-layout/v1" as const,
     generatedFrom: {
       codeFactsProvider: "builtin" as const,
-      codeFactsVersion: "builtin-v3" as const,
+      codeFactsVersion: "builtin-v4" as const,
       codeFactsStatus: "ready" as const
     }
   };
@@ -1613,10 +1613,17 @@ describe("JSON schema contracts", () => {
     })).toBe(architectureSnapshotDigest(snapshot));
   });
 
-  test("architecture ledger schemas reject unsupported versions", () => {
+  test("architecture ledger schemas reject unsupported versions and retired hybrid ledger modes", () => {
     const schema = readJson("schemas/runtime/architecture-event.schema.json");
     const fixture = readJson("packages/contracts/fixtures/valid/architecture-event.json") as Record<string, Json>;
     expect(validateJsonSchema(schema as any, { ...fixture, schemaVersion: "archcontext.architecture-event/v2" }).valid).toBe(false);
+
+    const snapshotSchema = readJson("schemas/runtime/architecture-snapshot.schema.json");
+    const snapshot = readJson("packages/contracts/fixtures/valid/architecture-snapshot.json") as Record<string, Json>;
+    expect(validateJsonSchema(snapshotSchema as any, snapshot).valid).toBe(true);
+    for (const retiredMode of ["dual", "dual-compare", "ledger-shadow", "ledger", "ledger-authoritative"]) {
+      expect(validateJsonSchema(snapshotSchema as any, { ...snapshot, sourceMode: retiredMode }).valid).toBe(false);
+    }
   });
 
   test("architecture event schema requires explicit V2 evidence lifecycle operations", () => {
@@ -1762,7 +1769,7 @@ describe("contract utilities", () => {
     const coreManifest = readJson("packages/core/package.json") as any;
     const runtimeManifest = readJson("packages/local-runtime/package.json") as any;
     const surfacesManifest = readJson("packages/surfaces/package.json") as any;
-    const staticCatalogManifest = readJson("packages/core/practice-catalog/assets/catalog.yaml") as any;
+    const staticCatalogManifest = readJson("packages/core/analysis/practice-catalog/assets/catalog.yaml") as any;
 
     expect(validateJsonSchema(schema as any, manifest as unknown as Json).valid).toBe(true);
     expect(manifest.product.version).toBe(ARCHCONTEXT_PRODUCT_VERSION);

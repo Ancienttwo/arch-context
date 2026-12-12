@@ -59,7 +59,8 @@ try {
 
   const doctor = await runArchctx("doctor");
   assert(doctor.ok === true, `doctor must succeed: ${JSON.stringify(doctor.error ?? {})}`);
-  assert(doctor.data?.runtime?.mode === "in-process", "doctor must report in-process runtime mode");
+  assert(doctor.data?.runtime?.mode === "singleton-daemon", "doctor must report singleton-daemon runtime mode");
+  assert(existsSync(connectionPath) === false, "doctor must not start the singleton daemon");
 
   const seedHelp = await runArchctx("index", "seed", "--help");
   assert(seedHelp.ok === true, "index seed --help must succeed");
@@ -69,9 +70,10 @@ try {
 
   const status = await runArchctx("status");
   assert(status.ok === true, "status must succeed through packaged bin");
-  assert(status.data?.running === true, "status must report in-process runtime active");
-  assert(status.data?.mode === "in-process", "status must report in-process mode");
+  assert(status.data?.running === true, "status must report singleton-daemon runtime active");
+  assert(status.data?.mode === "singleton-daemon", "status must report singleton-daemon mode");
   assert(status.data?.sessions === 1, "status must observe persisted repository session");
+  assert(existsSync(connectionPath) === true, "daemon-backed commands must create singleton daemon connection file");
   const repositoryId = status.data?.repositoryId;
   const initialWorktreeDigest = status.data?.worktreeDigest;
 
@@ -390,6 +392,8 @@ try {
   // The required flag is the whole point of the verb: without a subject there is nothing to verify,
   // and answering with a default would measure a recommendation nobody named. Confirm preflight
   // validation fails cleanly without leaving daemon control files or cache locks behind.
+  const connectionBefore = readFileSync(committedPaths.data.daemonConnectionPath, "utf8");
+  const lockBefore = readFileSync(committedPaths.data.daemonLockPath, "utf8");
   const verifyWithoutRequest = await runArchctxExpectingRejection("refactor", "verify", "--json");
   assert(verifyWithoutRequest.ok === false, "packaged refactor verify must refuse to run without --request-json");
   assert(
@@ -401,12 +405,12 @@ try {
     `packaged refactor verify rejection must name the flag: ${JSON.stringify(verifyWithoutRequest.error ?? {})}`
   );
   assert(
-    existsSync(committedPaths.data.daemonConnectionPath) === false,
-    `packaged refactor verify rejection must not create a daemon connection file: ${committedPaths.data.daemonConnectionPath} exists`
+    readFileSync(committedPaths.data.daemonConnectionPath, "utf8") === connectionBefore,
+    "packaged refactor verify rejection must not restart or alter the singleton daemon connection file"
   );
   assert(
-    existsSync(committedPaths.data.daemonLockPath) === false,
-    `packaged refactor verify rejection must not create a daemon lock file: ${committedPaths.data.daemonLockPath} exists`
+    readFileSync(committedPaths.data.daemonLockPath, "utf8") === lockBefore,
+    "packaged refactor verify rejection must not alter the singleton daemon lock file"
   );
 
   // Stage 5 packaged smoke (#639 AC #3): bounded deps calls matrix, pure-Git scan/decide/verify (with path#symbol), and simulate.
@@ -429,8 +433,18 @@ try {
   const sim = await runArchctx("refactor", "simulate", "--target", "pair:capability.billing|capability.checkout", "--json");
   assert(sim.ok === true && sim.data?.schemaVersion === "archcontext.runtime-refactor-simulate/v1" && sim.data?.privacy?.writes === "none", `packaged refactor simulate failed: ${JSON.stringify(sim)}`);
 
+  const stopped = await runArchctx("daemon", "stop", "--json");
+  assert(stopped.ok === true && stopped.data?.outcome === "stopped", `packaged daemon stop must stop cleanly: ${JSON.stringify(stopped)}`);
+  const stoppedAgain = await runArchctx("daemon", "stop", "--json");
+  assert(stoppedAgain.ok === true && stoppedAgain.data?.outcome === "not-running", `a second daemon stop must report not-running: ${JSON.stringify(stoppedAgain)}`);
+
   console.log("[packaged-cli-smoke] OK");
 } finally {
+  // The daemon writes under the state root until it releases its lock, so removing the root
+  // before the stop returns races it.
+  await spawnArchctx(["daemon", "stop", "--json"], [0, 1]).catch((error) => {
+    console.warn(`[packaged-cli-smoke] daemon stop during cleanup failed: ${error.message}`);
+  });
   cleanupRoot(repo);
   cleanupRoot(stateRoot);
 }

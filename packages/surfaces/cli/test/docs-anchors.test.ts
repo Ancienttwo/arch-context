@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { indexCodeGraphFixture } from "../../../local-runtime/codegraph-adapter/test/real-index";
+import { indexCodeFactsFixture } from "../../../local-runtime/code-facts/builtin-code-facts/test/real-index";
 import { execFileSync } from "node:child_process";
 import { type RmDirOptions, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync as nodeRmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -148,7 +148,7 @@ test("docs anchors reports stale citations with CodeGraph, and ignores generated
   const root = seedFixture();
   const stateRoot = join(dirname(root), `.archctx-state-${basename(root)}`);
   try {
-    indexCodeGraphFixture(root, { ...process.env, ARCHCONTEXT_STATE_DIR: stateRoot });
+    indexCodeFactsFixture(root, { ...process.env, ARCHCONTEXT_STATE_DIR: stateRoot });
     const report = await runAnchors(root);
     expect(report.profile).toBe("default");
     expect(report.codeFacts).toEqual({ availability: "ready" });

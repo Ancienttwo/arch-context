@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { REFACTOR_DECISION_SCHEMA_VERSION, serializeRefactorDecision, stableYaml, type RefactorDecisionV1, type RefactorScanV2, type RefactorSimulationResultV1, type RefactorVerifyV2 } from "@archcontext/contracts";
-import { indexCodeGraphFixture, syncCodeGraphFixture } from "../../../local-runtime/codegraph-adapter/test/real-index";
+import { indexCodeFactsFixture, syncCodeFactsFixture } from "../../../local-runtime/code-facts/builtin-code-facts/test/real-index";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
 import { publishedSchemaIssues } from "../../../contracts/test/published-schemas";
 import { runCli } from "../src/main";
@@ -33,11 +33,11 @@ function git(cwd: string, ...args: string[]): string {
 }
 
 function indexCodeGraph(root: string): void {
-  indexCodeGraphFixture(root);
+  indexCodeFactsFixture(root);
 }
 
 function syncCodeGraph(root: string): void {
-  syncCodeGraphFixture(root);
+  syncCodeFactsFixture(root);
 }
 
 function capabilityYaml(id: string, include: string[], extra: Record<string, unknown> = {}): string {

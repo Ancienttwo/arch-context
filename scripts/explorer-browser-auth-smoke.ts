@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { okEnvelope, type ExplorerProjectionV2 } from "@archcontext/contracts";
-import { ExplorerServerService } from "../packages/local-runtime/runtime-daemon/src/explorer-server";
+import { ExplorerServerService } from "../packages/local-runtime/host/runtime-daemon/src/explorer-server";
 
 function argument(name: string): string {
   const index = process.argv.indexOf(name);
@@ -85,9 +85,9 @@ try {
   assert.equal(await page.evaluate(() => sessionStorage.length), 0);
   assert.deepEqual(errors, []);
   const paths = [
-    "packages/local-runtime/runtime-daemon/src/explorer-server.ts",
-    "packages/local-runtime/runtime-daemon/src/loopback-auth.ts",
-    "packages/local-runtime/explorer-html/src/index.ts",
+    "packages/local-runtime/host/runtime-daemon/src/explorer-server.ts",
+    "packages/local-runtime/host/runtime-daemon/src/loopback-auth.ts",
+    "packages/local-runtime/host/explorer-html/src/index.ts",
     "scripts/explorer-browser-auth-smoke.ts"
   ];
   const sourceSha256 = createHash("sha256");

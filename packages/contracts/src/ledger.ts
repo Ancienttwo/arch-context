@@ -318,10 +318,10 @@ export const LEDGER_AUTHORITY_MATRIX: Record<ArchitectureFactAuthority, {
   declared: {
     writer: "ChangeSet-approved Git projection in .archcontext/",
     canonicalIdRule: "stable declared architecture ID from repo model",
-    conflictPolicy: "Git conflict or projection drift blocks promotion until reconciled"
+    conflictPolicy: "Git conflict or projection drift blocks ChangeSet reconciliation"
   },
   observed: {
-    writer: "CodeGraph adapter and deterministic runtime probes",
+    writer: "Built-in code-facts engine and deterministic runtime probes",
     canonicalIdRule: "selector digest scoped by repository and worktree identity",
     conflictPolicy: "Observed facts can support evidence but cannot overwrite declared facts"
   },

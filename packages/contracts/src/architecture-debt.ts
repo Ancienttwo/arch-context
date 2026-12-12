@@ -1,3 +1,4 @@
+import { contractDriftPacketIssues, type ContractDriftPacketV1 } from "./intent-drift";
 import { digestJson, type ArchContextError, type Json } from "./schema";
 import {
   BoundedStringSchema,
@@ -69,6 +70,8 @@ export const ArchitectureDebtReportBodySchema = StrictObject({
   checks: Type.Array(ArchitectureDebtCheckSchema, { minItems: 6, maxItems: 6 }),
   items: Type.Array(ArchitectureDebtItemSchema),
   actionsRequired: UniqueStringArray(BoundedStringSchema),
+  /** Optional incremental contract drift packet when intent profiles are active. */
+  contractDrift: Type.Optional(Ref<ContractDriftPacketV1>("https://archcontext.dev/schemas/runtime/contract-drift-packet.schema.json")),
   /** Binds the entire debt report. Checkpoint's existing resultDigest binds practice guidance only. */
   digest: Sha256DigestSchema
 });
@@ -107,7 +110,8 @@ export const ArchitectureDebtDeltaReportBodySchema = StrictObject({
   resolvedIds: Type.Array(Ref<string>("architecture-debt.schema.json#/properties/items/items/properties/id"), {
     description: "Resolved item IDs in ascending order.",
     uniqueItems: true
-  })
+  }),
+  contractDrift: Type.Optional(Ref<ContractDriftPacketV1>("https://archcontext.dev/schemas/runtime/contract-drift-packet.schema.json"))
 });
 
 export const ArchitectureDebtDeltaReportSchema = SchemaDocument({
@@ -215,6 +219,11 @@ export function architectureDebtReportIssues(report: ArchitectureDebtReportV1): 
       ...Object.values(item.details).flatMap(value => typeof value === "string" ? [value] : Array.isArray(value) ? value : [])];
     if (strings.some(value => value.length === 0 || value.length > 1024)) issues.push(`${item.id} contains invalid metadata strings`);
     if (new TextEncoder().encode(JSON.stringify(item.details)).byteLength > 4096) issues.push(`${item.id}.details exceeds metadata budget`);
+  }
+  if (report.contractDrift !== undefined) {
+    for (const issue of contractDriftPacketIssues(report.contractDrift)) {
+      issues.push(`contractDrift: ${issue}`);
+    }
   }
   return issues;
 }

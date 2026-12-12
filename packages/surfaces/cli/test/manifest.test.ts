@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { digestJson } from "@archcontext/contracts";
 import { planManifestFieldsOperation } from "@archcontext/core/changeset-engine";
-import { CodeGraphAdapter } from "@archcontext/local-runtime/codegraph-adapter";
-import { MockCodeGraphProvider } from "@archcontext/local-runtime/test/codegraph-factories";
+import { ProviderCodeFactsAdapter } from "@archcontext/local-runtime/builtin-code-facts";
+import { MockCodeFactsProvider } from "@archcontext/local-runtime/test/builtin-code-facts-factories";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
 import { SqliteLocalStore } from "@archcontext/local-runtime/local-store-sqlite";
 import { createStartedDaemon, type RuntimeDaemonClient } from "@archcontext/local-runtime/runtime-daemon";
@@ -22,7 +22,7 @@ async function fixture() {
   writeFileSync(path, before);
   for (const args of [["init"], ["add", "."], ["-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "fixture"]]) execFileSync("git", args, { cwd: root, stdio: "pipe" });
   const store = new SqliteLocalStore(join(parent, "state.sqlite"));
-  const daemon = await createStartedDaemon({ localStore: store, codeFacts: new CodeGraphAdapter(new MockCodeGraphProvider()) });
+  const daemon = await createStartedDaemon({ localStore: store, codeFacts: new ProviderCodeFactsAdapter(new MockCodeFactsProvider()) });
   return { root, path, before, store, daemon, async close() { await daemon.stop(); rmSync(parent, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } };
 }
 

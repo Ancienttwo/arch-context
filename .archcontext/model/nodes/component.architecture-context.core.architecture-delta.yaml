@@ -7,4 +7,4 @@ parent: module.architecture-context.core
 summary: "Maps code changes onto declared architecture subjects and produces candidate architecture deltas with evidence bindings."
 source:
   include:
-    - "packages/core/architecture-delta/src/**"
+    - "packages/core/domain/architecture-delta/src/**"

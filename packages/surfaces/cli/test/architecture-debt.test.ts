@@ -12,7 +12,7 @@ import { publishedSchemaIssues } from "../../../contracts/test/published-schemas
 import * as builtinCodeFacts from "@archcontext/local-runtime/builtin-code-facts";
 import { defaultCodeFactsStorePath } from "@archcontext/local-runtime/code-facts-store";
 import * as gitAdapter from "@archcontext/local-runtime/git-adapter";
-import { indexCodeGraphFixture } from "../../../local-runtime/codegraph-adapter/test/real-index";
+import { indexCodeFactsFixture } from "../../../local-runtime/code-facts/builtin-code-facts/test/real-index";
 import { runArchitectureDebtDeltaCommand } from "../src/architecture-debt-delta";
 import { runCli } from "../src/main";
 
@@ -183,7 +183,7 @@ for (const profiles of [["edit-time", "complete"], ["complete", "edit-time"]] as
     git(root, "add", "-A"); git(root, "commit", "-qm", "head adds a reverse dependency");
     const worktrees = git(root, "worktree", "list", "--porcelain");
     await withDebtSandbox(async ({ scratch }) => {
-      indexCodeGraphFixture(root);
+      indexCodeFactsFixture(root);
       expect(existsSync(defaultCodeFactsStorePath(root))).toBe(true);
       expect(existsSync(join(root, ".codegraph"))).toBe(false);
       const deltas = new Map<string, ArchitectureDebtDeltaReportV1>();
@@ -231,7 +231,7 @@ test("missing CodeGraph evidence on either side does not manufacture a dependenc
   write(root, "src/a/main.ts", "// head\nimport { other } from '../b/main';\nexport const value = other;\n");
   git(root, "add", "-A"); git(root, "commit", "-qm", "head same dependency");
   await withDebtSandbox(async ({ scratch }) => {
-    indexCodeGraphFixture(root);
+    indexCodeFactsFixture(root);
     const worktrees = git(root, "worktree", "list", "--porcelain");
     const syncSpy = spyOn(builtinCodeFacts, "syncBuiltinTreeFacts").mockRejectedValueOnce(new Error("simulated cold-index failure"));
     try {
@@ -279,7 +279,7 @@ test("debt --base --complete cold-indexes detached base from a linked worktree w
   const hooksDir = join(root, ".git", "hooks");
   const hooksBefore = existsSync(hooksDir) ? readdirSync(hooksDir).sort() : [];
   await withDebtSandbox(async ({ scratch }) => {
-    indexCodeGraphFixture(linked);
+    indexCodeFactsFixture(linked);
     expect(existsSync(join(linked, ".codegraph"))).toBe(false);
     expect(existsSync(join(root, ".codegraph"))).toBe(false);
     const worktrees = git(root, "worktree", "list", "--porcelain");
@@ -317,7 +317,7 @@ test("debt --base --complete cold-indexes detached base blobs into shared code-f
   git(root, "add", "-A"); git(root, "commit", "-qm", "head adds reverse dependency");
 
   await withDebtSandbox(async ({ scratch }) => {
-    indexCodeGraphFixture(root);
+    indexCodeFactsFixture(root);
     const syncSpy = spyOn(builtinCodeFacts, "syncBuiltinTreeFacts");
     try {
       const worktrees = git(root, "worktree", "list", "--porcelain");

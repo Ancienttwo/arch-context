@@ -1,5 +1,6 @@
 import { ARCHITECTURE_HISTORY_READ_REASONS } from "./architecture-history";
 import { changeSetRecoveryDetailsSnapshot } from "./changeset-recovery";
+import { isAbsolute } from "node:path";
 import { isNativeError } from "node:util/types";
 import { MODEL_VALIDATION_DIAGNOSTIC_CODES } from "./ports";
 import { ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH } from "./projection";
@@ -86,7 +87,7 @@ Object.assign(policies, {
 
   "ledger-worktree-claim-required": {code:"AC_PRECONDITION_FAILED", message:"Ledger write requires expectedWorktreeDigest.", facts:{}},
   "ledger-worktree-claim-changed": {code:"AC_PRECONDITION_FAILED", message:"Worktree digest changed before ledger write.", facts:{expectedWorktreeDigest:"sha256",actualWorktreeDigest:"sha256"}},
-  "rpc-version-mismatch": {code:"AC_RUNTIME_VERSION_UNSUPPORTED", message:"Runtime RPC version mismatch; run archctx daemon upgrade.",action:"upgrade-archctx-runtime",facts:{expected:"rpcVersion",received:"rpcVersion",action:"upgradeAction",upgradeCommand:"upgradeCommand"}},
+  "rpc-version-mismatch": {code:"AC_RUNTIME_VERSION_UNSUPPORTED", message:"Runtime RPC version mismatch; run archctx daemon stop, then rerun the command to start the installed version.",action:"upgrade-archctx-runtime",facts:{expected:"rpcVersion",received:"rpcVersion",action:"upgradeAction",upgradeCommand:"upgradeCommand"}},
   "semantic-model-directory-invalid": {"code": "AC_PRECONDITION_FAILED", "message": "semantic-model-directory-invalid.", "facts": {}},
   "semantic-model-entry-not-regular": {"code": "AC_PRECONDITION_FAILED", "message": "semantic-model-entry-not-regular.", "facts": {}},
   "accepted-committed-change-not-utf8": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-not-utf8.", "facts": {}},
@@ -120,6 +121,10 @@ Object.assign(policies, {
   "projection-inputs-changed-during-run": {"code": "AC_PRECONDITION_FAILED", "message": "architecture-docs-projection-inputs-changed-during-run", "facts": {"field": "projectionInputField"}},
 
   "daemon-stop-identity-mismatch": {code:"AC_RUNTIME_VERSION_UNSUPPORTED",message:"Expected daemon identity does not match this live instance; no shutdown performed.",facts:{}},
+  "daemon-stop-timeout": {code:"AC_RUNTIME_UNAVAILABLE",message:"A process still held the daemon lock of this state root at the stop deadline. archctxd may still be draining in-flight requests; run archctx daemon stop again.",retryable:true,facts:{pid:"optional:uint"}},
+  "daemon-stop-unclean": {code:"AC_PRECONDITION_FAILED",message:"archctxd did not confirm a clean shutdown: its shutdown reply was lost, or it left the files named in leftovers. archctx removed none of them. The next writer of each store recovers its write-ahead log; inspect the files before you remove any of them.",action:"inspect-diagnostics",retryable:false,facts:{pid:"optional:uint",leftovers:"localPaths",leftoverCount:"uint"}},
+  "daemon-foreign-running": {code:"AC_PRECONDITION_FAILED",message:"Another archctx daemon still answers on this state root's socket without the daemon lock of this archctx version, for example a running archctx 0.21.0 daemon. archctx starts no second daemon beside it. Stop that daemon process, then rerun the command.",action:"inspect-diagnostics",retryable:true,facts:{}},
+  "daemon-version-newer": {code:"AC_RUNTIME_VERSION_UNSUPPORTED",message:"A newer archctx daemon serves this state root; upgrade this archctx to the daemon version or newer. The daemon keeps running.",action:"upgrade-archctx-runtime",retryable:false,facts:{}},
   "projection-apply-first-delivery-unavailable": {"code": "AC_PRECONDITION_FAILED", "message": "Projection apply first delivery unavailable.", "facts": {"lookupKey": "sha256", "applyId": "sha256"}},
   "projection-apply-readback-proof-unavailable": {"code": "AC_PRECONDITION_FAILED", "message": "Projection apply readback proof unavailable.", "facts": {"lookupKey": "sha256", "applyId": "sha256"}},
   "projection-apply-restored-proof-unavailable": {"code": "AC_PRECONDITION_FAILED", "message": "Projection apply restored proof unavailable.", "facts": {"lookupKey": "sha256", "applyId": "sha256"}},
@@ -175,10 +180,11 @@ Object.assign(policies, {
   "accept-committed-event-conflict": {"code": "AC_PRECONDITION_FAILED", "message": "Committed ChangeSet already has a different acceptance event at this snapshot.", "facts": {}},
   "accept-committed-append-failed": {"code": "AC_PRECONDITION_FAILED", "message": "Committed ChangeSet acceptance event was not appended.", "facts": {}},
   "runtime-not-running": {"code": "AC_PRECONDITION_FAILED", "message": "archctxd is not running.", "facts": {}},
+  "runtime-policy-env-mismatch": {"code": "AC_PRECONDITION_FAILED", "message": "archctxd runs with different ARCHCONTEXT_EGRESS_MODE, Context7 settings or CONTEXT7_API_KEY than this command. Retry after archctxd exits (idle timeout or process end), with the environment the next archctxd must use.", "facts": {}, "action": "restart-runtime-with-caller-policy", "retryable": false},
   "runtime-writer-locked": {"code": "AC_PRECONDITION_FAILED", "message": "Runtime writer is locked.", "facts": {}},
-  "runtime-ledger-mode-invalid": {"code": "AC_SCHEMA_INVALID", "message": "Runtime architecture ledger mode invalid.", "facts": {"field": "ledgerModeField"}},
   "runtime-writer-owned": {"code": "AC_PRECONDITION_FAILED", "message": "local-store-writer-owned: another live process owns this store.", "facts": {}},
-  "runtime-writer-lock-stale-cleanup-failed": {"code": "AC_PRECONDITION_FAILED", "message": "local-store-writer-lock-stale-cleanup-failed: stale writer lock could not be removed.", "facts": {}},
+  "runtime-writer-lock-filesystem-unsupported": {"code": "AC_PRECONDITION_FAILED", "message": "The writer lock needs a filesystem with hard-link support (not FAT, exFAT or some SMB shares). Move the state directory, or set ARCHCONTEXT_LOCAL_STORE_PATH, to such a filesystem.", "facts": {"lockPath": "localPath"}, "action": "inspect-diagnostics", "retryable": false},
+  "runtime-writer-lock-unrecognized": {"code": "AC_PRECONDITION_FAILED", "message": "The writer lock file named in lockPath is not an archctx lock database. archctx leaves it in place. Inspect the file and remove it yourself; the next writer creates a new one.", "facts": {"lockPath": "localPath"}, "action": "inspect-diagnostics", "retryable": false},
   "local-store-unproven-file": {"code": "AC_PRECONDITION_FAILED", "message": "Local store target is not an ArchContext SQLite cache; refusing to modify or delete it.", "facts": {}},
   "rpc-input-invalid": {"code": "AC_SCHEMA_INVALID", "message": "Runtime RPC input invalid.", "facts": {}},
   "rpc-method-invalid": {"code": "AC_SCHEMA_INVALID", "message": "Unknown runtime RPC method. Upgrade the client.", "facts": {}, "action":"upgrade-client"},
@@ -306,7 +312,10 @@ Object.assign(policies, {
   "projection-apply-request-differs": {code: "AC_PROJECTION_APPLY_COMMITTED", recovery: true, message: "This requestId already committed a different request. Use a new requestId for new work; read back the committed result with error.details.readbackRequest when available."},
   "projection-apply-request-digest-unrecorded": {code: "AC_PROJECTION_APPLY_COMMITTED", recovery: true, message: "This requestId committed before request digests were recorded and cannot be reused. Use a new requestId for new work. Use error.details.readbackRequest when available; otherwise inspect the original receipt manually."},
   "projection-apply-committed-manual-only": {code: "AC_PROJECTION_APPLY_COMMITTED", recovery: true, message: "This apply is committed. Its complete readback metadata exceeds the details budget. Automatic restore and replay are refused; inspect the original receipt using the complete lookupKey and verify applyId for manual maintenance."},
-  "projection-apply-recovery-metadata-too-large": {code: "AC_PRECONDITION_FAILED", facts: {measuredBytes: "uint", limitBytes: "uint"}, message: "The final projection recovery metadata exceeds its byte budget. Reduce the accepted change or changed paths before applying; no business write was started."}
+  "projection-apply-recovery-metadata-too-large": {code: "AC_PRECONDITION_FAILED", facts: {measuredBytes: "uint", limitBytes: "uint"}, message: "The final projection recovery metadata exceeds its byte budget. Reduce the accepted change or changed paths before applying; no business write was started."},
+  "UNKNOWN_INTENT_PROFILE": {code: "AC_SCHEMA_INVALID", facts: {profileId: "id", validProfiles: "optional:diagnosticPaths"}, action: "repair-intent-profile", message: "Manifest references an unknown intent profile."},
+  "intent-profile-invalid": {code: "AC_SCHEMA_INVALID", facts: {path: "optional:repoPath"}, action: "repair-intent-profile", message: "Intent profile declaration violates its schema or security policy."},
+  "intent-override-forbidden": {code: "AC_POLICY_VIOLATION", facts: {profileId: "id"}, action: "revise-intent-override", message: "Intent profile override attempts to relax a protected security or pure-core boundary."}
 } as Record<string, Policy>);
 for (const policy of Object.values(policies)) {
   if (policy.facts) { policy.fields = Object.freeze(Object.keys(policy.facts)); Object.freeze(policy.facts); }
@@ -389,14 +398,13 @@ function dataRecord(value: unknown): Record<string, PropertyDescriptor> {
 const localEnums: Readonly<Record<string, readonly string[]>> = {
   projectionInputField: ["headSha","worktreeDigest","sourceFiles"],
   upgradeAction: ["upgrade-archctx-runtime"],
-  upgradeCommand: ["archctx daemon upgrade"],
+  upgradeCommand: ["archctx daemon stop"],
   ownershipAction: ["remove-whole-file-outputs-and-reapply"],
   historyReadReason: ARCHITECTURE_HISTORY_READ_REASONS,
   projectionManifestPath: [ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH],
   projectionManifestSchemaVersion: [...SUPERSEDED_ARCHITECTURE_DOCS_PROJECTION_MANIFEST_SCHEMA_VERSIONS, ARCHITECTURE_DOCS_PROJECTION_MANIFEST_SCHEMA_VERSION],
   projectionManifestUpgradeCommand: [ARCHITECTURE_DOCS_PROJECTION_MANIFEST_UPGRADE_COMMAND],
   projectionManifestMigrationGuide: [ARCHITECTURE_DOCS_PROJECTION_MANIFEST_MIGRATION_GUIDE],
-  ledgerModeField: ["rolloutMode","readMode","writeMode"],
   depsField: ["from", "into", "importNodeLimit", "edgeLimit"],
   depsIssue: ["unknown-node", "invalid-limit", "missing-value"],
   snapshotField: ["repositoryId", "workspaceId", "headSha", "worktreeDigest"],
@@ -487,6 +495,17 @@ function localFactValue(rule: string, value: unknown): Json {
     const length=Object.getOwnPropertyDescriptor(value,"length")?.value;
     if (!Number.isSafeInteger(length) || length > (rule === "diagnosticPaths" ? 8 : 2) || Reflect.ownKeys(value).length!==length+1) throw new Error("Diagnostics exceed their closed budget");
     return Array.from({length},(_,index)=>{const field=Object.getOwnPropertyDescriptor(value,String(index));if(!field || !("value" in field) || typeof field.value!=="string" || bytes(field.value)>(rule === "diagnosticPaths" ? 256 : 1024)) throw new Error("Invalid diagnostic");return field.value;});
+  }
+  if (rule === "localPath" && isLocalPath(value)) return value;
+  if (rule === "localPaths") {
+    if (!Array.isArray(value)) throw new Error("Local paths must be an own list");
+    const length = Object.getOwnPropertyDescriptor(value, "length")?.value;
+    if (!Number.isSafeInteger(length) || length > 8 || Reflect.ownKeys(value).length !== length + 1) throw new Error("Local paths exceed their closed budget");
+    return Array.from({ length }, (_, index) => {
+      const field = Object.getOwnPropertyDescriptor(value, String(index));
+      if (!field || !("value" in field) || !isLocalPath(field.value)) throw new Error("Invalid local path");
+      return field.value as string;
+    });
   }
   if (rule === "boolean" && typeof value === "boolean") return value;
   if (rule === "uint" && finiteNonnegative(value) && Number.isSafeInteger(value)) return value;
@@ -746,8 +765,12 @@ function budgetIssues(value: unknown, depth = 0, maxStringBytes = 256): string[]
 }
 type Attributes = Partial<Pick<StrictFailure, "action" | "severity" | "retryable">>;
 /** A policy with one of these facts, optional or not, allows 1024 bytes for each detail string; any other policy allows 256. */
+function isLocalPath(value: unknown): value is string {
+  return typeof value === "string" && bytes(value) <= 1024 && isAbsolute(value) && !/[\0\r\n]/.test(value);
+}
+
 function hasExtendedFacts(policy: Policy): boolean {
-  return Object.values(policy.facts ?? {}).some(rule => ["publicConfirmationToken", "commandSuggestion", "diagnosticCommands"].includes(rule.replace(/^optional:/, "")));
+  return Object.values(policy.facts ?? {}).some(rule => ["publicConfirmationToken", "commandSuggestion", "diagnosticCommands", "localPath", "localPaths"].includes(rule.replace(/^optional:/, "")));
 }
 
 export function knownFailure<C extends FailureCode>(code: C, reasonCode: string, details: unknown = {}, attributes: Attributes = {}): StrictFailure<C> {

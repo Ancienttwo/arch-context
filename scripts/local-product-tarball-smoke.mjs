@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, lstatSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import {
   assert,
@@ -18,6 +18,7 @@ import {
 const args = parseArgs(process.argv.slice(2));
 const PROCESS_TIMEOUT_MS = Number(args["timeout-ms"] ?? 30_000);
 const harness = createSmokeHarness(PROCESS_TIMEOUT_MS);
+let stateRoot;
 
 try {
   const artifactDir = resolve(String(args["artifact-dir"] ?? harness.mkdtempTracked("archctx-local-product-artifact-")));
@@ -30,7 +31,7 @@ try {
   assert(!existsSync(join(binDir, "codegraph")), "retired CodeGraph bin must not exist in installed tarball");
 
   const repo = harness.createGitFixture();
-  const stateRoot = harness.mkdtempTracked("archctx-local-product-state-");
+  stateRoot = harness.mkdtempTracked("archctx-local-product-state-");
   const env = harness.nodeOnlyRuntimeEnv(stateRoot, harness.mkdtempTracked("archctx-local-product-home-"));
   const bunProbe = await runOptional("bun", ["--version"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
   assert(bunProbe.code !== 0, "tarball smoke runtime PATH must not expose bun");
@@ -40,7 +41,7 @@ try {
 
   const doctor = await runArchctx(archctxBin, ["doctor"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
   assert(doctor.ok === true, "doctor must succeed from installed tarball");
-  assert(doctor.data?.runtime?.mode === "in-process", "doctor must report in-process runtime mode");
+  assert(doctor.data?.runtime?.mode === "singleton-daemon", "doctor must report singleton-daemon runtime mode");
   assert(doctor.data?.product?.product?.distribution === "one-package", "doctor must report one-package distribution");
   assert(doctor.data?.egress?.cloudContentUpload === "deny", "doctor must preserve local-only cloud content policy");
 
@@ -69,7 +70,7 @@ try {
   assert(Number(practiceValidation.data?.sourceCount ?? 0) >= 19, "installed practice catalog must include source registry");
 
   const prepared = await runArchctx(archctxBin, ["prepare", "--task", "inspect tarball smoke", "--max-items", "2"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
-  assert(prepared.ok === true, "prepare must succeed in-process");
+  assert(prepared.ok === true, "prepare must succeed via singleton daemon");
 
   const pathsBeforeUpgrade = await runArchctx(archctxBin, ["paths"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
   assert(pathsBeforeUpgrade.ok === true, "paths must succeed before reinstall upgrade");
@@ -83,6 +84,8 @@ try {
   const pathsAfterUpgrade = await runArchctx(upgradedBin, ["paths"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
   assert(pathsAfterUpgrade.data?.localStorePath === pathsBeforeUpgrade.data?.localStorePath, "reinstall upgrade must retain runtime store path");
 
+  const stopped = await runArchctx(upgradedBin, ["daemon", "stop"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
+  assert(stopped.ok === true && stopped.data?.outcome === "stopped", "the daemon must stop cleanly before uninstall");
   await run("npm", ["uninstall", "--no-audit", "--no-fund", releasePackageName], { cwd: installDir, env: process.env }, PROCESS_TIMEOUT_MS);
   assert(!existsSync(upgradedBin), "archctx bin must be removed after uninstall");
   assert(existsSync(pathsBeforeUpgrade.data?.localStorePath), "uninstall must retain user runtime state outside package install dir");
@@ -93,7 +96,7 @@ try {
     install: { installer: "npm install <local-tarball>", installDir: displayPath(installDir), bin: displayPath(archctxBin) },
     runtime: {
       cli: true,
-      mode: "in-process",
+      mode: "singleton-daemon",
       descriptorRelativeWrite: true,
       codeFacts: {
         provider: "builtin",
@@ -130,5 +133,16 @@ try {
   }
   console.log(JSON.stringify(evidence, null, 2));
 } finally {
+  try {
+    if (stateRoot) {
+      const connPath = join(stateRoot, "daemon", "archctxd.json");
+      if (existsSync(connPath)) {
+        const meta = JSON.parse(readFileSync(connPath, "utf8"));
+        if (typeof meta?.pid === "number" && meta.pid > 0) {
+          try { process.kill(meta.pid, "SIGTERM"); } catch {}
+        }
+      }
+    }
+  } catch {}
   if (!args["keep-temp"]) harness.cleanupAll();
 }

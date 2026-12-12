@@ -1,0 +1,294 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://archcontext.dev/schemas/repo/intent-profile.schema.json",
+  "title": "IntentProfileV1",
+  "description": "Declarative architectural intent profile compiled into structural invariants and agent/human guidance.",
+  "additionalProperties": false,
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "id",
+    "title",
+    "description",
+    "sourceKind",
+    "appliesTo",
+    "invariants",
+    "remediationTemplates"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "archcontext.intent-profile/v1"
+    },
+    "id": {
+      "pattern": "^[a-z][a-z0-9-]*(?:[.-][a-z0-9-]+)*$",
+      "type": "string"
+    },
+    "title": {
+      "minLength": 1,
+      "maxLength": 1024,
+      "type": "string"
+    },
+    "description": {
+      "minLength": 1,
+      "maxLength": 1024,
+      "type": "string"
+    },
+    "sourceKind": {
+      "type": "string",
+      "enum": [
+        "builtin",
+        "repo-custom"
+      ]
+    },
+    "appliesTo": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "nodeKinds",
+        "layers",
+        "pathGlobs"
+      ],
+      "properties": {
+        "nodeKinds": {
+          "uniqueItems": true,
+          "type": "array",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "layers": {
+          "uniqueItems": true,
+          "type": "array",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "pathGlobs": {
+          "uniqueItems": true,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "not": {
+              "anyOf": [
+                {
+                  "pattern": "^/"
+                },
+                {
+                  "pattern": "/$"
+                },
+                {
+                  "pattern": "//"
+                },
+                {
+                  "pattern": "\\\\"
+                },
+                {
+                  "pattern": "^[A-Za-z]:"
+                },
+                {
+                  "pattern": "[\\u0000-\\u001f\\u007f]"
+                },
+                {
+                  "pattern": "(^|/)\\.\\.?(/|$)"
+                }
+              ]
+            }
+          }
+        },
+        "negativePathGlobs": {
+          "uniqueItems": true,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "not": {
+              "anyOf": [
+                {
+                  "pattern": "^/"
+                },
+                {
+                  "pattern": "/$"
+                },
+                {
+                  "pattern": "//"
+                },
+                {
+                  "pattern": "\\\\"
+                },
+                {
+                  "pattern": "^[A-Za-z]:"
+                },
+                {
+                  "pattern": "[\\u0000-\\u001f\\u007f]"
+                },
+                {
+                  "pattern": "(^|/)\\.\\.?(/|$)"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "invariants": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "severity",
+          "title",
+          "description"
+        ],
+        "properties": {
+          "id": {
+            "minLength": 1,
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "layer_direction",
+              "forbid_cross_capability_internal_import",
+              "require_explicit_entrypoint",
+              "forbid_io_in_pure_core",
+              "require_contract_schema_update"
+            ]
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "notice",
+              "warning",
+              "error",
+              "critical"
+            ]
+          },
+          "title": {
+            "minLength": 1,
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "description": {
+            "minLength": 1,
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "parameters": {
+            "type": "object",
+            "additionalProperties": {}
+          }
+        }
+      }
+    },
+    "remediationTemplates": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "agent",
+        "human"
+      ],
+      "properties": {
+        "agent": {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "directive",
+            "verificationCommand"
+          ],
+          "properties": {
+            "directive": {
+              "minLength": 1,
+              "maxLength": 1024,
+              "type": "string"
+            },
+            "verificationCommand": {
+              "minLength": 1,
+              "maxLength": 1024,
+              "type": "string"
+            }
+          }
+        },
+        "human": {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "summary",
+            "rationale",
+            "tradeOff"
+          ],
+          "properties": {
+            "summary": {
+              "minLength": 1,
+              "maxLength": 1024,
+              "type": "string"
+            },
+            "rationale": {
+              "minLength": 1,
+              "maxLength": 1024,
+              "type": "string"
+            },
+            "tradeOff": {
+              "minLength": 1,
+              "maxLength": 1024,
+              "type": "string"
+            }
+          }
+        },
+        "byInvariant": {
+          "type": "object",
+          "additionalProperties": {
+            "additionalProperties": false,
+            "type": "object",
+            "properties": {
+              "agent": {
+                "additionalProperties": false,
+                "type": "object",
+                "properties": {
+                  "directive": {
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "type": "string"
+                  },
+                  "verificationCommand": {
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "type": "string"
+                  }
+                }
+              },
+              "human": {
+                "additionalProperties": false,
+                "type": "object",
+                "properties": {
+                  "summary": {
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "type": "string"
+                  },
+                  "rationale": {
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "type": "string"
+                  },
+                  "tradeOff": {
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

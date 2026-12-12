@@ -49,13 +49,15 @@ test("all registered producer reasons survive selected CLI adapters", async () =
     const ruleFacts: Record<string, any> = {
       codeFactsIssues: [{ code: "version-mismatch", message: "Code facts store engine version mismatch" }],
       id: "fixture.authority", uint: 2, sha256: "sha256:" + "a".repeat(64), head: "a".repeat(40), boolean: true,
-      rpcVersion: "archcontext.runtime-rpc/v2", upgradeAction: "upgrade-archctx-runtime", upgradeCommand: "archctx daemon upgrade",
-      projectionInputField: "headSha", ownershipAction: "remove-whole-file-outputs-and-reapply", ledgerModeField: "readMode",
+      rpcVersion: "archcontext.runtime-rpc/v2", upgradeAction: "upgrade-archctx-runtime", upgradeCommand: "archctx daemon stop",
+      projectionInputField: "headSha", ownershipAction: "remove-whole-file-outputs-and-reapply",
       changedFields: ["headSha", "worktreeDigest"], publicConfirmationToken: facts.confirmationToken,
       consentReason: "not-granted", searched: "recorded", decisionStatus: "accepted", disposition: "resolved",
       commandSuggestion: null, context7Kind: "timeout", repoPath: "packages/fixture/package.json", exportsSubpath: "./sub",
       modelValidationDiagnostics: [{ path: "docs/adr/ADR-0001-x.md", code: "schema-version-missing" }],
-      stateMachineIssues: [".archcontext/model/state-machines/order.yaml: regions[0].initial: state-machine-initial-unknown"]
+      stateMachineIssues: [".archcontext/model/state-machines/order.yaml: regions[0].initial: state-machine-initial-unknown"],
+      localPath: "/state/repositories/r/workspaces/w/local-cache-v2.sqlite.writer.lockdb",
+      localPaths: ["/state/daemon/archctxd.json", "/state/repositories/r/workspaces/w/local-cache-v2.sqlite-wal"]
     };
     // Dedicated recovery shapes are authorities, not ordinary summary facts.
     const recoveryIds = { requestId: "request.fixture", lookupKey: "sha256:" + "a".repeat(64), applyId: "sha256:" + "b".repeat(64), written: false };
@@ -164,7 +166,7 @@ test("P2 mutated typed failures and changing returned metadata stay private acro
 
 test("P2 registered producer and transport metadata reject accessors and inherited values without reading them", async () => {
   const { ProjectionManifestInvalidError } = await import("@archcontext/core/projection-engine");
-  const { ProjectionCodeFactsUnavailableError } = await import("@archcontext/local-runtime/codegraph-adapter");
+  const { ProjectionCodeFactsUnavailableError } = await import("@archcontext/local-runtime/builtin-code-facts");
   const { failureIssues } = await import("@archcontext/contracts");
   const cases: Array<[() => Error, string[]]> = [
     [() => new GitVisibleFilesUnavailableError(sentinel, sentinel), ["code", "reasonCode"]],
@@ -268,4 +270,21 @@ test("CLI docs keeps typed failures across its inner command catch", async () =>
   expect(calls).toBe(1);
   expect((result as any).error).toEqual(failure.failure);
   expect(failureIssues((result as any).error)).toEqual([]);
+});
+
+test("daemon-stop-unclean is constructible when a leftover path exceeds the 1,024-byte local path fact", async () => {
+  const { toEnvelope, failureIssues } = await import("@archcontext/contracts");
+  const { daemonStopUncleanFailure } = await import("../src/commands/hooks-ops");
+  const longPath = `/state/${"d".repeat(1_114)}/store.sqlite-wal`;
+  expect(Buffer.byteLength(longPath)).toBe(1_138);
+  const leftovers = ["/state/daemon/archctxd.json", longPath, "/state/repositories/r/worktrees/w/local-cache-v2.sqlite-shm"];
+  const envelope = toEnvelope("daemon.stop", daemonStopUncleanFailure(4242, leftovers), "cli") as any;
+  expect(envelope).toMatchObject({
+    ok: false,
+    error: {
+      reasonCode: "daemon-stop-unclean",
+      details: { pid: 4242, leftovers: [leftovers[0], leftovers[2]], leftoverCount: 3 }
+    }
+  });
+  expect(failureIssues(envelope.error)).toEqual([]);
 });

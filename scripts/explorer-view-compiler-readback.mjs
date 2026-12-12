@@ -2,10 +2,10 @@
 import { performance } from "node:perf_hooks";
 import { readFileSync } from "node:fs";
 import { digestJson } from "../packages/contracts/src/schema.ts";
-import { architectureLedgerStateDigest } from "../packages/core/architecture-ledger/src/index.ts";
-import { renderExplorerHtml } from "../packages/local-runtime/explorer-html/src/index.ts";
-import { renderExplorerTopology } from "../packages/local-runtime/explorer-html/src/topology.ts";
-import { compileSystemMapProjection, planProjectionRead, projectionReadSetFromGraph, selectProjectionGraphFromAuthority } from "../packages/local-runtime/runtime-daemon/src/explorer-projection.ts";
+import { architectureLedgerStateDigest } from "../packages/core/changeset/architecture-ledger/src/index.ts";
+import { renderExplorerHtml } from "../packages/local-runtime/host/explorer-html/src/index.ts";
+import { renderExplorerTopology } from "../packages/local-runtime/host/explorer-html/src/topology.ts";
+import { compileSystemMapProjection, planProjectionRead, projectionReadSetFromGraph, selectProjectionGraphFromAuthority } from "../packages/local-runtime/host/runtime-daemon/src/explorer-projection.ts";
 
 const CHECK = process.argv.includes("--check");
 const ITERATIONS = 5;
@@ -28,11 +28,11 @@ const observed = { task: "Explorer bounded benchmark", symbols: [], edges: [], e
 const results = [10_000, 100_000].map(benchmark);
 const rendererResults = RENDERER_CASES.map(benchmarkRenderer);
 const runtimeSource = [
-  readFileSync(new URL("../packages/local-runtime/runtime-daemon/src/index.ts", import.meta.url), "utf8"),
-  readFileSync(new URL("../packages/local-runtime/runtime-daemon/src/explorer-projection-service.ts", import.meta.url), "utf8")
+  readFileSync(new URL("../packages/local-runtime/host/runtime-daemon/src/index.ts", import.meta.url), "utf8"),
+  readFileSync(new URL("../packages/local-runtime/host/runtime-daemon/src/explorer-projection-service.ts", import.meta.url), "utf8")
 ].join("\n");
 const cliSource = readFileSync(new URL("../packages/surfaces/cli/src/main.ts", import.meta.url), "utf8");
-const htmlSource = readFileSync(new URL("../packages/local-runtime/explorer-html/src/index.ts", import.meta.url), "utf8");
+const htmlSource = readFileSync(new URL("../packages/local-runtime/host/explorer-html/src/index.ts", import.meta.url), "utf8");
 const v1RuntimeReferences = [runtimeSource, cliSource, htmlSource].flatMap((source, index) => {
   const hits = ["archcontext.explorer-projection/v1", "buildExplorerProjection(", "projection-v2"].filter((token) => source.includes(token));
   return hits.map((token) => ({ fileIndex: index, token }));
