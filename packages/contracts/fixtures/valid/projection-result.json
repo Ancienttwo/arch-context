@@ -17,7 +17,7 @@
     "layoutVersion": "archcontext.docs-layout/v1",
     "generatedFrom": {
       "codeFactsProvider": "builtin",
-      "codeFactsVersion": "builtin-v3",
+      "codeFactsVersion": "builtin-v4",
       "codeFactsStatus": "ready"
     }
   },
@@ -36,7 +36,7 @@
     "layoutVersion": "archcontext.docs-layout/v1",
     "generatedFrom": {
       "codeFactsProvider": "builtin",
-      "codeFactsVersion": "builtin-v3",
+      "codeFactsVersion": "builtin-v4",
       "codeFactsStatus": "ready"
     }
   },
@@ -53,5 +53,5 @@
   ],
   "humanActions": [],
   "refreshSignals": [],
-  "receiptDigest": "sha256:77958e01ff0bc95472b7bfb85cd806c323331b0b48754f9e133896d7d0eb239f"
+  "receiptDigest": "sha256:d9146fa466b2517aade1c5e93684d86a6f45281472093023e548a3ec22cd43ab"
 }

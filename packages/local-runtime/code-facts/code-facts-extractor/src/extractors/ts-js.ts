@@ -45,8 +45,8 @@ export class FactCollector {
   addImport(input: Omit<ExtractedImportFactV1, "impOrd">): void {
     if (!input.specifier) return;
     this.imports.push({
-      impOrd: this.imports.length,
-      ...input
+      ...input,
+      impOrd: this.imports.length
     });
   }
 
@@ -114,14 +114,15 @@ const NULLISH_TYPE_NAMES = new Set(["null", "undefined", "void", "never"]);
 interface ReceiverScope {
   readonly parent: ReceiverScope | null;
   readonly bindings: Map<string, readonly string[]>;
+  readonly thisFields: ReadonlyMap<string, readonly string[]> | null;
 }
 
 function isFunctionValueNode(node: SyntaxNode | null): node is SyntaxNode {
   return node !== null && FUNCTION_VALUE_NODE_TYPES.has(node.type);
 }
 
-function createReceiverScope(parent: ReceiverScope | null): ReceiverScope {
-  return { parent, bindings: new Map() };
+function createReceiverScope(parent: ReceiverScope | null, thisFields = parent?.thisFields ?? null): ReceiverScope {
+  return { parent, bindings: new Map(), thisFields };
 }
 
 function lookupReceiverTypes(scope: ReceiverScope, name: string): readonly string[] | undefined {
@@ -243,7 +244,7 @@ function collectTypeAliasTargets(root: SyntaxNode): Map<string, readonly string[
 
 export function extractTsJsFacts(root: SyntaxNode): RawExtractedTreeFacts {
   const collector = new FactCollector();
-  const deferredLocalExports: string[] = [];
+  const deferredLocalExports: { name: string; exportedAs: string; typeOnly: boolean }[] = [];
   const declNameSpanKeys = new Set<string>();
   const typeAliasTargets = collectTypeAliasTargets(root);
 
@@ -311,6 +312,30 @@ export function extractTsJsFacts(root: SyntaxNode): RawExtractedTreeFacts {
       return out;
     }
     return [];
+  }
+
+  function declaredReceiverTypes(node: SyntaxNode, scope: ReceiverScope): string[] {
+    const annotation = node.childForFieldName("type");
+    return annotation
+      ? expandTypeAliases(extractReceiverTypeNames(annotation), typeAliasTargets)
+      : inferValueReceiverTypes(node.childForFieldName("value"), scope);
+  }
+
+  function memberCallReceivers(obj: SyntaxNode | null, scope: ReceiverScope): readonly (string | null)[] {
+    if (obj?.type === "member_expression" && obj.childForFieldName("object")?.type === "this") {
+      const field = obj.childForFieldName("property")?.text;
+      if (!field) return [];
+      const types = scope.thisFields?.get(field);
+      // An unknown field must never become an unqualified call to a same-named function.
+      return types?.length === 1 ? types : [`this.${field}`];
+    }
+    if (obj?.type === "identifier") {
+      const types = lookupReceiverTypes(scope, obj.text);
+      if (types?.length) return types;
+      if (types && collector.imports.some((imp) => !imp.isReexport && imp.localName === obj.text)) return [];
+      return [obj.text];
+    }
+    return [obj?.type === "this" || obj?.type === "super" ? obj.text : null];
   }
 
   function qualify(parentOrd: number | null, name: string): string {
@@ -445,7 +470,11 @@ export function extractTsJsFacts(root: SyntaxNode): RawExtractedTreeFacts {
       for (const spec of exportClause.namedChildren) {
         if (spec.type !== "export_specifier") continue;
         const nameNode = spec.childForFieldName("name");
-        if (nameNode) deferredLocalExports.push(nameNode.text);
+        if (nameNode) deferredLocalExports.push({
+          name: nameNode.text,
+          exportedAs: spec.childForFieldName("alias")?.text ?? nameNode.text,
+          typeOnly: isStmtTypeOnly || /^type\s+/.test(spec.text.trimStart())
+        });
       }
       return;
     }
@@ -481,11 +510,8 @@ export function extractTsJsFacts(root: SyntaxNode): RawExtractedTreeFacts {
         continue;
       }
 
-      const inferredTypes = typeAnnotation
-        ? expandTypeAliases(extractReceiverTypeNames(typeAnnotation), typeAliasTargets)
-        : inferValueReceiverTypes(valueNode, scope);
       // Always record the binding (including empty `[]`) so inner untyped locals shadow outer typed ones.
-      scope.bindings.set(nameNode.text, inferredTypes);
+      scope.bindings.set(nameNode.text, declaredReceiverTypes(declarator, scope));
 
       const isFuncValue = isFunctionValueNode(valueNode);
       if (onlyFunctions && !isFuncValue) {
@@ -571,7 +597,7 @@ export function extractTsJsFacts(root: SyntaxNode): RawExtractedTreeFacts {
             isExported
           });
           const childAllowsVars = kind === "namespace";
-          const childScope = kind === "function" ? createReceiverScope(scope) : scope;
+          const childScope = kind === "function" ? createReceiverScope(scope, null) : scope;
           if (kind === "function") bindFunctionParameters(node, childScope);
           for (const child of node.namedChildren) {
             if (child === nameNode) continue;
@@ -580,6 +606,20 @@ export function extractTsJsFacts(root: SyntaxNode): RawExtractedTreeFacts {
           return;
         }
         break;
+      }
+
+      case "class_body": {
+        // Methods can precede their fields. Bind the whole class before visiting any body.
+        const fields = new Map<string, readonly string[]>();
+        for (const field of node.namedChildren) {
+          if (field.type !== "public_field_definition" && field.type !== "field_definition") continue;
+          const name = field.childForFieldName("name") ?? field.childForFieldName("property");
+          if (!name) continue;
+          fields.set(name.text, declaredReceiverTypes(field, scope));
+        }
+        const classScope = createReceiverScope(scope, fields);
+        for (const child of node.namedChildren) visitNode(child, enclosingDeclOrd, false, false, classScope);
+        return;
       }
 
       case "method_definition":
@@ -660,7 +700,7 @@ export function extractTsJsFacts(root: SyntaxNode): RawExtractedTreeFacts {
       case "function_expression":
       case "function":
       case "generator_function": {
-        const fnScope = createReceiverScope(scope);
+        const fnScope = createReceiverScope(scope, node.type === "arrow_function" ? scope.thisFields : null);
         bindFunctionParameters(node, fnScope);
         for (const child of node.namedChildren) {
           visitNode(child, enclosingDeclOrd, false, false, fnScope);
@@ -725,28 +765,11 @@ export function extractTsJsFacts(root: SyntaxNode): RawExtractedTreeFacts {
             const obj = fnNode.childForFieldName("object");
             const prop = fnNode.childForFieldName("property");
             if (prop) {
-              const boundReceivers =
-                obj && obj.type === "identifier" ? lookupReceiverTypes(scope, obj.text) : undefined;
-              if (boundReceivers && boundReceivers.length > 0) {
-                for (const typeName of boundReceivers) {
-                  collector.addOccurrence({
-                    enclosingDeclOrd,
-                    calleeName: prop.text,
-                    receiverName: typeName,
-                    kind: "calls",
-                    line: prop.startPosition.row + 1,
-                    col: prop.startPosition.column
-                  });
-                }
-              } else {
-                const receiver =
-                  obj && (obj.type === "identifier" || obj.type === "this" || obj.type === "super")
-                    ? obj.text
-                    : null;
+              for (const receiverName of memberCallReceivers(obj, scope)) {
                 collector.addOccurrence({
                   enclosingDeclOrd,
                   calleeName: prop.text,
-                  receiverName: receiver,
+                  receiverName,
                   kind: "calls",
                   line: prop.startPosition.row + 1,
                   col: prop.startPosition.column
@@ -888,8 +911,15 @@ export function extractTsJsFacts(root: SyntaxNode): RawExtractedTreeFacts {
   }
 
   visitNode(root, null, false, true, createReceiverScope(null));
-  for (const exportedName of deferredLocalExports) {
-    collector.markExportedByName(exportedName);
+  for (const { name, exportedAs, typeOnly } of deferredLocalExports) {
+    collector.markExportedByName(name);
+    if (typeOnly) continue;
+    const bindings = collector.imports.filter((imp) => !imp.isReexport && imp.localName === name);
+    const binding = bindings[0];
+    if (bindings.length === 1 && binding && !binding.isNamespace && !binding.isTypeOnly) {
+      // Keep the import's line so import population counts its module specifier only once.
+      collector.addImport({ ...binding, localName: exportedAs, isReexport: true });
+    }
   }
   return {
     declarations: collector.declarations,

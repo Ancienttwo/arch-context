@@ -1133,6 +1133,30 @@ test("CLI flows check reports each selector proof status from a real index witho
     initializeArchContextModel(root, "Flows Check App");
     write("src/render.ts", ["export function renderBlock(): string {", "  return \"block\";", "}"]);
     write("src/util.ts", ["export function resolve(value: string): string {", "  return value;", "}"]);
+    write("src/targets.ts", [
+      "export class Calculator { calculate() {} }",
+      "export const schema = makeSchema();",
+      "export function build() {}",
+      "export function validate() {}"
+    ]);
+    write("src/other.ts", ["export class Other { calculate() {} }"]);
+    write("src/plugins.ts", [
+      'import { build as make, validate } from "./targets";',
+      "export { make as build, validate };"
+    ]);
+    write("src/calls.ts", [
+      'import { Calculator, schema } from "./targets";',
+      'import { build, validate } from "./plugins";',
+      "class Chart {",
+      "  async compute() { return await this.calc.calculate(); }",
+      "  private readonly calc: Calculator;",
+      "}",
+      "function snapshot() { return schema.parse({}); }",
+      "function report() { return wrap(() => build()); }",
+      "function recheck() { return wrap(validate()); }",
+      "function shadow(schema: any) { return schema.parse({}); }",
+      "class Dynamic { run() { return this.unknown.calculate(); } }"
+    ]);
     write("src/main.ts", [
       "import { resolve } from \"node:path\";",
       "import { renderBlock } from \"./render\";",
@@ -1176,6 +1200,18 @@ test("CLI flows check reports each selector proof status from a real index witho
             id: "entrypoint.flows.main",
             path: "src/main.ts",
             symbols: [{ name: "handle", sinks: [sink("render", "src/render.ts", "renderBlock"), sink("resolve", "src/util.ts", "resolve")] }]
+          },
+          {
+            id: "entrypoint.flows.calls",
+            path: "src/calls.ts",
+            symbols: [
+              { name: "compute", sinks: [sink("field", "src/targets.ts", "calculate"), sink("other", "src/other.ts", "calculate")] },
+              { name: "snapshot", sinks: [sink("schema", "src/targets.ts", "schema")] },
+              { name: "report", sinks: [sink("callback", "src/targets.ts", "build")] },
+              { name: "recheck", sinks: [sink("argument", "src/targets.ts", "validate")] },
+              { name: "shadow", sinks: [sink("shadow", "src/targets.ts", "schema")] },
+              { name: "run", sinks: [sink("unknown", "src/targets.ts", "calculate")] }
+            ]
           },
           {
             id: "entrypoint.flows.wiring",
@@ -1252,8 +1288,15 @@ test("CLI flows check reports each selector proof status from a real index witho
     expect(runtimeAccesses).toBe(0);
     const check = (inProcess as JsonEnvelope).data as any;
     expect(validateJsonSchema(JSON.parse(readFileSync(join(REPOSITORY_ROOT, "schemas/runtime/flow-selector-check.schema.json"), "utf8")), check).issues).toEqual([]);
-    expect(check.codeFacts).toEqual({ availability: "ready", version: "builtin-v3" });
+    expect(check.codeFacts).toEqual({ availability: "ready", version: "builtin-v4" });
     expect(Object.fromEntries(check.selectors.map((selector: any) => [selector.sinkId.slice("sink.flows.".length), selector.status]))).toEqual({
+      "field": "proven",
+      "other": "no-direct-call",
+      "schema": "proven",
+      "callback": "proven",
+      "argument": "proven",
+      "shadow": "no-direct-call",
+      "unknown": "evidence-truncated",
       "render": "proven",
       // CodeGraph 1.6.2 omits the old false builtin edge; this selector remains unproven.
       "resolve": "no-direct-call",
@@ -1263,12 +1306,15 @@ test("CLI flows check reports each selector proof status from a real index witho
     });
     const bySink = (id: string) => check.selectors.find((selector: any) => selector.sinkId === `sink.flows.${id}`);
     expect(bySink("render").callSites).toEqual([{ path: "src/main.ts", line: 6 }]);
+    for (const [id, line] of [["field", 4], ["schema", 7], ["callback", 8], ["argument", 9]] as const) {
+      expect(bySink(id).callSites).toEqual([{ path: "src/calls.ts", line }]);
+    }
     expect(bySink("resolve").callSites).toEqual([]);
     expect(bySink("resolve").rejectedBuiltinCallSites).toEqual([]);
     expect(bySink("wired-render").referenceSites).toEqual([{ path: "src/wiring.ts", line: 8 }]);
     expect(bySink("resolve").flowSteps).toEqual([{ flowId: "flow.flows-check", stepId: "resolve" }]);
     expect(bySink("wired-resolve").flowSteps).toEqual([]);
-    expect(check.summary).toEqual({ selectors: 5, proven: 1, unproven: 4, usedUnproven: 1 });
+    expect(check.summary).toEqual({ selectors: 12, proven: 5, unproven: 7, usedUnproven: 1 });
     // The flow uses the false built-in selector, so its P2 proof is unprovable exactly as a projection reports it.
     expect(check.ok).toBe(false);
     expect(check.capabilities).toEqual([{
@@ -1591,7 +1637,7 @@ describe("archctx CLI", () => {
       expectSameExistingPath((doctor.data as any).git.root, root);
       expect((doctor.data as any).permissions.workspace.writable).toBe(true);
       expect((doctor.data as any)).not.toHaveProperty("codeGraph");
-      expect((doctor.data as any).product.runtime.codeFacts).toMatchObject({ provider: "builtin", extractionVersion: 3 });
+      expect((doctor.data as any).product.runtime.codeFacts).toMatchObject({ provider: "builtin", extractionVersion: 4 });
       expect((doctor.data as any).hardening).not.toHaveProperty("codeGraphVersion");
       expect((doctor.data as any).update).toMatchObject({
         schemaVersion: "archcontext.update-check/v1",
@@ -2929,7 +2975,7 @@ describe("archctx CLI", () => {
         layoutVersion: "archcontext.docs-layout/v1",
         generatedFrom: {
           codeFactsProvider: "builtin",
-          codeFactsVersion: "builtin-v3"
+          codeFactsVersion: "builtin-v4"
         }
       });
       expect((second.data as any).provenance.projectionInputDigest).toMatch(/^sha256:[a-f0-9]{64}$/);

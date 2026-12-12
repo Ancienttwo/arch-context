@@ -435,6 +435,7 @@ export interface ResolvedL2GraphV1 {
   readonly topLevelByPath: ReadonlyMap<string, readonly ResolvedDeclarationNodeV1[]>;
   readonly intraFileEdgesByPath: ReadonlyMap<string, readonly { from: string; to: string }[]>;
   readonly outgoingSymbolEdges: ReadonlyMap<string, readonly ResolvedSymbolEdgeV1[]>;
+  readonly unresolvedFieldCalls: ReadonlyMap<string, ReadonlySet<string>>;
   readonly crossFileCallEdges: readonly RepositoryCallEdgeFactV1[];
 }
 
@@ -606,6 +607,7 @@ export function buildResolvedL2Graph(
 
   const intraFileEdgesByPath = new Map<string, { from: string; to: string }[]>();
   const outgoingSymbolEdges = new Map<string, ResolvedSymbolEdgeV1[]>();
+  const unresolvedFieldCalls = new Map<string, Set<string>>();
   const crossEdgesRaw: RepositoryCallEdgeFactV1[] = [];
   const seenCrossEdgeKeys = new Set<string>();
 
@@ -632,7 +634,7 @@ export function buildResolvedL2Graph(
     for (const d of fileDecls) declByOrd.set(d.declOrd, d);
 
     // Pre-index direct & namespace imports for this file
-    const directImportByLocal = new Map<string, { specifier: string; importedName: string }[]>();
+    const directImportByLocal = new Map<string, { specifier: string; importedName: string; isTypeOnly: boolean }[]>();
     const namespaceImportByLocal = new Map<string, string[]>();
 
     for (const imp of blob.imports) {
@@ -657,7 +659,7 @@ export function buildResolvedL2Graph(
       }
       if (imp.localName) {
         const list = directImportByLocal.get(imp.localName) ?? [];
-        list.push({ specifier: imp.specifier, importedName: imp.importedName ?? imp.localName });
+        list.push({ specifier: imp.specifier, importedName: imp.importedName ?? imp.localName, isTypeOnly: imp.isTypeOnly });
         directImportByLocal.set(imp.localName, list);
       }
     }
@@ -666,6 +668,12 @@ export function buildResolvedL2Graph(
       if (occ.enclosingDeclOrd === null) continue;
       const sourceDecl = declByOrd.get(occ.enclosingDeclOrd);
       if (!sourceDecl) continue;
+      if (occ.kind === "calls" && occ.receiverName?.startsWith("this.")) {
+        const names = unresolvedFieldCalls.get(sourceDecl.id) ?? new Set<string>();
+        names.add(occ.calleeName);
+        unresolvedFieldCalls.set(sourceDecl.id, names);
+        continue;
+      }
 
       let resolvedTarget: ResolvedDeclarationNodeV1 | undefined;
 
@@ -801,7 +809,13 @@ export function buildResolvedL2Graph(
                 if (containerMembers.length === 1) resolvedTarget = containerMembers[0];
               }
             }
-            if (!resolvedTarget) {
+            const tsJs = blob.language === "typescript" || blob.language === "tsx" || blob.language === "javascript";
+            if (!resolvedTarget && tsJs && occ.kind === "calls" && !b.isTypeOnly &&
+              (ownerDecl?.kind === "constant" || ownerDecl?.kind === "variable")) {
+              // A value such as an imported schema is the binding invoked through its API.
+              resolvedTarget = ownerDecl;
+            }
+            if (!resolvedTarget && !tsJs) {
               // Fallback for submodules (e.g. Python `from pkg import sub; sub.fn()`) or direct target container matches
               const subHit = lookupAcrossModuleTargets(targetPaths, occ.calleeName);
               if (subHit) {
@@ -892,6 +906,7 @@ export function buildResolvedL2Graph(
     topLevelByPath,
     intraFileEdgesByPath,
     outgoingSymbolEdges,
+    unresolvedFieldCalls,
     crossFileCallEdges: crossEdgesRaw
   };
 }
@@ -1574,17 +1589,15 @@ export function loadBuiltinCapabilityProjectionInputs(
           const sinkDecls = (l2.declarationsByPath.get(sink.path) ?? []).filter(
             (d) => d.name === sink.symbol
           );
-          const exactEdges = sources.flatMap((src) => {
-            const bodyIds = [src.id, ...collectContainedDeclarationIds(entrypointDecls, src.declOrd)];
-            return bodyIds.flatMap((bodyId) =>
-              (l2.outgoingSymbolEdges.get(bodyId) ?? []).flatMap((edge) => {
-                const target = l2.declarationsById.get(edge.toId);
-                return target && target.path === sink.path && target.name === sink.symbol
-                  ? [{ edge, target }]
-                  : [];
-              })
-            );
-          });
+          const bodyIds = sources.flatMap((src) => [src.id, ...collectContainedDeclarationIds(entrypointDecls, src.declOrd)]);
+          const exactEdges = bodyIds.flatMap((bodyId) =>
+            (l2.outgoingSymbolEdges.get(bodyId) ?? []).flatMap((edge) => {
+              const target = l2.declarationsById.get(edge.toId);
+              return target && target.path === sink.path && target.name === sink.symbol
+                ? [{ edge, target }]
+                : [];
+            })
+          );
           const calls = exactEdges.filter(({ edge }) => edge.kind === "calls");
           const references = calls.length === 0 ? exactEdges.filter(({ edge }) => edge.kind === "references") : [];
           const sinkIdentities = new Set(calls.map(({ target }) => target.id));
@@ -1604,7 +1617,7 @@ export function loadBuiltinCapabilityProjectionInputs(
             sinkSymbol: sink.symbol,
             matched: !ambiguous && sinkIdentities.size === 1,
             ambiguous,
-            truncated: false,
+            truncated: calls.length === 0 && bodyIds.some((id) => l2.unresolvedFieldCalls.get(id)?.has(sink.symbol)),
             callSites: toSites(calls),
             ...(references.length > 0 ? { referenceSites: toSites(references) } : {})
           };
