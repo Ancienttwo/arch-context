@@ -1,7 +1,7 @@
 # archctx / archctx-contracts 0.21.2 preparation
 
 The release covers the fixes after `0.21.1` (`cdcd6aa`, the merge of #700) on `main`.
-This patch release restores flow-proof call sites that the built-in code facts engine stopped recording after the CodeGraph retirement in `0.20` (#701), and advances the code facts extraction version to `4`.
+This patch release stops the daemon from pinning its caller's directory on Windows, and restores flow-proof call sites that the built-in code facts engine stopped recording after the CodeGraph retirement in `0.20` (#701), and advances the code facts extraction version to `4`.
 
 ## Release notes
 
@@ -11,6 +11,7 @@ archctx 0.21.2 restores `flows check` call sites through TypeScript class fields
   - Calls through a class field receiver (`this.calc.calculate()`) resolve again. The extractor indexes class fields before it visits methods and reuses the variable type and initializer inference for them. A field whose type stays unknown reports incomplete evidence for the matching method and proves no edge.
   - Calls on an imported value (`schema.parse()`) bind to the resolved value when no declared member of that name exists. A same-named export that is unrelated stays out of TS/JS member lookup.
   - Named imports that a file re-exports through a local export list (`export { a, b as c }`), aliases included, keep their binding, so calls inside callbacks and call arguments follow the chain to the declaring file.
+- **The daemon no longer pins its caller's directory on Windows:** `archctxd` now starts at the filesystem root instead of the directory of the command that spawned it. On Windows, a running daemon no longer stops you from deleting or renaming the repository or worktree it was started from.
 - On the downstream checkout that reported #701, `flows check` went from 59/63 to 63/63 proven selectors, and both affected capabilities regained P2 proof, with no source or model edits.
 
 ### Compatibility notes

@@ -439,7 +439,9 @@ test("upgrading a committed 0.19.1 v4 downstream fixture re-baselines to v5, rea
     });
     expect(Object.hasOwn(legacyDetails, "readbackRequest")).toBe(false);
   } finally {
-    rmSync(root, { recursive: true, force: true });
-    rmSync(stateDir, { recursive: true, force: true });
+    // Windows refuses to remove a state root while its auto-spawned daemon holds the lock database and log open.
+    cli("daemon", "stop", "--json");
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }, 240_000);

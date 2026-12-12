@@ -14,6 +14,7 @@ const contractPath = "runtime/contract/index.ts";
 const internalPath = "runtime/internal/index.ts";
 const unownedPath = "shared/index.ts";
 const constraintId = "constraint.consumer-runtime";
+const CLI = resolve(import.meta.dir, "../../../../surfaces/cli/bin/archctx");
 
 async function withFixture(
   options: { targetPath: string; contested?: boolean; allowedTarget?: string },
@@ -56,6 +57,8 @@ async function withFixture(
     }
     await run(root);
   } finally {
+    // Windows refuses to remove a state root while its auto-spawned daemon holds the lock database and log open.
+    spawnSync("bun", [CLI, "daemon", "stop"], { cwd: root, env: { ...process.env, ARCHCONTEXT_STATE_DIR: join(root, ".state") }, timeout: 60_000 });
     rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
@@ -94,9 +97,8 @@ test("constraints check and archctx validate reject an allowed target outside th
     const failure = { ok: false, error: { code: "AC_SCHEMA_INVALID", reasonCode: "constraint-model-invalid", details: { issueCount: 1 } } };
     expect(runConstraintCheckCommand(root)).toMatchObject(failure);
 
-    const cli = resolve(import.meta.dir, "../../../../surfaces/cli/bin/archctx");
     const env = { ...process.env, ARCHCONTEXT_STATE_DIR: join(root, ".state") };
-    const result = spawnSync("bun", [cli, "validate", "--json"], { cwd: root, env, encoding: "utf8", timeout: 60_000 });
+    const result = spawnSync("bun", [CLI, "validate", "--json"], { cwd: root, env, encoding: "utf8", timeout: 60_000 });
     expect(result.error).toBeUndefined();
     expect(result.status, result.stderr).toBe(1);
     expect(JSON.parse(result.stdout)).toMatchObject(failure);

@@ -33,6 +33,11 @@ function runArchctx(cwd: string, args: string[], env: Record<string, string | un
   };
 }
 
+/** Windows refuses to remove a state root while its auto-spawned daemon holds the lock database and log open. */
+function stopStateRootDaemon(cwd: string, stateDir: string): void {
+  runArchctx(cwd, ["daemon", "stop"], { ARCHCONTEXT_STATE_DIR: stateDir });
+}
+
 function initGitFixture(prefix: string): { root: string; home: string; stateDir: string; cleanup(): void } {
   const root = mkdtempSync(join(tmpdir(), prefix));
   const home = mkdtempSync(join(tmpdir(), `${prefix}-home-`));
@@ -47,6 +52,7 @@ function initGitFixture(prefix: string): { root: string; home: string; stateDir:
     home,
     stateDir,
     cleanup() {
+      stopStateRootDaemon(root, stateDir);
       rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       rmSync(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -289,7 +295,8 @@ describe("Stage 4 v2 CLI & contracts (#640, #642)", () => {
       expect(publishedSchemaIssues("runtime/cli-check.schema.json", prEnv.data)).toEqual([]);
 
       // 4. Composable `archctx context --path <p> --json` (read-only, no state dir)
-      rmSync(stateDir, { recursive: true, force: true });
+      stopStateRootDaemon(root, stateDir);
+      rmSync(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       const ctxRun = runArchctx(root, ["context", "--path", "packages/alpha/src/index.ts", "--json"], env);
       expect(ctxRun.code).toBe(0);
       const ctxData = ctxRun.json().data;

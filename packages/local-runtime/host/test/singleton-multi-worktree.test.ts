@@ -636,20 +636,26 @@ describe("machine-wide singleton archctxd host & shared pools", () => {
       };
       const dispatched = stuckClient.request("host.status");
       while (!entered) await new Promise((r) => setTimeout(r, 5));
-      // Someone replaced the lock file, so another host can lock the new one: this host must leave
-      // the published socket and connection record alone.
-      const replaced = `${control.daemonLockPath}.replaced`;
-      acquireOsLock(replaced)!.release();
-      renameSync(replaced, control.daemonLockPath);
-      await stuckServer.drainAndStop("lock-lost");
-      await expect(dispatched).rejects.toThrow("Host daemon connection closed");
-      if (process.platform !== "win32") {
+      if (process.platform === "win32") {
+        // Windows refuses to rename over a file that another handle holds open, so nobody can replace
+        // the held lock file there.
+        await stuckServer.drainAndStop("shutdown");
+        await expect(dispatched).rejects.toThrow("Host daemon connection closed");
+      } else {
+        // Someone replaced the lock file, so another host can lock the new one: this host must leave
+        // the published socket and connection record alone.
+        const replaced = `${control.daemonLockPath}.replaced`;
+        acquireOsLock(replaced)!.release();
+        renameSync(replaced, control.daemonLockPath);
+        await stuckServer.drainAndStop("lock-lost");
+        await expect(dispatched).rejects.toThrow("Host daemon connection closed");
         expect(existsSync(control.daemonSocketPath)).toBe(true);
+        expect(existsSync(control.daemonConnectionPath)).toBe(true);
       }
-      expect(existsSync(control.daemonConnectionPath)).toBe(true);
     } finally {
       releaseStuck();
       stuckClient.close();
+      await stuckServer.drainAndStop("shutdown");
     }
   }, 30_000);
 });

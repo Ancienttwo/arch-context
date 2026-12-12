@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, parse, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ARCHCONTEXT_PRODUCT_VERSION, FailureError, type JsonEnvelope } from "@archcontext/contracts";
 import type { PracticeCatalogCommandInput } from "@archcontext/core/practice-catalog";
@@ -603,6 +603,9 @@ export class HostClient {
     try {
       logFd = openDaemonLogForAppend(paths.daemonLogPath);
       const child = spawn(spec.command, spec.args, {
+        // A process's working directory cannot be removed on Windows, and the daemon outlives its
+        // caller: start it at the filesystem root so it pins no repository, worktree or state root.
+        cwd: parse(paths.daemonDir).root,
         detached: true,
         stdio: ["ignore", logFd, logFd],
         env: childEnv as NodeJS.ProcessEnv,
