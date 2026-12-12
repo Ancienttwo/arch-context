@@ -6,7 +6,7 @@ No Cloud account, subscription, or LLM provider is required for Local Core.
 
 ## Prerequisites
 
-- Node.js 24.x, 25.x or 26.x.
+- Node.js `>=22.22 <27`.
 - Bun matching the repository `packageManager`.
 - A Git repository on the local machine.
 
@@ -27,7 +27,7 @@ bun install
 node scripts/packaged-cli-smoke.mjs
 ```
 
-Both paths install or verify one local product command named `archctx`. The public npm artifact is the generated `archctx` package; this checkout's root and workspace `package.json` files are private source manifests. The smoke test proves the installed `archctx` command owns the CLI, daemon launcher, and MCP stdio entrypoint.
+Both paths install or verify one local product command named `archctx`. The public npm artifact is the generated `archctx` package; this checkout's root and workspace `package.json` files are private source manifests. The smoke test proves the installed `archctx` command owns the CLI and the daemon launcher.
 
 ## Start In A Repository
 
@@ -56,14 +56,16 @@ Expected local behavior:
 
 ## Connect A Local Agent Host
 
-Configure the local MCP entrypoint for an Agent Host when needed:
+Print the hook configuration for an Agent Host when needed:
 
 ```bash
-archctx mcp install --host codex
-archctx mcp status --host codex
+archctx hooks install --host codex
+archctx hooks status --host codex
 ```
 
-The host entrypoint is `archctx mcp`. It talks to the same repository daemon through local RPC and does not create a second Store, code facts handle, or ChangeSet engine. When the host first calls a runtime-dependent MCP tool such as `archcontext_prepare_task`, `archctx mcp` starts the same local daemon if it is not already running, then reconnects through the daemon connection file. Listing MCP tools does not start the daemon. `archctx mcp status` reports host configuration readiness, not daemon health.
+`--host` is `codex`, `claude` or `generic`. The command writes no file. It prints `configExample` with the host config path (`~/.codex/hooks.json` for Codex, `~/.claude/settings.json` for Claude) and the hook command. Add that configuration to the host yourself. The hook runs `archctx hook checkpoint --event post-edit --changed-path <changed-path>` after an edit. The checkpoint fails open, has no network egress and does not start the daemon. `archctx hooks remove --host codex` prints the entries to remove.
+
+The agent skills in `skills/` (`archcontext-bootstrap`, `archcontext-develop`, `archcontext-intervene`, `archcontext-review`) describe the same loop: `prepare`, `check --changed`, `plan` and `apply`, then `complete`.
 
 ## Stop The Local Daemon
 
@@ -84,47 +86,6 @@ The daemon also exits on its own after 15 minutes without a request. Set `ARCHCO
 ## Optional LLM Advisory
 
 LLM advisory is optional and separate. Local Core commands do not require provider keys such as `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or other model credentials.
-
-## Optional Audit
-
-`archctx audit` is a local, read-only architecture audit driven by the repository daemon. The daemon spawns `claude` as a subagent restricted at the process level to read-only tools (`Read`, `Grep`, `Glob`; `Bash`, `Edit`, and `Write` are not wired into that session and are also explicitly disallowed), has it review the repository, and turns the result into advisory GitHub issue drafts. Nothing is published automatically: drafts sit in local state until a human runs a separate approve step. The audit is not local-only: `claude` sends the repository content it reads to its configured model provider, and `archctx doctor` reports that as `egress.effectiveOutbound: "non-local"` once it is enabled. See `docs/adr/ADR-0041-native-local-audit.md` and `docs/adr/ADR-0042-local-github-issue-publishing.md` for the full design.
-
-Audit is opt-in and off by default. Enable it per repository in `.archcontext/manifest.yaml`:
-
-```yaml
-audit:
-  githubIssues:
-    enabled: true
-```
-
-The manifest only declares that the repository supports audit; because it is committed to the repository, a cloned repository can set it. `archctx audit run` and `archctx audit approve` also require your own consent for this repository, stored in your user state directory (never in the repository) and bound to the repository and its `origin` URL:
-
-```bash
-archctx audit consent            # allow this repository to be audited
-archctx audit consent --revoke   # withdraw it
-```
-
-Run an audit and inspect its drafts:
-
-```bash
-archctx audit run
-archctx audit list
-archctx audit show <run-id>
-```
-
-- `archctx audit run` starts the audit job, then polls `archctx audit list` every 5 seconds until the run reaches a terminal status (`pending` once drafts are ready, or `failed`). Pass `--no-wait` to return immediately after the job starts instead of waiting, or `--timeout-ms <ms>` to cap how long the CLI polls before giving up (default 600000, 10 minutes) — a poll timeout is not a run failure, the daemon keeps driving the run in the background regardless.
-- `archctx audit list` and `archctx audit show <run-id>` read pending runs and their advisory GitHub issue drafts without publishing anything.
-
-Publish approved drafts as real GitHub issues:
-
-```bash
-export ARCHCONTEXT_GH_ISSUES_TOKEN=<fine-grained PAT, Issues: write only>
-archctx audit approve <run-id>
-```
-
-- `ARCHCONTEXT_GH_ISSUES_TOKEN` must be a GitHub fine-grained personal access token scoped to **Issues: write only** — no Contents, no Pull requests, no other permission. That scope bounds a leaked or misused token to filing/editing issues; it cannot push code, read source, or touch anything else in the repository. `archctx audit approve` never falls back to an ambient `gh auth login` session; without this token it fails closed.
-- Publishing to a repository whose probed visibility is not `private` requires a second, explicit confirmation: the command fails with the exact `--confirm-public-repo <token>` value to rerun with, printed in both the error and a CLI warning.
-- If a run stops partway through publishing (a `gh` failure, a crash), rerun with `archctx audit approve <run-id> --resume`. Every filed issue carries a digest footer that the resume path checks before creating anything, so already-filed drafts are never re-published. If this is the first audit run after upgrading `archctx` and a command instead reports a stale or incompatible daemon, run `archctx daemon stop`, then rerun the command, which starts the installed version (see `docs/runbooks/local-product-lifecycle.md`).
 
 ## Verification
 
