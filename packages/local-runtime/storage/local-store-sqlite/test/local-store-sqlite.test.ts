@@ -543,12 +543,14 @@ describe("@archcontext/local-runtime/local-store-sqlite discardable cache", () =
       const done = join(dir, "done");
       const contenders = [0, 1].map((index) => ({ ready: join(dir, `ready-${index}`), result: join(dir, `result-${index}`) }));
       const children = contenders.map(({ ready, result }) => spawn(process.execPath, ["-e", `
-        const { existsSync, writeFileSync } = await import("node:fs");
+        const { existsSync, renameSync, writeFileSync } = await import("node:fs");
         const { acquireOsLock } = await import(${JSON.stringify(OS_LOCK_MODULE)});
         writeFileSync(${JSON.stringify(ready)}, "");
         while (!existsSync(${JSON.stringify(go)})) {}
         const lock = acquireOsLock(${JSON.stringify(lockPath)});
-        writeFileSync(${JSON.stringify(result)}, lock ? "owner" : "busy");
+        // The parent reads the result as soon as it exists: publish it whole, never mid-write.
+        writeFileSync(${JSON.stringify(`${result}.tmp`)}, lock ? "owner" : "busy");
+        renameSync(${JSON.stringify(`${result}.tmp`)}, ${JSON.stringify(result)});
         // The owner holds until both racers have reported, so a slow racer cannot take a released lock.
         if (lock) while (!existsSync(${JSON.stringify(done)})) await new Promise((resolveHold) => setTimeout(resolveHold, 10));
       `], { stdio: "ignore" }));
