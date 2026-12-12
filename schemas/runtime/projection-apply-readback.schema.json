@@ -94,7 +94,7 @@
               "const": "builtin"
             },
             "codeFactsVersion": {
-              "const": "builtin-v3"
+              "const": "builtin-v4"
             },
             "codeFactsStatus": {
               "enum": [
@@ -1625,7 +1625,7 @@
               "const": "builtin"
             },
             "codeFactsVersion": {
-              "const": "builtin-v3"
+              "const": "builtin-v4"
             },
             "codeFactsStatus": {
               "enum": [
