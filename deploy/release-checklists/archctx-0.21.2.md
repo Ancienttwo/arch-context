@@ -12,6 +12,7 @@ archctx 0.21.2 restores `flows check` call sites through TypeScript class fields
   - Calls on an imported value (`schema.parse()`) bind to the resolved value when no declared member of that name exists. A same-named export that is unrelated stays out of TS/JS member lookup.
   - Named imports that a file re-exports through a local export list (`export { a, b as c }`), aliases included, keep their binding, so calls inside callbacks and call arguments follow the chain to the declaring file.
 - **The daemon no longer pins its caller's directory on Windows:** `archctxd` now starts at the filesystem root instead of the directory of the command that spawned it. On Windows, a running daemon no longer stops you from deleting or renaming the repository or worktree it was started from.
+- **The daemon serves concurrent worktrees in parallel:** `archctxd` reads each worktree's Git state (HEAD, index, status, repository root and common directory) without blocking its event loop, so the Git processes of concurrent requests overlap. On a Windows test machine, 18 concurrent worktrees went from about 40 s to 18-20 s.
 - On the downstream checkout that reported #701, `flows check` went from 59/63 to 63/63 proven selectors, and both affected capabilities regained P2 proof, with no source or model edits.
 
 ### Compatibility notes
