@@ -249,12 +249,7 @@ export function evaluateContractDrift(input: ContractDriftEvaluationInput): Cont
   for (const file of input.changedFiles) {
     ownershipPaths.add(file.path);
     for (const imp of file.imports) {
-      const cacheKey = `${file.path}\0${imp.specifier}`;
-      let resolved = resolvedTargetsByKey.get(cacheKey);
-      if (resolved === undefined) {
-        resolved = resolveTargetPath(file.path, imp.specifier, visibleSet, workspacePackages);
-        resolvedTargetsByKey.set(cacheKey, resolved);
-      }
+      const resolved = resolveTargetPathCached(file.path, imp.specifier, visibleSet, workspacePackages, resolvedTargetsByKey);
       if (resolved !== null) ownershipPaths.add(resolved);
     }
   }
@@ -284,7 +279,6 @@ export function evaluateContractDrift(input: ContractDriftEvaluationInput): Cont
   const declaredCapabilityPairs = new Set<string>();
   const upstreamByNode = new Map<string, Set<string>>();
   const downstreamByNode = new Map<string, Set<string>>();
-  const relationAdj = new Map<string, Set<string>>();
   const addEdge = (from: string, to: string) => {
     let down = downstreamByNode.get(from);
     if (!down) {
@@ -298,12 +292,6 @@ export function evaluateContractDrift(input: ContractDriftEvaluationInput): Cont
       upstreamByNode.set(to, up);
     }
     up.add(from);
-    let adj = relationAdj.get(from);
-    if (!adj) {
-      adj = new Set();
-      relationAdj.set(from, adj);
-    }
-    adj.add(to);
   };
 
   const declaringRelationKinds: ReadonlySet<string> = new Set(CAPABILITY_DEPENDENCY_DECLARING_RELATION_KINDS);
@@ -561,7 +549,7 @@ export function evaluateContractDrift(input: ContractDriftEvaluationInput): Cont
         const fromUnit = owner.capabilityId ?? owner.nodeId;
         const toUnit = targetOwner.capabilityId ?? targetOwner.nodeId;
         if (rule.forbidNewCycles && fromUnit && toUnit && fromUnit !== toUnit) {
-          if (canReach(relationAdj, toUnit, fromUnit)) {
+          if (canReach(downstreamByNode, toUnit, fromUnit)) {
             const template = remediationFor(profile, rule.invariantId);
             pushFinding({
               profile,
@@ -707,7 +695,7 @@ export function evaluateContractDrift(input: ContractDriftEvaluationInput): Cont
         humanSummary: `Committed architecture documentation projections are out of date (${staleFile}).`,
         agentRepairDirective: {
           why: "Auto-extinguish requires committed projections to be fresh alongside clean intent checks.",
-          howToFix: "Refresh projections with `archctx projection apply --approved` and re-run verification.",
+          howToFix: "Review `archctx docs plan --id <id> --json`. After explicit approval, run `archctx docs apply --id <id> --approved --expected-worktree-digest <digest>` with the planned digest and verify again.",
           verifyCommand: "archctx checkpoint --verify-green --json"
         },
         severity: "error"
@@ -855,6 +843,27 @@ function resolveTargetPathCached(
   return resolved;
 }
 
+export function driftRelativeImportCandidates(fromPath: string, specifier: string): string[] {
+  const base = posix.normalize(posix.join(posix.dirname(fromPath), specifier));
+  const candidates = [
+    base,
+    `${base}.ts`,
+    `${base}.tsx`,
+    `${base}.js`,
+    `${base}.jsx`,
+    `${base}.mts`,
+    `${base}.cts`,
+    `${base}/index.ts`,
+    `${base}/index.tsx`,
+    `${base}/index.js`
+  ];
+  if (/\.(?:mjs|cjs|js|jsx)$/.test(base)) {
+    const stem = base.replace(/\.(?:mjs|cjs|js|jsx)$/, "");
+    candidates.push(`${stem}.ts`, `${stem}.tsx`, `${stem}.mts`, `${stem}.cts`);
+  }
+  return candidates;
+}
+
 function resolveTargetPath(
   fromPath: string,
   specifier: string,
@@ -862,24 +871,7 @@ function resolveTargetPath(
   workspacePackages: readonly ModuleStatisticsWorkspacePackageV1[]
 ): string | null {
   if (specifier.startsWith(".")) {
-    const base = posix.normalize(posix.join(posix.dirname(fromPath), specifier));
-    const candidates = [
-      base,
-      `${base}.ts`,
-      `${base}.tsx`,
-      `${base}.js`,
-      `${base}.jsx`,
-      `${base}.mts`,
-      `${base}.cts`,
-      `${base}/index.ts`,
-      `${base}/index.tsx`,
-      `${base}/index.js`
-    ];
-    if (/\.(?:mjs|cjs|js|jsx)$/.test(base)) {
-      const stem = base.replace(/\.(?:mjs|cjs|js|jsx)$/, "");
-      candidates.push(`${stem}.ts`, `${stem}.tsx`, `${stem}.mts`, `${stem}.cts`);
-    }
-    for (const candidate of candidates) {
+    for (const candidate of driftRelativeImportCandidates(fromPath, specifier)) {
       if (visibleSet.has(candidate)) return candidate;
     }
     return null;

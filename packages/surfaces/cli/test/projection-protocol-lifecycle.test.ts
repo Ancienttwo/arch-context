@@ -162,6 +162,43 @@ function projectionResult(envelope: { ok: boolean; data?: unknown }): Projection
   return result;
 }
 
+test("verify-green requires positive sync evidence even when validation returns ok (#710)", async () => {
+  const root = mkdtempSync(join(tmpdir(), "archctx-projection-proof-"));
+  const stateRoot = join(dirname(root), `.archctx-state-${basename(root)}`);
+  const previousStateDir = process.env.ARCHCONTEXT_STATE_DIR;
+  process.env.ARCHCONTEXT_STATE_DIR = stateRoot;
+  try {
+    await baselineFixture.copyTo(root);
+    indexCodeFactsFixture(root);
+    const sync = () => runCli("sync", ["--check", "--json"], root);
+    const verify = () => runCli("checkpoint", ["--verify-green", "--json"], root, { runtimeClient: {} as any });
+    expect(await sync()).toMatchObject({ ok: true, data: { fresh: true } });
+    expect(await verify()).toMatchObject({ ok: true, data: { light: "green", autoExtinguishReady: true } });
+
+    const page = join(root, manifestTargetPath(root, KEPT));
+    const original = readFileSync(page);
+    rmSync(page);
+    expect(await sync()).toMatchObject({ ok: true, data: { fresh: false } });
+    expect(await verify()).toMatchObject({ ok: true, data: { light: "red", autoExtinguishReady: false } });
+    writeFileSync(page, original);
+
+    // The model can still be loaded. Validation succeeds as an operation but supplies no freshness.
+    rmSync(join(root, ".archcontext/product.yaml"));
+    const invalid = await sync();
+    expect(invalid).toMatchObject({ ok: true, requestId: "validate", data: { valid: false } });
+    expect(invalid.data).not.toHaveProperty("fresh");
+    expect(await verify()).toMatchObject({
+      ok: false, requestId: "checkpoint",
+      error: { code: "AC_SCHEMA_INVALID", reasonCode: "projection-result-invalid" }
+    });
+  } finally {
+    if (previousStateDir === undefined) delete process.env.ARCHCONTEXT_STATE_DIR;
+    else process.env.ARCHCONTEXT_STATE_DIR = previousStateDir;
+    rmSync(root, { recursive: true, force: true });
+    rmSync(stateRoot, { recursive: true, force: true });
+  }
+}, TEST_TIMEOUT_MS);
+
 test("check, plan and apply agree on orphaned module documents after a node is removed (#268)", async () => {
   const root = mkdtempSync(join(tmpdir(), "archctx-projection-orphans-"));
   const stateRoot = join(dirname(root), `.archctx-state-${basename(root)}`);
@@ -350,6 +387,7 @@ test("projection apply accepts the major change it observes in one request (#261
     const applied = projectionResult(await projectionRun(request("apply", "projection_request.observed_apply", { acceptObservedMajorChange: true })));
     expect(applied.status).toBe("applied");
     expect(applied.refreshSignals).toHaveLength(1);
+    expect(applied.refreshSignals[0]!.projectionReceiptDigest).toBe(applied.receiptDigest);
     const acceptedChange = applied.refreshSignals[0]!.acceptedChange!;
     expect(acceptedChange).toMatchObject({ reasonCodes: observedSignal.reasonCodes, affectedNodeIds: observedSignal.affectedNodeIds });
     expect(acceptedChange.changeSetId).toMatch(/^changeset\.observed-major-change-[a-f0-9]{16}$/);

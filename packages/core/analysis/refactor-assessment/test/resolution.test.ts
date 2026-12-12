@@ -18,6 +18,7 @@ import {
   REFACTOR_RESOLUTION_METRICS,
   deriveObservationOutcomes,
   evaluateResolution,
+  memberEdgeCount,
   readSnapshotMetric,
   refactorOutcomeVocabularyIssues,
   refactorResolutionOutcomeId,
@@ -32,6 +33,19 @@ const VERIFIED_AT = "2026-09-03T13:30:00.000Z";
 const BEFORE = makeSnapshot({ importEdges: CYCLE_EDGES });
 /** The AFTER state: the same repository with the cross-module cycle removed. */
 const AFTER = makeSnapshot();
+
+test("member edges count both directions and exclude external endpoints", () => {
+  const edge = BEFORE.moduleDependencies[0]!;
+  const snapshot = { ...BEFORE, moduleDependencies: [
+    { ...edge, fromNodeId: "a", toNodeId: "b", distinctFileEdgeCount: 2 },
+    { ...edge, fromNodeId: "b", toNodeId: "a", distinctFileEdgeCount: 3 },
+    { ...edge, fromNodeId: "b", toNodeId: "c", distinctFileEdgeCount: 7 },
+    { ...edge, fromNodeId: "c", toNodeId: "a", distinctFileEdgeCount: 11 }
+  ] };
+  expect(memberEdgeCount(snapshot, new Set(["a", "b"]))).toBe(5);
+  expect(memberEdgeCount(snapshot, new Set())).toBe(0);
+});
+
 
 /** Truncated but attested: coverage degrades to `partial` while the index still covers the tree. */
 const AFTER_PARTIAL = makeSnapshot({

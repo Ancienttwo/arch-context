@@ -749,7 +749,7 @@ export function measureModuleStatistics(input: ModuleStatisticsInputV1): ModuleS
  * The whole model, sorted: a relation or flow change is a model change and must move the digest.
  * Constraints join only when declared, so a model without any keeps its pre-constraint digest.
  */
-function modelDigest(model: NativeModel, constraints: DependencyConstraintV1[]): string {
+export function modelDigest(model: NativeModel, constraints: DependencyConstraintV1[]): string {
   return digestJson({
     nodes: [...model.nodes].sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0)),
     relations: [...model.relations].sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0)),

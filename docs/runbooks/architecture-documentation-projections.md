@@ -157,6 +157,9 @@ Do these steps once per repository:
 
 ## Upgrading to manifest v4
 
+The upgrade steps below refer to the original producer versions. Perform any pending
+receipt recovery with the compatible producer before upgrading. See [lost responses](#lost-apply-responses).
+
 archctx 0.14.0 changes the committed projection manifest to `archcontext.architecture-docs-projection-manifest/v4` (ADR-0056). Rows lose `sourceStamps` and `scale`, so a source edit that renders no differently no longer rewrites the manifest, and freshness compares rendered output with the committed rows. A v1, v2 or v3 manifest is read only for its `schemaVersion`; every command that reads the committed manifest refuses it with `AC_PRECONDITION_FAILED` and `reasonCode: "projection-manifest-upgrade-required"`, with the same structured `error.details` as below. There is no v3 reader and no automatic translation.
 
 Release note:
@@ -216,7 +219,7 @@ With the flag, `projection run` classifies the major change at `expected` and ap
 
 When the run observes no major change, the flag does nothing and the request is a plain apply. When a capability proof (P1 or P2) is unprovable, the change cannot be accepted and the flag is declined: the result is `human-action-required` with `majorChangeAcceptance: "declined-unprovable-proof"`, and `humanActions[]` carries `reasonCode: "unprovable-required-flow"` with the ids of the capabilities whose proof is unprovable, in place of `unresolved-major-change`. Do not retry the flag; fix the named flows or relations first. When every capability that blocks the run is blocked by its proof alone, the run applies the other targets anyway and returns `applied-partial` instead, without `majorChangeAcceptance` (see "Partial results"); otherwise the decline blocks the whole apply. `majorChangeAcceptance` is absent whenever the request did not send the flag. It also appears only on a `human-action-required` result, so other stops take precedence over it: in `mode: "apply"`, a projection that needs adoption returns `adoption-required` (with its `adoption-required` action, without `majorChangeAcceptance`) even when the flag was declined; in `mode: "adopt"`, a projection that needs no adoption and has no drift returns `noop`, also without the field. Without the flag, a major change still stops at `human-action-required`. Consumers detect the field through the `projection-observed-major-change-acceptance-v1` capability.
 
-To read back such an apply, send `projection readback` the original request with `acceptObservedMajorChange` replaced by the committed `applyReceipt.acceptedChange`. A caller that lost the result never saw that `acceptedChange`; it gets the complete readback request from `AC_PROJECTION_APPLY_COMMITTED` (below).
+If the response is lost, follow [lost responses](#lost-apply-responses).
 
 ### Partial results: capabilities blocked by their proof
 
@@ -225,31 +228,23 @@ To read back such an apply, send `projection readback` the original request with
 - `check` and `plan` return `status: "planned-partial"`; `apply` returns `status: "applied-partial"`.
 - The result carries `coverage: { complete: false, blockedCapabilityIds, blockedTargets, appliedTargetIds }`. Each blocked target is `{ targetId, path, capabilityIds, reasonCodes }`: the blocked capabilities it depends on, and why they block it (`unprovable-required-flow`, `verified-flow-proof-changed`). `appliedTargetIds` are all other targets. A result that covers every target omits `coverage`; `complete` is never `true`.
 - `files[]` never names a blocked target. The blocked documents are not written, and the manifest keeps the blocked targets' rows and the blocked capabilities' baseline entries byte for byte, on a CRLF checkout too. The other rows, entries and documents are rendered from the current model and sources.
-- A partial result has no `humanActions`, no `refreshSignals` and no `applyReceipt`. A partial apply is a drift repair: it commits a ChangeSet without a receipt, so a repeat of the same request is not a replay, and the write shows up only in `priorCommittedApplies`.
+- A partial result has no `humanActions`, `refreshSignals` or `applyReceipt`. Preserve its ChangeSet identity for investigation.
 - A partial result is never acceptance. With nothing else left to write, the next run returns `human-action-required` for the blocked capabilities. `archctx docs drift` and `archctx complete` keep reporting or refusing them, and freshness keeps naming their stale targets, because their committed rows were carried forward.
 - To finish, fix the named flows or relations. A capability whose fixed proof equals its committed baseline needs nothing more: the carried baseline makes the run a clean fixed point. A proof that moved and still holds is accepted like any major change (`acceptObservedMajorChange`).
 
 The whole run stays blocked, exactly as without isolation, when a blocked capability also changed semantically, when a capability was added or removed, when the request names an `acceptedChange`, in `adopt` mode, when there is an adoption or ownership rejection or an orphan that needs review, when a blocked document is missing or its machine region was edited, when there is no committed v5 manifest or its header names another renderer, profile, layout or code-facts version, and when nothing outside the blocked capabilities needs writing. Global failures still block everything: an invalid or superseded manifest, an invalid model, missing code facts and an expected-snapshot mismatch fail the run before it classifies. Partial writes of accepted semantic changes with row-scoped receipts are not part of this release. The `docs` commands never isolate. Consumers detect partial results through the `projection-capability-isolation-v1` capability.
 
-### Repeating an accepted apply
+### Lost apply responses
 
-A caller that lost the response of an accepted `apply` or `adopt` (process kill, timeout, closed pipe) sends the same request again. If its `requestId` and request digest match a committed receipt, `projection run` returns the committed `ProjectionResultV4` with `replayed: true` and applies nothing. The replay key is the `requestId` plus the digest of the request exactly as the caller sent it, including `acceptObservedMajorChange`. It never includes provider-generated ids. `replayed` is excluded from `receiptDigest`, so the replay carries the committed receipt digest. If the first run committed but never delivered its refresh signals, the replay reports `applied-reconcile-required` with no signals; deliver them with `projection recover` and the `applyReceipt` `lookupKey` and `applyId`.
+If the connection closes before an accepted apply or adoption returns, preserve the
+original request, approval, receipt identities and checkout. Stop automatic retries.
+Inspect `archctx projection snapshot --json`, `archctx docs drift --json` and
+`archctx sync --check --json` to establish current state. None proves the original
+delivery or authorizes a repeat write.
 
-A replay first runs the proof `projection readback` runs on the projection-owned outputs, and says whether it wrote with `written`, which is present exactly when `replayed` is and is also excluded from `receiptDigest`:
-
-- `written: false`: the replay wrote nothing. Either the proof passed (the outputs are the committed fixed point), or HEAD or the projection worktree digest moved since the approved `expected` snapshot, in which case nothing is proven and the committed result is returned as recorded.
-- `written: true`: the snapshot still equals the approved one but the outputs differ from the approved result, for example after `git checkout -- docs/architecture`. The replay rendered the approved change again and wrote its fixed point through a ChangeSet (`changeset.docs-projection-restore-<applyId prefix>`, journaled under the receipt's `requestId`) under the original receipt. The receipt, its delivery checkpoint and its refresh signals are unchanged. The replay reports `written: true` only after `projection readback` proves the receipt again against the restored outputs; if that proof fails, the replay returns the readback failure instead.
-- If the outputs differ at the approved snapshot and the new render does not reproduce the receipt's resulting digests and owned-output digest byte for byte (a human edit inside `docs/architecture/`, another renderer or layout), the replay fails with `AC_PRECONDITION_FAILED` ("cannot be restored") and writes nothing. Revert the edit and replay again.
-
-Do not read a replay as a fresh apply: `written` says whether this response changed files. Consumers detect `written` and the restore through the `projection-apply-replay-restore-v1` capability.
-
-A different request under a committed `requestId`, or a new request for an accepted change that is already applied, fails with `AC_PROJECTION_APPLY_COMMITTED` (not retryable, action `readback-committed-projection-apply`). `error.reasonCode` is one of:
-
-- `projection-apply-request-differs`: the `requestId` already committed a different request. Send the new request under a new `requestId`.
-- `projection-accepted-change-committed`: the accepted change was already applied under the `requestId` in `error.details`. Before it refuses, `projection run` proves the committed outputs like a replay does: `error.details.written` is `true` when they differed at the approved snapshot and were written again under the original receipt (and readback proved the receipt again), and `false` otherwise. The same refusal from the daemon's writer-time guard, when another apply committed the accepted change first, always carries `written: false`, because it refuses before writing. Either way the request applied nothing new, and `error.details.readbackRequest` is the next step. A worker that reverted the generated pages and retries under a new `requestId` therefore gets them back and can read the committed receipt.
-- `projection-apply-request-digest-unrecorded`: the receipt was committed before request digests were recorded, so no request can be proven equal to it. The `requestId` is never reused, not even for the same request. Send the request under a new `requestId`.
-
-`error.details` carries the committed apply's `requestId`, `lookupKey` and `applyId`, its original `requestDigest` when one was recorded, and `readbackRequest`: the committed apply's own readback request (`mode: "apply"`, the recorded `targets`, `changedPaths` and `expected` snapshot, and the committed `acceptedChange`). To read the committed result, send `error.details.readbackRequest` unchanged to `projection readback` (`archctx projection readback --request-json '<readbackRequest>'`, or MCP `archcontext_projection` with `action: "readback"`). This works also for an apply made with `acceptObservedMajorChange`. Readback rebuilds the current projection and proves it against the approval, so it succeeds only while HEAD and the projection worktree digest still equal the approved snapshot (`readbackRequest.expected`) and the projection is still the committed fixed point. After a new commit or another projection-relevant edit it fails with `AC_PRECONDITION_FAILED`; the receipt itself is unchanged. To deliver pending refresh signals, call `projection recover` with `requestId`, `lookupKey` and `applyId` from `error.details`. A receipt from before recovery bindings existed has no `readbackRequest` and cannot be read back or recovered. Do not match the error message. Consumers detect this behavior through the `projection-apply-replay-v1` capability.
+The 0.21 CLI has no `projection readback` or `projection recover` command. Reconcile
+historical receipts with the original compatible producer and operator review. Keep
+the complete request and digest bindings intact. See [crash recovery](crash-recovery.md#committed-projection-metadata-over-budget).
 
 #### Choosing a requestId
 

@@ -18,6 +18,7 @@ import {
 } from "@archcontext/contracts";
 import {
   bidirectionalModulePairs,
+  modelDigest,
   moduleComponentId,
   residualModuleCycles,
   type ModuleStructureV1
@@ -31,7 +32,6 @@ import {
   classifyProposal,
   compare,
   derivePressure,
-  modelDigest,
   observationOnly,
   observationSeverityWorsened,
   scopeObservations
@@ -45,6 +45,7 @@ export {
   REFACTOR_RESOLUTION_RESIDUAL_CODES,
   deriveObservationOutcomes,
   evaluateResolution,
+  memberEdgeCount,
   readSnapshotMetric,
   refactorOutcomeVocabularyIssues,
   refactorResolutionOutcomeId,

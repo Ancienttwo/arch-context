@@ -39,6 +39,14 @@ export async function runArchitectureDebtDeltaCommand(cwd: string, ref: string, 
     if (hasSkippedWorktreePaths(root)) throw new FailureError("AC_PRECONDITION_FAILED", "debt-head-sparse-checkout");
     const measurementProfile = complete ? "complete" : "edit-time";
     const head = readDebtForDelta(root, measurementProfile);
+    // Keep the standalone head report intact. Only reuse its whole-repository
+    // comparison when both revisions describe the requested delta.
+    const embedded = head.contractDrift;
+    const sameScope = embedded?.provenance.comparisonScope === "base-to-worktree"
+      && embedded.baseSha === baseSha && (embedded.headSha === headSha || embedded.headSha === "working-tree");
+    const contractDrift = sameScope ? embedded : hasIntentConfiguration(root)
+      ? readIncrementalContractDrift(root, { baseRef: baseSha })
+      : undefined;
     const archcontext = readGitBlobTree(root, treeOid, { recursive: false, trees: false, sizes: false })
       .find(entry => entry.path === ".archcontext" && entry.type === "tree");
     const paths = runtimeStatePaths(root);
@@ -52,9 +60,6 @@ export async function runArchitectureDebtDeltaCommand(cwd: string, ref: string, 
     };
     const base = await readBaseDebt(root, join(paths.sharedCacheDir, "architecture-debt.sqlite"), key, signal);
     signal?.throwIfAborted();
-    const contractDrift = hasIntentConfiguration(root)
-      ? readIncrementalContractDrift(root, { baseRef: baseSha })
-      : undefined;
     const report: ArchitectureDebtDeltaReportV1 = {
       schemaVersion: ARCHITECTURE_DEBT_DELTA_SCHEMA_VERSION,
       head: { sha: headSha, debt: head },

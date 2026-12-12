@@ -75,7 +75,7 @@ export function projectionProtocolEnvelope(
   freshness?: ProjectionFreshnessV2,
   declinedUnprovableNodeIds?: string[]
 ): JsonEnvelope {
-  return projectionProtocolResultEnvelope(projectionProtocolResult(request, input, status, output, undefined, undefined, freshness, declinedUnprovableNodeIds));
+  return projectionProtocolResultEnvelope(projectionProtocolResult(request, input, status, output, undefined, freshness, declinedUnprovableNodeIds));
 }
 
 export function projectionProtocolResult(
@@ -83,7 +83,6 @@ export function projectionProtocolResult(
   input: BuiltArchitectureDocsProjection,
   status: ProjectionResultV4["status"],
   output: BuiltArchitectureDocsProjection = input,
-  _unusedApplyReceipt?: undefined,
   overrides?: {
     files: ProjectionResultV4["files"];
     refreshSignals: ArchitectureRefreshSignalV2[];

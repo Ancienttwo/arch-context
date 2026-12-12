@@ -11,7 +11,7 @@ import {
   type RefactorDecisionV1,
   type RefactorScanFindingV2
 } from "@archcontext/contracts";
-import { deriveObservationOutcomes } from "@archcontext/core/refactor-assessment";
+import { deriveObservationOutcomes, memberEdgeCount } from "@archcontext/core/refactor-assessment";
 import { RECOMMENDATION_SCHEDULER_ENGINE_VERSION } from "@archcontext/core/recommendation-engine";
 import { readHeadCommitterDate } from "@archcontext/local-runtime/git-adapter";
 import { buildRefactorDecision, readRefactorDecisionSet, refactorDecisionWrite } from "./refactor-decisions";
@@ -241,9 +241,7 @@ export function runDecideV2(root: string, input: RunDecideV2Input) {
   let enrichedRecord: RecommendationV3 = candidate;
   if (candidate.payload.kind === "co-change-coupling") {
     const members = new Set(candidate.payload.affectedNodeIds);
-    const modulePairEdgeCount = scan.snapshot.moduleDependencies
-      .filter((edge) => members.has(edge.fromNodeId) && members.has(edge.toNodeId))
-      .reduce((sum, edge) => sum + edge.distinctFileEdgeCount, 0);
+    const modulePairEdgeCount = memberEdgeCount(scan.snapshot, members);
     enrichedRecord = {
       ...candidate,
       payload: {
