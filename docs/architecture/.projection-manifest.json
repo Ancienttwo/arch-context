@@ -3,16 +3,14 @@
   "rendererVersion": "archcontext.docs-renderer/v6",
   "profile": "repo-harness/v1",
   "layoutVersion": "archcontext.docs-layout/v1",
-  "generatedFrom": {"codeFactsProvider":"builtin","codeFactsVersion":"builtin-v3"},
+  "generatedFrom": {"codeFactsProvider":"builtin","codeFactsVersion":"builtin-v4"},
   "semanticBaseline": {
-    "modelDigest": "sha256:826e5626f17bd96b7d467c39777d447981a46e20e4ef09629f84aa3d1f047933",
+    "modelDigest": "sha256:ecf5ad900dbd28e673985163223ea595c6b0e4a9945c513364ffcbdb8d7631d0",
     "capabilities": [
       {
         "capabilityId": "capability.architecture.context",
         "memberNodeIds": [
           "capability.architecture.context",
-          "component.architecture-context.cloud.control-plane",
-          "component.architecture-context.core.agent-orchestrator",
           "component.architecture-context.core.application",
           "component.architecture-context.core.architecture-delta",
           "component.architecture-context.core.architecture-domain",
@@ -25,23 +23,15 @@
           "component.architecture-context.core.practice-engine",
           "component.architecture-context.core.pressure-engine",
           "component.architecture-context.core.recommendation-engine",
-          "component.architecture-context.core.reconcile-engine",
           "component.architecture-context.core.refactor-assessment",
           "component.architecture-context.core.refactor-decision",
           "component.architecture-context.core.retrieval",
           "component.architecture-context.core.review-engine",
           "component.architecture-context.core.state-machine-engine",
-          "component.architecture-context.local-runtime.agent-jobs",
-          "component.architecture-context.local-runtime.architecture-book",
-          "component.architecture-context.local-runtime.audit",
-          "component.architecture-context.local-runtime.control-file-security",
           "component.architecture-context.local-runtime.egress-admission",
           "component.architecture-context.local-runtime.explorer-server",
           "component.architecture-context.local-runtime.external-documentation",
-          "component.architecture-context.local-runtime.ledger-admin",
           "component.architecture-context.local-runtime.local-store-sqlite",
-          "component.architecture-context.local-runtime.process-liveness",
-          "component.architecture-context.local-runtime.projection-apply",
           "component.architecture-context.local-runtime.projection-paths",
           "component.architecture-context.local-runtime.projection-service",
           "component.architecture-context.local-runtime.public-entrypoints",
@@ -52,31 +42,29 @@
           "component.architecture-context.local-runtime.runtime-state-paths",
           "component.architecture-context.projection-renderer",
           "component.architecture-context.surfaces.cli",
-          "component.architecture-context.surfaces.mcp-local",
-          "module.architecture-context.cloud",
           "module.architecture-context.contracts",
           "module.architecture-context.core",
           "module.architecture-context.local-runtime",
           "module.architecture-context.surfaces",
           "module.architecture-context.tooling"
         ],
-        "semanticFingerprint": "sha256:08b7ecd7a6b214ea890d77f00e4f45c860e6a696a69c14292638919c5a7d3333",
-        "flowProofFingerprint": "sha256:9e24807179fc3ac57f94bca235f2dd13db52c9b7d1cbe0f3c0c8fbfe73017066",
+        "semanticFingerprint": "sha256:f93bf1663643433c6f3c8d7a640008f52ea9c58288368dc03a98b84806f2ac61",
+        "flowProofFingerprint": "sha256:3e996e6f149792a21aee2397beb9ebee5d9c55321408828d05fa01934d35171b",
         "proofStatus": {
           "p1": "proven",
           "p2": "proven"
         },
         "facets": {
-          "constraints": "sha256:d8a21bf74bf016b43115216c9b58fd97ab9b06ae94b79e315cd91329f96059f4",
-          "entrypoints": "sha256:02b0d41c55bc78826cdad45e34d06f730e9c45605460163692467e42f987b6f4",
-          "interfaces": "sha256:ab9981fa783955f6e9b043dfd3f609248cfc459c9cd8e1f1dab6e7462a715cc1",
-          "lifecycle": "sha256:dbdd4b809b7d04c617becd3b1a17bd417abcd7c49090219802f2c85d8de3692e",
-          "names": "sha256:1c785726d14b833fee94ed3afdeb553754b7b5d70a28839af15ba5c61e4ccd67",
-          "ownership": "sha256:0cd8d32c98b5ce56ccbd2a4da0ffbe50daf30f4c04dd93557c1f26da49a38c77",
-          "placement": "sha256:7eaf4bcbd8617434104f4910414d656c5e43111272e6eb15e8a2fb8479186a25",
-          "relations": "sha256:0439faf965ed528c9cf2aaa833702bd54fea309af20982d41b8a9f688c83c465",
-          "responsibilities": "sha256:3ead5db2f2d03ec470482cc914c2695cd7b997d332d4da5f5baf76fcb24da62b",
-          "riskBoundaries": "sha256:b13d02c54ad609376f0ea9b9068918e47718e8b53bd79feb208cc1ce4903dbfb"
+          "constraints": "sha256:d547b995987c02776e350cb5bffbaee186f416122d1d7dfab0d8a0653ee8f90e",
+          "entrypoints": "sha256:c05973d86c455a54fa6c1cc74eb9743f2f79027175240320ef74b4a61785a798",
+          "interfaces": "sha256:88adcf30c33e8f8d7a0c894916dcb1a0a427afbc37b5856d339a9e2f55a4f653",
+          "lifecycle": "sha256:783c71b2f859f34385d4732b10d4635a3926cf1f493c41e1b27fccc16f3f2a5b",
+          "names": "sha256:d978858dd22d061a9e02067e53e966b406de301c970164d57acb9edaa3f14120",
+          "ownership": "sha256:4797f9f70ccab5d3f4f794252a9dfe5cc99f81c1e6a09bd994112fa825200303",
+          "placement": "sha256:1250f00f87ca205c8e6019b40259418266534bb8d594071fe636ff4d61df015d",
+          "relations": "sha256:736b657283d20bccdd85c1d29f2ea006872a6c30a68928990c09ce09a632bd48",
+          "responsibilities": "sha256:c984c8b03edb8949010e0996d25a9b59dd46c2501c529ac9e434eee141c5eec5",
+          "riskBoundaries": "sha256:b0f775c370791bfa97176b7a1c774501986bc285752602391bc1d7458739a005"
         },
         "selectorEvidenceDigest": "sha256:a1acdef9ce256fe1e101f69395cac58fe2b4afabcb4c613ff4c8c841e902a394"
       }
@@ -84,8 +72,8 @@
   },
   "targets": {
     "projection_target.architecture.history":
-      {"type":"architecture-history","scope":{"kind":"repository"},"path":"docs/architecture/history.md","ownership":"generated","format":"markdown","outputDigest":"sha256:f38ffacaa0ec3b67a6b87e4210a2e5fb4d587728160161e1919ff3657f6902bc"},
+      {"type":"architecture-history","scope":{"kind":"repository"},"path":"docs/architecture/history.md","ownership":"generated","format":"markdown","outputDigest":"sha256:10f022a416e9166d36f3d7d3999126238259a2b1e5c739917c8418ae702bceb0"},
     "projection_target.entity.capability-architecture-context":
-      {"type":"entity-summary","scope":{"kind":"entity","id":"capability.architecture.context","entityKind":"capability"},"path":"docs/architecture/modules/architecture/context.md","ownership":"mixed","format":"markdown","outputDigest":"sha256:dcc04376cb57579b6b17420528fd7b4482630d06ae0a0fd8c6cfb3d3d257bcba"}
+      {"type":"entity-summary","scope":{"kind":"entity","id":"capability.architecture.context","entityKind":"capability"},"path":"docs/architecture/modules/architecture/context.md","ownership":"mixed","format":"markdown","outputDigest":"sha256:a23b2ebeca63627813d4851439b02bdf8c7b2e6d7781ca33c4481cc7cce03213"}
   }
 }
