@@ -4,7 +4,7 @@ kind: module
 name: "Local Runtime Workspace"
 status: active
 parent: capability.architecture.context
-summary: "Provides the local daemon and its adapters for SQLite storage, YAML model files, Git, CodeGraph, and Context7."
+summary: "Provides the singleton host, repository daemon and adapters for storage, Git, code facts and external documentation."
 source:
   exclude:
     - "packages/local-runtime/**/test/**"

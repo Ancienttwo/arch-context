@@ -6,7 +6,6 @@ rule:
     - "module.architecture-context.core"
     - "module.architecture-context.local-runtime"
     - "module.architecture-context.surfaces"
-    - "module.architecture-context.cloud"
   type: "forbid-dependency"
 schemaVersion: "archcontext.constraint/v1"
 scope:

@@ -1,10 +1,6 @@
-schemaVersion: archcontext.node/v2
-id: component.architecture-context.cloud.control-plane
-kind: component
+schemaVersion: "archcontext.node/v2"
+id: "component.architecture-context.cloud.control-plane"
+kind: "component"
 name: "Control Plane"
-status: active
-parent: module.architecture-context.cloud
-summary: "Implements the hosted control plane: GitHub OAuth and device authorization, entitlements and the Stripe webhook, MCP and ChatGPT metadata, notifications, and the settings console."
-source:
-  include:
-    - "packages/cloud/control-plane/src/**"
+status: "removed"
+summary: "Historical Control Plane identifier retained for ADR references. This implementation has been retired."

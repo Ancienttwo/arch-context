@@ -7,7 +7,6 @@ source:
   include:
     - "packages/local-runtime/host/runtime-daemon/src/recommendations.ts"
     - "packages/local-runtime/host/runtime-daemon/src/refactor-scan.ts"
-    - "packages/local-runtime/host/runtime-daemon/src/refactor-verify.ts"
     - "packages/local-runtime/host/runtime-daemon/src/refactor-recording.ts"
     - "packages/local-runtime/host/runtime-daemon/src/refactor-decisions.ts"
     - "packages/local-runtime/host/runtime-daemon/src/refactor-radar-v2.ts"

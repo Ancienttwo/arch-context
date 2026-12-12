@@ -46,7 +46,7 @@ steps:
       sourceSymbol: "renderArchitectureDocsProjectionFromInputs"
     from: "trigger"
     id: "render-from-projection-service"
-    label: "Render a typed CLI or MCP projection request through the daemon service"
+    label: "Render a typed CLI projection request through the daemon service"
     to: "renderer"
   - evidence:
       entrypointId: "entrypoint.architecture-context.daemon"
