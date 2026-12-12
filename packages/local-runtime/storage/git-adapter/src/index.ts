@@ -26,12 +26,34 @@ const repositoryRootCache = new Map<string, string>();
 
 export function findRepositoryRoot(start: string): string {
   const key = resolve(start);
-  const cached = repositoryRootCache.get(key);
-  if (cached !== undefined && cachedRootStillValid(key, cached)) return cached;
-  repositoryRootCache.delete(key);
+  const cached = validCachedRepositoryRoot(key);
+  if (cached !== undefined) return cached;
   const root = readRepositoryRoot(start);
   repositoryRootCache.set(key, root);
   return root;
+}
+
+/** `findRepositoryRoot` without blocking the event loop; it fills the same cache. */
+export async function findRepositoryRootAsync(start: string): Promise<string> {
+  const key = resolve(start);
+  const cached = validCachedRepositoryRoot(key);
+  if (cached !== undefined) return cached;
+  let raw: string;
+  try {
+    raw = (await promisify(execFile)("git", ["rev-parse", "--show-toplevel"], { cwd: start, env: localGitEnv(), encoding: "utf8", windowsHide: true })).stdout;
+  } catch {
+    throw new Error(`Repository root not found from ${start}`);
+  }
+  const root = parseRepositoryRoot(raw, start);
+  repositoryRootCache.set(key, root);
+  return root;
+}
+
+function validCachedRepositoryRoot(key: string): string | undefined {
+  const cached = repositoryRootCache.get(key);
+  if (cached !== undefined && cachedRootStillValid(key, cached)) return cached;
+  repositoryRootCache.delete(key);
+  return undefined;
 }
 
 function cachedRootStillValid(start: string, root: string): boolean {
@@ -53,20 +75,24 @@ function realPathOrSelf(path: string): string {
 }
 
 function readRepositoryRoot(start: string): string {
+  let raw: string;
   try {
-    const raw = execFileSync("git", ["rev-parse", "--show-toplevel"], {
+    raw = execFileSync("git", ["rev-parse", "--show-toplevel"], {
       cwd: start,
       env: localGitEnv(),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"]
     });
-    if (!raw.endsWith("\n")) throw new Error("root-output-invalid");
-    const stripped = stripGitLineTerminator(raw);
-    if (stripped.length === 0) throw new Error("root-output-invalid");
-    return resolve(stripped);
   } catch {
     throw new Error(`Repository root not found from ${start}`);
   }
+  return parseRepositoryRoot(raw, start);
+}
+
+function parseRepositoryRoot(raw: string, start: string): string {
+  const stripped = raw.endsWith("\n") ? stripGitLineTerminator(raw) : "";
+  if (stripped.length === 0) throw new Error(`Repository root not found from ${start}`);
+  return resolve(stripped);
 }
 
 /** Owns a private, detached checkout of a previously resolved commit for the duration of a read. */
@@ -148,6 +174,16 @@ export function readHeadSha(root: string): string {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"]
     }).trim();
+  } catch {
+    return "unborn";
+  }
+}
+
+/** `readHeadSha` without blocking the event loop (see `readOnlyGitAsync`). */
+export async function readHeadShaAsync(root: string): Promise<string> {
+  try {
+    const { stdout } = await promisify(execFile)("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8", windowsHide: true });
+    return stdout.trim();
   } catch {
     return "unborn";
   }

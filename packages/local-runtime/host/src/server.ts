@@ -3,9 +3,11 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, closeSync, existsSync, lstatSync, renameSync, rmSync, writeSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { findRepositoryRootAsync } from "../../storage/git-adapter/src/index";
 import {
   daemonControlPaths,
-  defaultArchContextStateRoot
+  defaultArchContextStateRoot,
+  prefetchRuntimeStatePaths
 } from "../../storage/runtime-state-paths/src/index";
 import {
   claimDaemonLock,
@@ -589,6 +591,7 @@ export class SingletonHostServer {
       await this.pool.evictWorktree(scope.workspaceRoot);
       throw createCodedError("AC_REPO_NOT_FOUND", "git-worktree-required", "This operation requires a Git worktree.");
     }
+    await warmRepositoryIdentity(canonicalHostPath(scope.workspaceRoot));
 
     const params = req.params ?? {};
 
@@ -847,4 +850,17 @@ export async function startSingletonHostServer(options: SingletonHostServerOptio
   const server = new SingletonHostServer(options);
   await server.start();
   return server;
+}
+
+/**
+ * The handlers run synchronous commands that resolve the worktree's repository root and state paths
+ * through Git and cache them for the process. Resolving them first, off the event loop, lets the Git
+ * processes of concurrent requests overlap. A failure is left to the command, which reports it.
+ */
+async function warmRepositoryIdentity(workspaceRoot: string): Promise<void> {
+  try {
+    await prefetchRuntimeStatePaths(await findRepositoryRootAsync(workspaceRoot));
+  } catch {
+    // The command's own synchronous lookup fails with its typed error.
+  }
 }

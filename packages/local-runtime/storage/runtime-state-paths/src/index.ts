@@ -1,8 +1,9 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { promisify } from "node:util";
 
 export const ARCHCONTEXT_STATE_DIR_ENV = "ARCHCONTEXT_STATE_DIR";
 
@@ -202,6 +203,15 @@ function stripTrailingLineEnding(value: string): string {
   return process.platform === "win32" ? value.replace(/\r?\n$/, "") : value.replace(/\n$/, "");
 }
 
+async function readGitPathAsync(root: string, args: string[]): Promise<string | undefined> {
+  try {
+    const value = stripTrailingLineEnding((await promisify(execFile)("git", args, { cwd: root, encoding: "utf8", windowsHide: true })).stdout);
+    return value.length > 0 ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function readGitPath(root: string, args: string[]): string | undefined {
   try {
     const value = stripTrailingLineEnding(execFileSync("git", args, {
@@ -243,12 +253,38 @@ const commonDirCache = new Map<string, { value: string; gitEntry: string }>();
 
 function cachedRepositoryToplevel(start: string): string | undefined {
   const key = resolve(start);
-  const cached = toplevelCache.get(key);
-  if (cached !== undefined && toplevelStillValid(key, cached)) return cached;
-  toplevelCache.delete(key);
+  const cached = validCachedToplevel(key);
+  if (cached !== undefined) return cached;
   const value = readGitPath(start, ["rev-parse", "--show-toplevel"]);
   if (value !== undefined) toplevelCache.set(key, value);
   return value;
+}
+
+function validCachedToplevel(key: string): string | undefined {
+  const cached = toplevelCache.get(key);
+  if (cached !== undefined && toplevelStillValid(key, cached)) return cached;
+  toplevelCache.delete(key);
+  return undefined;
+}
+
+/**
+ * Resolves the repository identity that `runtimeStatePaths(root)` reads from Git, without blocking
+ * the event loop, and keeps it in the same caches: a long-lived process that serves many worktrees
+ * then resolves each one's state paths with no Git process on its event loop.
+ */
+export async function prefetchRuntimeStatePaths(root: string): Promise<void> {
+  const key = resolve(root);
+  let toplevel = validCachedToplevel(key);
+  if (toplevel === undefined) {
+    toplevel = await readGitPathAsync(root, ["rev-parse", "--show-toplevel"]);
+    if (toplevel === undefined) return;
+    toplevelCache.set(key, toplevel);
+  }
+  const repositoryRoot = canonicalPath(toplevel);
+  const gitEntry = gitEntryIdentity(repositoryRoot);
+  if (gitEntry === undefined || validCachedGitCommonDir(repositoryRoot, gitEntry) !== undefined) return;
+  const value = await readGitPathAsync(repositoryRoot, ["rev-parse", "--git-common-dir"]);
+  if (value !== undefined) commonDirCache.set(repositoryRoot, { value, gitEntry });
 }
 
 function toplevelStillValid(start: string, toplevel: string): boolean {
@@ -262,14 +298,20 @@ function toplevelStillValid(start: string, toplevel: string): boolean {
 }
 
 function cachedGitCommonDir(repositoryRoot: string): string | undefined {
-  const cached = commonDirCache.get(repositoryRoot);
   const gitEntry = gitEntryIdentity(repositoryRoot);
-  if (cached !== undefined && gitEntry !== undefined && cached.gitEntry === gitEntry
-    && existsSync(resolveMaybeRelative(repositoryRoot, cached.value))) return cached.value;
-  commonDirCache.delete(repositoryRoot);
+  const cached = validCachedGitCommonDir(repositoryRoot, gitEntry);
+  if (cached !== undefined) return cached;
   const value = readGitPath(repositoryRoot, ["rev-parse", "--git-common-dir"]);
   if (value !== undefined && gitEntry !== undefined) commonDirCache.set(repositoryRoot, { value, gitEntry });
   return value;
+}
+
+function validCachedGitCommonDir(repositoryRoot: string, gitEntry: string | undefined): string | undefined {
+  const cached = commonDirCache.get(repositoryRoot);
+  if (cached !== undefined && gitEntry !== undefined && cached.gitEntry === gitEntry
+    && existsSync(resolveMaybeRelative(repositoryRoot, cached.value))) return cached.value;
+  commonDirCache.delete(repositoryRoot);
+  return undefined;
 }
 
 /**
