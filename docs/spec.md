@@ -246,7 +246,7 @@ checks (ADR-0056); `verify` and `docs anchors` never mutate `code-facts.sqlite`.
 
 ## Release State
 
-- **Current Workspace Version**: `0.20.0` (`archctx` CLI package and staged `archctx-contracts` schema/contract package; `@archcontext/contracts` remains `private: true` source authority, staged via `scripts/contracts-release-stage.mjs` per ADR-0034).
+- **Current Workspace Version**: `0.21.2` (`archctx` CLI package and staged `archctx-contracts` schema/contract package; `@archcontext/contracts` remains `private: true` source authority, staged via `scripts/contracts-release-stage.mjs` per ADR-0034).
 - **Code Facts Engine**: `provider: "builtin"`, `extractionVersion: 4`, grammars `@vscode/tree-sitter-wasm@0.3.1` (`tree-sitter-{typescript,tsx,javascript,python,go,rust}.wasm`), content-addressed `blob_sha256` L1 store (`code-facts.sqlite`) + Git-blob `git_oid_map`.
 - **Retired Surfaces & Legacy Paths**:
   - `@colbymchenry/codegraph` and `packages/local-runtime/codegraph-adapter/` deleted (ADR-0059 S5).
