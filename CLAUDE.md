@@ -1,5 +1,3 @@
-# Repo Agent Context
-
 This is the root routing contract for Claude Code and Codex.
 
 ## Root Workflow Contract
@@ -12,7 +10,7 @@ This is the root routing contract for Claude Code and Codex.
 - `docs/architecture/archimap.html` is the single architecture entry. It links each module to its archctx-projected capability doc in `docs/architecture/modules/`. Change boundaries only through `repo-harness-architecture`; do not hand-write other architecture docs.
 - Treat `docs/spec.md` as stable product truth.
 - Treat `docs/researches/`, `tasks/lessons.md`, and `.ai/harness/policy.json` as durable workflow context.
-- Use `.ai/context/context-map.json` and `.ai/context/capabilities.json` to discover functional-block contracts.
+- Use `.ai/context/capabilities.json` to discover functional-block contracts.
 - Do not infer local `CLAUDE.md` or `AGENTS.md` files from broad physical layouts such as `apps/*`, `packages/*`, or `services/*`.
 - Put capability-specific ownership, entrypoints, and verification commands in explicitly selected functional-block contracts.
 - Keep root context concise; route deep implementation detail into GitHub issues, pull requests, research, or architecture docs.

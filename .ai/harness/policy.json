@@ -1,9 +1,5 @@
 {
-  "tasks": {
-    "research_dir": "docs/researches"
-  },
   "context": {
-    "map_file": ".ai/context/context-map.json",
     "capability_source": "registry"
   },
   "worktree_strategy": {
@@ -14,20 +10,14 @@
     },
     "branch_prefix": "codex/"
   },
-  "harness": {
-    "runs_dir": ".ai/harness/runs"
-  },
   "operations": {},
   "documentation": {
     "language": "en"
   },
-  "external_tooling": {},
   "internal_pr_authors": [],
   "information_lifecycle": {},
-  "planning": {
-    "pending_orchestration_file": ".ai/harness/planning/pending.json"
-  },
   "publication": {
     "acceptance_merge": "on"
-  }
+  },
+  "minimum_harness_version": "0.45.0"
 }
