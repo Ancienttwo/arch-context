@@ -18,5 +18,6 @@
   "information_lifecycle": {},
   "publication": {
     "acceptance_merge": "on"
-  }
+  },
+  "minimum_harness_version": "0.45.0"
 }
