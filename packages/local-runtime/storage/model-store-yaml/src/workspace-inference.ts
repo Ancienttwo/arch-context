@@ -11,7 +11,7 @@ interface Workspace {
   literal?: boolean;
 }
 
-function table(value: unknown): Record<string, unknown> {
+export function table(value: unknown): Record<string, unknown> {
   if (value === undefined) return {};
   if (!value || typeof value !== "object" || Array.isArray(value) || value instanceof Date) throw new Error("Expected a workspace table");
   return value as Record<string, unknown>;
@@ -61,16 +61,25 @@ function goWorkMembers(body: string): string[] {
   return members;
 }
 
-function readWorkspace(root: string, manifestPath: string): Workspace | undefined {
+/** Returns undefined when the manifest does not exist, and one classified error for any manifest it cannot read. */
+export function readManifest<T>(root: string, manifestPath: string, parse: (body: string) => T): T | undefined {
   const path = join(root, manifestPath);
   const stat = lstatSync(path, { throwIfNoEntry: false });
   if (!stat) return;
   try {
     if (!stat.isFile()) throw new Error("Expected a regular manifest");
-    const body = readFileSync(path, "utf8");
+    return parse(readFileSync(path, "utf8"));
+  } catch {
+    // Parser diagnostics can contain arbitrary source lines. Only the manifest path is public.
+    throw new FailureError("AC_SCHEMA_INVALID", "workspace-manifest-invalid", { manifestPath });
+  }
+}
+
+function readWorkspace(root: string, manifestPath: string): Workspace | undefined {
+  return readManifest(root, manifestPath, (body): Workspace => {
     if (manifestPath === "go.work") return { members: patterns(goWorkMembers(body)), exclude: [], literal: true };
     if (manifestPath === "package.json") {
-      const workspaces = table(JSON.parse(body)).workspaces;
+      const workspaces = table(JSON.parse(body)).workspaces ?? undefined;
       const entries = Array.isArray(workspaces) ? workspaces : table(workspaces).packages;
       // Both JS workspace suffixes historically select direct children.
       return { members: patterns(entries).map(entry => entry.replace(/\/\*\*$/, "/*")), exclude: [] };
@@ -79,10 +88,7 @@ function readWorkspace(root: string, manifestPath: string): Workspace | undefine
     const owner = manifestPath === "Cargo.toml" ? manifest : table(table(manifest.tool).uv);
     const workspace = table(owner.workspace);
     return { members: patterns(workspace.members), exclude: patterns(workspace.exclude) };
-  } catch {
-    // Parser diagnostics can contain arbitrary source lines. Only the manifest path is public.
-    throw new FailureError("AC_SCHEMA_INVALID", "workspace-manifest-invalid", { manifestPath });
-  }
+  });
 }
 
 export function discoverCandidateDirs(root: string): string[] {

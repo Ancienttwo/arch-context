@@ -4,6 +4,7 @@ import { REVIEW_FAIL_ON_CATEGORIES, stableYaml, type Json } from "@archcontext/c
 import { assertPathHasNoSymlinkSegments } from "@archcontext/core/changeset-engine";
 import { writeFileWithoutFollowingSymlinks } from "@archcontext/local-runtime/descriptor-write";
 import { rebuildGeneratedProjection, withTrailingNewline } from "./generated-projection";
+import { discoverDeclaredProcesses } from "./process-inference";
 import { discoverCandidateDirs } from "./workspace-inference";
 
 export { planGeneratedProjection, rebuildGeneratedProjection, type GeneratedProjectionOperation } from "./generated-projection";
@@ -166,7 +167,9 @@ export function initializeArchContextModel(
   const instructionsProjection = !(options.modelOnly === true || options.noInstructions === true);
   const files: Array<{ path: string; body: string }> = [];
   const addYaml = (path: string, value: Json) => files.push({ path, body: stableYaml(value) });
-  const inferred = options.infer === true ? inferInitialCapabilities(root) : [];
+  const dirs = options.infer === true ? discoverCandidateDirs(root) : [];
+  const inferred = inferInitialCapabilities(dirs);
+  const processes = options.infer === true ? inferInitialProcesses(root, dirs) : [];
   const capabilitySlugs = inferred.length > 0 ? inferred.map((entry) => entry.slug) : ["architecture-context"];
   addYaml(".archcontext/manifest.yaml", createDefaultManifest(productId, productName, options));
   addYaml(".archcontext/product.yaml", {
@@ -210,6 +213,17 @@ export function initializeArchContextModel(
       ...(instructionsProjection ? {} : { extensions: { contractFiles: { agents: "AGENTS.md", claude: "CLAUDE.md" } } })
     });
   }
+  for (const { nodeId, name, manifestPath } of processes) {
+    addYaml(`.archcontext/model/nodes/${nodeId}.yaml`, {
+      schemaVersion: "archcontext.node/v2",
+      id: nodeId,
+      kind: "process",
+      name,
+      status: "active",
+      summary: `Inferred process declared in ${manifestPath}.`,
+      source: { include: [manifestPath] }
+    });
+  }
   addYaml(".archcontext/policies/review.yaml", {
     schemaVersion: "archcontext.policy/v1",
     id: "policy.review",
@@ -236,7 +250,7 @@ export function initializeArchContextModel(
     // behind that would refuse every retry.
     rebuildGeneratedProjection(root);
     return {
-      inferredNodeIds: inferred.map((entry) => entry.nodeId),
+      inferredNodeIds: [...inferred, ...processes].map((entry) => entry.nodeId),
       ...(options.infer && inferred.length === 0
         ? { warnings: ["Inference found no candidate directories. Wrote the placeholder capability.architecture.context."] }
         : {}),
@@ -255,35 +269,37 @@ interface InferredCapabilityEntry {
   displayName: string;
 }
 
-function inferInitialCapabilities(root: string): InferredCapabilityEntry[] {
-  const dirs = discoverCandidateDirs(root);
+function idSegment(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "module";
+}
+
+function uniqueId(base: string, usedIds: Set<string>): string {
+  let id = base;
+  for (let suffix = 2; usedIds.has(id); suffix += 1) id = `${base}-${suffix}`;
+  usedIds.add(id);
+  return id;
+}
+
+function inferInitialCapabilities(dirs: readonly string[]): InferredCapabilityEntry[] {
   const usedIds = new Set<string>();
-  const entries: InferredCapabilityEntry[] = [];
-  for (const dir of dirs) {
-    const segments = dir
-      .split("/")
-      .map((segment) => {
-        const clean = segment.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-        return clean || "module";
-      });
+  return dirs.map((dir) => {
+    const segments = dir.split("/").map(idSegment);
     const domain = segments.length === 1 ? "workspace" : segments[0]!;
-    const baseName = segments.length === 1
-      ? segments[0]!
-      : segments.length === 2
-        ? segments[1]!
-        : segments.slice(1).join("-");
-    let nodeId = `capability.${domain}.${baseName}`;
-    let suffix = 2;
-    while (usedIds.has(nodeId)) {
-      nodeId = `capability.${domain}.${baseName}-${suffix}`;
-      suffix += 1;
-    }
-    usedIds.add(nodeId);
+    const baseName = segments.length === 1 ? segments[0]! : segments.slice(1).join("-");
+    const nodeId = uniqueId(`capability.${domain}.${baseName}`, usedIds);
     const slug = nodeId.slice("capability.".length).replace(/\./g, "-");
     const displayName = segments.map((s) => s.charAt(0).toUpperCase() + s.slice(1)).join(" / ");
-    entries.push({ dir, nodeId, slug, displayName });
-  }
-  return entries;
+    return { dir, nodeId, slug, displayName };
+  });
+}
+
+function inferInitialProcesses(root: string, dirs: readonly string[]): Array<{ nodeId: string; name: string; manifestPath: string }> {
+  const usedIds = new Set<string>();
+  return discoverDeclaredProcesses(root, dirs).map(({ scope, name, manifestPath }) => ({
+    nodeId: uniqueId(`process.${idSegment(scope)}.${idSegment(name)}`, usedIds),
+    name,
+    manifestPath
+  }));
 }
 
 function lstatIfExists(path: string) {
