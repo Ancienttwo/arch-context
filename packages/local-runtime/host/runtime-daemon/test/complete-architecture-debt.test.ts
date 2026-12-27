@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { architectureDebtReportIssues, stableYaml } from "@archcontext/contracts";
+import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
 import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-factories";
 import { publishedSchemaIssues } from "../../../../contracts/test/published-schemas";
 import { createStartedTestDaemon, tempRepo, removeTempRepo } from "./runtime-test-fixtures";
@@ -172,6 +174,29 @@ test("state machine debt: complete reports rules, and anchors go stale until the
       expect(stale(["src/rules.ts"])).toEqual([["anchor-missing-path", ["src/job.ts"], "finish", "Store.finish"]]);
     } finally { /* no lock holder needed */ }
   } finally { await daemon.stop(); Bun.gc(true); removeTempRepo(root); }
+}, 120_000);
+
+test("state machine debt: a linked worktree without a sync of its own reports an edited callee as index-stale", () => {
+  const root = tempRepo();
+  const linked = `${root}-linked`;
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: root, stdio: "pipe" });
+  const symbolAnchor = () => (runStateMachineCheckCommand(linked).data as any).machines[0].anchors[1];
+  try {
+    initializeArchContextModel(root, "Debt"); ownedModel(root);
+    write(root, "src/job.ts", JOB);
+    write(root, "src/rules.ts", RULES);
+    write(root, ".archcontext/model/state-machines/job.yaml", jobMachine());
+    git("add", "."); git("commit", "-q", "-m", "init");
+    indexCodeFactsFixture(root);
+    git("worktree", "add", "-q", "-b", "side", linked);
+
+    // The shared store holds the current content of every file, so the linked worktree is measured.
+    expect(symbolAnchor()).toMatchObject({ status: "anchor-unconfirmed" });
+
+    write(linked, "src/rules.ts", RULES.replace("value * 2", "value * 4"));
+    expect(readArchitectureDebt(linked, { changedPaths: ["src/rules.ts"] }).coverageReasonCodes).toContain("state-machines:index-stale");
+    expect(symbolAnchor()).toMatchObject({ status: "unchecked", reason: "index-stale" });
+  } finally { Bun.gc(true); removeTempRepo(linked); removeTempRepo(root); }
 }, 120_000);
 
 test("invalid models keep the schema gate and never publish a fabricated clean debt report", async () => {

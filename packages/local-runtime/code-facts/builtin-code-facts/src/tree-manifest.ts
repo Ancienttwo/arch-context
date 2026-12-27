@@ -38,6 +38,7 @@ import {
   type GitBlobDecodeLimits,
   type GitBlobRequest
 } from "../../../storage/git-adapter/src/index";
+import { canonicalPath } from "../../../storage/runtime-state-paths/src/index";
 
 export const ARCHCONTEXT_CODE_FACTS_PROVIDER_ENV = "ARCHCONTEXT_CODE_FACTS_PROVIDER";
 
@@ -345,10 +346,11 @@ function readBoundedDiskFile(absPath: string, size: number): Buffer {
 
 /**
  * Engine-meta key of the manifest the last worktree sync of `root` indexed. The store is shared by
- * every linked worktree of a repository, so each worktree keeps its own row.
+ * every linked worktree of a repository, so each worktree keeps its own row. The store path is
+ * canonical, so the key is too: every spelling of a root must find the row that its sync wrote.
  */
 export function lastSyncedManifestKey(root: string): string {
-  return `last_synced_manifest:${createHash("sha256").update(resolve(root)).digest("hex")}`;
+  return `last_synced_manifest:${createHash("sha256").update(canonicalPath(root)).digest("hex")}`;
 }
 
 /**
