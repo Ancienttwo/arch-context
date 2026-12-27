@@ -393,9 +393,9 @@ describe("@archcontext/core/architecture-domain", () => {
   });
 
   describe("validateAdrAppliesTo", () => {
-    const node = (id: string) => ({
+    const node = (id: string, status = "active") => ({
       path: `.archcontext/model/nodes/${id}.yaml`,
-      body: `schemaVersion: "archcontext.node/v2"\nid: "${id}"\nkind: "module"\nname: "N"\nstatus: "active"\nsummary: "S"\n`
+      body: `schemaVersion: "archcontext.node/v2"\nid: "${id}"\nkind: "module"\nname: "N"\nstatus: "${status}"\nsummary: "S"\n`
     });
     const adr = (path: string, appliesTo: string[] | string) => ({
       path,
@@ -440,6 +440,15 @@ describe("@archcontext/core/architecture-domain", () => {
         adr("docs/adr/ADR-0001-example.md", ["module.api", "package.bogus"]),
         adr("docs/adr/ADR-0002-other.md", ["module.gone"])
       ])).toEqual({ errors: unknown, referenceErrors: unknown });
+    });
+
+    test("rejects appliesTo references to removed nodes as reference errors", () => {
+      const removed = ["docs/adr/ADR-0001-example.md: ADR appliesTo references removed node module.retired"];
+      expect(validateAdrAppliesTo([
+        node("module.api"),
+        node("module.retired", "removed"),
+        adr("docs/adr/ADR-0001-example.md", ["module.api", "module.retired"])
+      ])).toEqual({ errors: removed, referenceErrors: removed });
     });
 
     test("reports unterminated ADR frontmatter instead of skipping its appliesTo", () => {

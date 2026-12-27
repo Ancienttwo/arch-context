@@ -1,4 +1,5 @@
-import { rmSync, tempRepo, removeTempRepo, createStartedTestDaemon } from "./runtime-test-fixtures";
+import { createInitializedGitRepo, rmSync, tempRepo, removeTempRepo, createStartedTestDaemon } from "./runtime-test-fixtures";
+import { execFileSync } from "node:child_process";
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -277,6 +278,59 @@ summary: Add an Explorer module
       await daemon.stopExplorer();
     } finally {
       clearTimeout(expiryTimer);
+      await daemon?.stop();
+      removeTempRepo(root);
+    }
+  });
+
+  test("Explorer reports zero DRIFT on a clean committed HEAD and flags only uncommitted changes", async () => {
+    const root = createInitializedGitRepo();
+    let daemon: ArchctxDaemon | undefined;
+    try {
+      daemon = await createStartedTestDaemon();
+      const started = await daemon.startExplorer(root, { port: 0, tokenTtlSeconds: 60 });
+      expect(started.ok).toBe(true);
+      const { url, token } = started.data as { url: string; token: string };
+      const headers = { Authorization: `Bearer ${token}` };
+      const readProjection = async () => {
+        const response = await fetch(`${url}projection/v2?maxNodes=20&maxRelations=20`, { headers });
+        expect(response.status).toBe(200);
+        return (await response.json() as { data: ExplorerProjectionV2 }).data;
+      };
+
+      const clean = await readProjection();
+      expect(clean.occurrences.length).toBeGreaterThan(0);
+      expect(clean.occurrences.filter((item) => item.verificationStatus === "DRIFT")).toEqual([]);
+
+      const entityId = "module.uncommitted-only";
+      writeFileSync(
+        join(root, ".archcontext", "model", "nodes", `${entityId}.yaml`),
+        `schemaVersion: archcontext.node/v2\nid: ${entityId}\nkind: module\nname: Uncommitted\nstatus: active\nsummary: Uncommitted node\n`,
+        "utf8"
+      );
+      const dirty = await readProjection();
+      const driftIds = dirty.occurrences
+        .filter((item) => item.verificationStatus === "DRIFT")
+        .flatMap((item) => item.provenance.declaredEntityIds);
+      expect(driftIds).toEqual([entityId]);
+
+      // Removing a committed node must not flag an unchanged committed node that shifts into a capped page.
+      rmSync(join(root, ".archcontext", "model", "nodes", `${entityId}.yaml`));
+      for (const name of ["module.a", "module.b", "module.c"]) {
+        writeFileSync(
+          join(root, ".archcontext", "model", "nodes", `${name}.yaml`),
+          `schemaVersion: archcontext.node/v2\nid: ${name}\nkind: module\nname: ${name}\nstatus: active\nsummary: Committed\n`,
+          "utf8"
+        );
+      }
+      execFileSync("git", ["add", "."], { cwd: root });
+      execFileSync("git", ["-c", "user.name=ArchContext Test", "-c", "user.email=archcontext@example.test", "commit", "-m", "add three modules"], { cwd: root });
+      rmSync(join(root, ".archcontext", "model", "nodes", "module.a.yaml"));
+      const cappedRes = await fetch(`${url}projection/v2?maxNodes=2&maxRelations=20`, { headers });
+      expect(cappedRes.status).toBe(200);
+      const capped = (await cappedRes.json() as { data: ExplorerProjectionV2 }).data;
+      expect(capped.occurrences.filter((item) => item.verificationStatus === "DRIFT")).toEqual([]);
+    } finally {
       await daemon?.stop();
       removeTempRepo(root);
     }

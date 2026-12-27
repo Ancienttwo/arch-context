@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import type { ProjectionSliceEntrypointV1 } from "@archcontext/contracts";
-import { nativeNodeSource, type NativeModel, type NativeNode, type NativeRelation } from "@archcontext/core/architecture-domain";
+import { nativeNodeSource, nodeSubtreeIds, type NativeModel, type NativeNode, type NativeRelation } from "@archcontext/core/architecture-domain";
 import type { SemanticCapabilityDiagramCompilation } from "./semantic-diagrams";
 import type { ArchitectureCapabilityScaleV1, ArchitectureDecisionRecord } from "./docs-types";
 import { scaleMagnitudeBucketLabel } from "./footprints";
@@ -141,4 +141,26 @@ export function renderDecisionIndex(decisions: ArchitectureDecisionRecord[], ind
       : decisions.map((decision) => `- [${decision.title}](${posix.relative(posix.dirname(indexPath), decision.path)})${decision.status ? ` — ${decision.status}` : ""}`))
   ];
   return `${lines.join("\n")}\n`;
+}
+
+/** §1.6 for a capability or entity summary: ADRs applying to this node or any descendant. */
+export function renderEntityDecisionsSection(
+  node: NativeNode,
+  allNodes: readonly NativeNode[],
+  decisions: readonly ArchitectureDecisionRecord[],
+  targetPath: string
+): string[] {
+  const subtreeIds = nodeSubtreeIds(allNodes, node.id);
+  const matching = decisions
+    .filter((decision) => (decision.appliesTo ?? []).some((id) => subtreeIds.has(id)))
+    .sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
+  if (matching.length === 0) return [];
+  return [
+    "",
+    "### 1.6 架構決策 (ADR)",
+    "",
+    ...matching.map((decision) =>
+      `- [${decision.title}](${posix.relative(posix.dirname(targetPath), decision.path)}) (\`${decision.id}\`)${decision.status ? ` — ${decision.status}` : ""}`
+    )
+  ];
 }

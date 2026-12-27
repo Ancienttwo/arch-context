@@ -25,6 +25,7 @@ export interface ArchitectureDecisionRecord {
   title: string;
   path: string;
   status?: string;
+  appliesTo?: string[];
 }
 
 export interface ArchitectureDocumentationExistingFile {
