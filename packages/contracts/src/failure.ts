@@ -8,7 +8,7 @@ import { PROJECTION_RECOVERY_DETAILS_LIMIT_BYTES, projectionRecoveryDetailsSnaps
 import { ERROR_CATALOG, canonicalize, isRepoRelativePosixPath, type ArchContextErrorCode, type Json, type Severity } from "./schema";
 
 /** Only selected entrypoints support transport failures; the legacy AC-only envelope is unchanged. */
-export type FailureCode = ArchContextErrorCode | "RPC_TIMEOUT" | "RPC_ABORTED";
+export type FailureCode = ArchContextErrorCode | "RPC_TIMEOUT";
 export const FAILURE_STAGES = Object.freeze(["debt", "complete", "practice-checkpoint", "cli", "mcp", "hook-checkpoint", "failure-metadata", "public-operation", "native-export", "docs-anchors", "flows-check", "state-machines-check"] as const);
 export type FailureStage = typeof FAILURE_STAGES[number];
 /** The `issues` fact of `state-machine-model-invalid` holds at most this many issues, each of at most this many UTF-8 bytes. */
@@ -61,7 +61,6 @@ const policies: Record<string, Policy> = {
   "index-missing": { code: "AC_CODE_FACTS_UNAVAILABLE", message: "Required code facts have no available index. Run archctx sync or archctx index seed to populate the builtin code facts store." },
   "index-open-failed": { code: "AC_CODE_FACTS_UNAVAILABLE", message: "The code facts index exists but could not be opened and read read-only. Run archctx doctor --json.", action: "inspect-diagnostics", retryable: false },
   "code-facts-not-ready": { code: "AC_CODE_FACTS_NOT_READY", message: "Repository code facts are not ready. Run archctx doctor --json and follow the reported action.", facts: { issues: "codeFactsIssues" } },
-  "checkpoint-input-invalid": { code: "AC_SCHEMA_INVALID", message: "Checkpoint arguments violate the declared input schema.", fields: ["issueCount"], action: "correct-command-arguments" },
   "cli-input-invalid": { code: "AC_SCHEMA_INVALID", message: "Command arguments violate the declared input contract.", action: "correct-command-arguments" },
   "constraint-model-invalid": { code: "AC_SCHEMA_INVALID", message: "Dependency constraint declarations are invalid.", facts: { issueCount: "uint" }, action: "repair-constraint-declarations" },
   "state-machine-model-invalid": { code: "AC_SCHEMA_INVALID", message: "State machine declarations are invalid. Run archctx validate --json for the full list of issues.", facts: { issues: "stateMachineIssues", issueCount: "uint", omittedCount: "uint" }, action: "repair-state-machine-declarations" },
@@ -70,7 +69,6 @@ const policies: Record<string, Policy> = {
   "egress-policy-denied": { code: "AC_POLICY_VIOLATION", message: "Local policy refused this operation." },
   "runtime-version-unsupported": { code: "AC_RUNTIME_VERSION_UNSUPPORTED", message: "The connected runtime version is unsupported." },
   "rpc-timeout": { code: "RPC_TIMEOUT", message: "The runtime RPC deadline elapsed without a response; a mutation outcome is unknown.", fields: ["method", "timeoutMs", "elapsedMs", "mutationOutcome"], action: "reconcile-before-retry" },
-  "rpc-aborted": { code: "RPC_ABORTED", message: "The runtime RPC caller aborted without a response; a mutation outcome is unknown.", fields: ["method", "timeoutMs", "elapsedMs", "mutationOutcome"], action: "reconcile-before-retry" },
   "failure-unclassified": { code: "AC_UNCLASSIFIED_FAILURE", message: "The operation failed without a classified cause. Run archctx doctor --json before retrying.", action: "inspect-diagnostics", fields: ["errorClass"] },
 };
 // C1 policies are selected at explicit producer branches, never from diagnostic text.
@@ -78,7 +76,6 @@ Object.assign(policies, {
   "init-would-overwrite-existing-model": {"code": "AC_PRECONDITION_FAILED", "message": "init-would-overwrite-existing-model: an existing architecture model must not be overwritten.", "facts": {}},
   "waiver-list-unreadable": {"code": "AC_SCHEMA_INVALID", "message": "Practice waiver list or owner registry could not be read.", "facts": {}},
 
-  "rpc-version-mismatch": {code:"AC_RUNTIME_VERSION_UNSUPPORTED", message:"Runtime RPC version mismatch; run archctx daemon stop, then rerun the command to start the installed version.",action:"upgrade-archctx-runtime",facts:{expected:"rpcVersion",received:"rpcVersion",action:"upgradeAction",upgradeCommand:"upgradeCommand"}},
   "projection-inputs-changed-during-run": {"code": "AC_PRECONDITION_FAILED", "message": "architecture-docs-projection-inputs-changed-during-run", "facts": {"field": "projectionInputField"}},
 
   "daemon-stop-timeout": {code:"AC_RUNTIME_UNAVAILABLE",message:"A process still held the daemon lock of this state root at the stop deadline. archctxd may still be draining in-flight requests; run archctx daemon stop again.",retryable:true,facts:{pid:"optional:uint"}},
@@ -174,8 +171,6 @@ Object.assign(policies, {
   "refactor-recommendation-missing": {"code": "AC_SCHEMA_INVALID","message": "Refactor recommendation missing.","facts": {"recommendationId": "id"}},
   "refactor-verify-snapshot-changed": {"code": "AC_REFACTOR_STALE","message": "Refactor verify snapshot changed.","facts": {"recommendationId": "id","changedFields": "changedFields"}},
   "refactor-decision-approval-required": {"code": "AC_USER_CONFIRMATION_REQUIRED","message": "Refactor decision approval required.","facts": {"recommendationId": "id"}},
-  "jobs-input-invalid": {"code": "AC_SCHEMA_INVALID","message": "Jobs input invalid.","facts": {"field":"optional:jobsField"}},
-  "audit-confirmation-required": {"code": "AC_USER_CONFIRMATION_REQUIRED","message": "Review the public repository target, then use archctx audit approve with --confirm-public-repo and the complete confirmationToken.","facts": {"runId": "id", "confirmationToken": "publicConfirmationToken"}},
   "recommendation-not-found": {"code": "AC_REFACTOR_STALE","message": "Recommendation not found.","facts": {"recommendationId": "id","searched": "searched"}},
   "git-decision-subject-not-observed": {"code": "AC_REFACTOR_STALE","message": "Git decision subject not observed.","facts": {"recommendationId": "id"}},
   "scan-candidate-not-recorded": {"code": "AC_REFACTOR_STALE","message": "Scan candidate not recorded.","facts": {"recommendationId": "id"}},
@@ -270,7 +265,6 @@ function fact(key: string, value: unknown): Json | undefined {
     }
     return checks;
   }
-  if (key === "issueCount") return finiteNonnegative(value) && Number.isSafeInteger(value) ? value : undefined;
   if (key === "method") return typeof value === "string" && ["health", "practiceCheckpoint", "completeTask"].includes(value) ? value : undefined;
   if (key === "timeoutMs" || key === "elapsedMs") return finiteNonnegative(value) ? value : undefined;
   if (key === "mutationOutcome") return value === "unknown" ? value : undefined;
@@ -311,8 +305,6 @@ function dataRecord(value: unknown): Record<string, PropertyDescriptor> {
 }
 const localEnums: Readonly<Record<string, readonly string[]>> = {
   projectionInputField: ["headSha","worktreeDigest","sourceFiles"],
-  upgradeAction: ["upgrade-archctx-runtime"],
-  upgradeCommand: ["archctx daemon stop"],
   ownershipAction: ["remove-whole-file-outputs-and-reapply"],
   historyReadReason: ARCHITECTURE_HISTORY_READ_REASONS,
   projectionManifestPath: [ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH],
@@ -322,7 +314,6 @@ const localEnums: Readonly<Record<string, readonly string[]>> = {
   depsField: ["from", "into", "importNodeLimit", "edgeLimit"],
   depsIssue: ["unknown-node", "invalid-limit", "missing-value"],
   snapshotField: ["repositoryId", "workspaceId", "headSha", "worktreeDigest"],
-  jobsField: ["workerId"],
   observedDomain: ["observed"],
   inputAvailability: ["unavailable"],
   unclassifiedCause: ["unclassified"],
@@ -371,7 +362,6 @@ function localFactValue(rule: string, value: unknown): Json {
     });
   }
   if (rule === "commandSuggestion" && (value === null || (typeof value === "string" && bytes(value) <= 1024 && /^archctx (recommendations |refactor verify )[^\r\n]*$/.test(value)))) return value;
-  if (rule === "publicConfirmationToken" && typeof value === "string" && bytes(value) <= 1024 && /^public:github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+:[a-f0-9]{40}:[A-Za-z0-9_.:-]+$/.test(value)) return value;
   if (rule === "modelValidationDiagnostics") {
     if (!Array.isArray(value)) throw new Error("Invalid model diagnostics budget");
     const length = Object.getOwnPropertyDescriptor(value, "length")?.value;
@@ -426,7 +416,6 @@ function localFactValue(rule: string, value: unknown): Json {
       return field.value;
     });
   }
-  if (rule === "rpcVersion" && typeof value === "string" && bytes(value) <= 256 && (value === "unknown" || /^archcontext\.runtime-rpc\/v[0-9]+$/.test(value))) return value;
   if (typeof value === "string" && bytes(value) <= 256) {
     if (rule === "id" && value.length > 0) return value;
     if (rule === "sha256" && /^sha256:[a-f0-9]{64}$/.test(value)) return value;
@@ -677,7 +666,7 @@ function isLocalPath(value: unknown): value is string {
 }
 
 function hasExtendedFacts(policy: Policy): boolean {
-  return Object.values(policy.facts ?? {}).some(rule => ["publicConfirmationToken", "commandSuggestion", "diagnosticCommands", "localPath", "localPaths"].includes(rule.replace(/^optional:/, "")));
+  return Object.values(policy.facts ?? {}).some(rule => ["commandSuggestion", "diagnosticCommands", "localPath", "localPaths"].includes(rule.replace(/^optional:/, "")));
 }
 
 export function knownFailure<C extends FailureCode>(code: C, reasonCode: string, details: unknown = {}, attributes: Attributes = {}): StrictFailure<C> {
@@ -691,14 +680,14 @@ export function knownFailure<C extends FailureCode>(code: C, reasonCode: string,
     || (suppliedRetryable !== undefined && typeof suppliedRetryable !== "boolean")) throw new Error("Invalid failure attribute types");
   const policy = Object.hasOwn(FAILURE_POLICIES, reasonCode) ? FAILURE_POLICIES[reasonCode] : undefined;
   if (!policy || policy.code !== code) throw new Error("Failure code/reason pair is not registered");
-  const catalog = code === "RPC_TIMEOUT" || code === "RPC_ABORTED"
+  const catalog = code === "RPC_TIMEOUT"
     ? { severity: "error" as const, retryable: false, action: "reconcile-before-retry" }
     : catalogDefaults[code as ArchContextErrorCode];
   const action = (suppliedAction as string | undefined) ?? policy.action ?? catalog.action;
   const severity = (suppliedSeverity as Severity | undefined) ?? catalog.severity;
   const retryable = (suppliedRetryable as boolean | undefined) ?? policy.retryable ?? catalog.retryable;
   if (!actions.has(action) || !["notice", "warning", "error", "critical"].includes(severity) || typeof retryable !== "boolean") throw new Error("Invalid failure attributes");
-  if ((code === "RPC_TIMEOUT" || code === "RPC_ABORTED") && retryable) throw new Error("Transport failures cannot request automatic retry");
+  if (code === "RPC_TIMEOUT" && retryable) throw new Error("Transport failures cannot request automatic retry");
   if (code === "AC_UNCLASSIFIED_FAILURE" && (action !== "inspect-diagnostics" || severity !== "error" || retryable)) throw new Error("Unclassified failure attributes are fixed");
   if (policy.recovery) {
     if (action !== catalog.action || severity !== catalog.severity || retryable !== catalog.retryable) throw new Error("Committed recovery attributes are fixed");

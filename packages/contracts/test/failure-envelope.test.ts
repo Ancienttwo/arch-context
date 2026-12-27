@@ -10,16 +10,15 @@ test("every registered failure reason has the strict four fields and bounded UTF
       stage: "debt", checks: ["ownership", "anchors"], issueCount: 2, method: "completeTask", timeoutMs: 5, elapsedMs: 6, mutationOutcome: "unknown",
       issues: [{ code: "version-mismatch", message: "Code facts store engine version mismatch" }],
       diagnostics: [{ path: "docs/adr/ADR-0001-x.md", code: "schema-version-missing" }], omittedIssueCount: 1,
-      runId: "audit_run.fixture", recommendationId: "recommendation."+"a".repeat(16), currentRecommendationId: "recommendation."+"b".repeat(16), currentRecorded: true,
+      recommendationId: "recommendation."+"a".repeat(16), currentRecommendationId: "recommendation."+"b".repeat(16), currentRecorded: true,
       searched: "recorded", decisionStatus: "accepted", disposition: "resolved", changedFields: ["headSha", "worktreeDigest"],
       evidenceDigest: "sha256:"+"a".repeat(64), assessmentDigest: "sha256:"+"b".repeat(64), expectedHeadSha: "a".repeat(40), actualHeadSha: "b".repeat(40),
       expectedBaseSha: "a".repeat(40), actualBaseSha: "b".repeat(40),
-      expectedWorktreeDigest: "sha256:"+"c".repeat(64), actualWorktreeDigest: "sha256:"+"d".repeat(64), expectedNamespace: "product.fixture", actualNamespace: "product.next", measuredBytes: 10, limitBytes: 9, kind: "timeout", confirmationToken: "public:github.com/acme/widgets:"+"a".repeat(40)+":audit_run.fixture", recordCommand: null, verifyCommand: null, observation: "before-resolve-append", field: reason === "projection-snapshot-mismatch" ? "worktreeDigest" : reason === "jobs-input-invalid" ? "workerId" : "into", issue: "unknown-node", inputDomain: "observed", availability: "unavailable", cause: "unclassified"
+      expectedWorktreeDigest: "sha256:"+"c".repeat(64), actualWorktreeDigest: "sha256:"+"d".repeat(64), expectedNamespace: "product.fixture", actualNamespace: "product.next", measuredBytes: 10, limitBytes: 9, kind: "timeout", recordCommand: null, verifyCommand: null, observation: "before-resolve-append", field: reason === "projection-snapshot-mismatch" ? "worktreeDigest" : "into", issue: "unknown-node", inputDomain: "observed", availability: "unavailable", cause: "unclassified"
     };
     Object.assign(facts, {path:"src/file.ts",profileId:"cloudflare-serverless-low-cost",validProfiles:["cloudflare-serverless-low-cost","vercel-edge-stateless","local-first-desktop","monolith-sqlite-simple"],capabilityId:"capability.fixture",changeSetId:"changeset.fixture",manualRecoveryRequired:true,expectedModelDigest:"sha256:"+"a".repeat(64),actualModelDigest:"sha256:"+"b".repeat(64),expectedPlanDigest:"sha256:"+"a".repeat(64),actualPlanDigest:"sha256:"+"b".repeat(64),lookupKey:"sha256:"+"a".repeat(64),applyId:"sha256:"+"b".repeat(64),driftCount:1,rejectedCount:1,digestStable:false,pathCount:1,paths:["docs/file.md"],action:"remove-whole-file-outputs-and-reapply",commands:["archctx docs apply --approved"],omittedPathCount:0,omittedCommandCount:0,manifestPath:"docs/architecture/.projection-manifest.json",foundSchemaVersion:"archcontext.architecture-docs-projection-manifest/v1",supportedSchemaVersion:"archcontext.architecture-docs-projection-manifest/v3",upgradeCommand:"archctx docs apply --approved --profile <default|repo-harness/v1>",migrationGuide:"docs/runbooks/architecture-documentation-projections.md",subpath:"./sub",historyReadReason:"history-file-mismatch",lockPath:"/state/repositories/r/workspaces/w/local-cache-v2.sqlite.writer.lockdb",pid:4242,leftovers:["/state/daemon/archctxd.json"],leftoverCount:1});
     if(reason==="projection-inputs-changed-during-run") facts.field="sourceFiles";
     if(reason==="state-machine-model-invalid") Object.assign(facts,{issues:[".archcontext/model/state-machines/order.yaml: regions[0].initial: state-machine-initial-unknown"],omittedCount:0});
-    if(reason==="rpc-version-mismatch") Object.assign(facts,{expected:"archcontext.runtime-rpc/v2",received:"archcontext.runtime-rpc/v1",action:"upgrade-archctx-runtime",upgradeCommand:"archctx daemon stop"});
     const details = policy.recovery ? {requestId: "request.fixture", lookupKey: "sha256:"+"a".repeat(64), applyId: "sha256:"+"b".repeat(64), ...(reason === "projection-apply-committed-manual-only" ? {manualRecoveryRequired: true, readbackUnavailable: "details-budget-exceeded"} : {})} : policy.native ? {} : policy.facts ? Object.fromEntries(Object.keys(policy.facts).map(key => [key, facts[key]])) : {stage: "debt"};
     const failure = knownFailure(policy.code, reason, details);
     expect(failureIssues(failure)).toEqual([]);
@@ -80,7 +79,7 @@ test("closed allowlists omit ordinary scalar facts without reading getters", () 
   expect(size(result.details)).toBeLessThanOrEqual(8192);
   expect(failureIssues(result)).toEqual([]);
   expect(JSON.stringify(result)).not.toContain(privateText);
-  expect(knownFailure("AC_SCHEMA_INVALID", "checkpoint-input-invalid", { issueCount: Infinity }).details).toEqual({ omittedCount: 1 });
+  expect(knownFailure("RPC_TIMEOUT", "rpc-timeout", { timeoutMs: Infinity }).details).toEqual({ omittedCount: 1 });
 });
 
 test("critical recovery bindings are refused, never silently omitted or truncated", () => {
@@ -96,15 +95,13 @@ test("strict validation rejects missing fields, extra raw facts, byte overruns a
   for (const invalid of [missing, { ...failure, details: { body: privateText } }, { ...failure, message: "界".repeat(400) }, { ...failure, details: cycle }, { ...failure, details: { checks: Array(33).fill("ownership") } }]) expect(failureIssues(invalid).length).toBeGreaterThan(0);
 });
 
-test("success values are untouched and selected transport codes have no auto-retry", () => {
+test("success values are untouched and a transport timeout has no auto-retry", () => {
   const result = { ok: true, data: { result: "fail_action_required", actionsRequired: ["repair"] } };
   expect(normalizeFailureResult(result, "complete")).toBe(result);
-  for (const code of ["RPC_TIMEOUT", "RPC_ABORTED"] as const) {
-    const failure = knownFailure(code, code === "RPC_TIMEOUT" ? "rpc-timeout" : "rpc-aborted", { method: "completeTask", timeoutMs: 5, elapsedMs: 6, mutationOutcome: "unknown" });
-    expect(failure.code).toBe(code);
-    expect(failure.retryable).toBe(false);
-    expect(failureIssues(failure)).toEqual([]);
-  }
+  const failure = knownFailure("RPC_TIMEOUT", "rpc-timeout", { method: "completeTask", timeoutMs: 5, elapsedMs: 6, mutationOutcome: "unknown" });
+  expect(failure.code).toBe("RPC_TIMEOUT");
+  expect(failure.retryable).toBe(false);
+  expect(failureIssues(failure)).toEqual([]);
 });
 
 test("array facts use validated own data values without caller getters, methods or iterators", () => {
