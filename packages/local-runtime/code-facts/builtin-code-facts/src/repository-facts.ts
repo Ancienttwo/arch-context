@@ -165,6 +165,36 @@ export interface BuiltinRepositoryCodeFactsOptions {
   tier?: "compatibility" | "freshness";
 }
 
+type RepositoryReadiness = { facts: RepositoryCodeFactsV2; retryable: boolean };
+
+function missingIndex(): RepositoryReadiness {
+  return {
+    facts: {
+      schemaVersion: REPOSITORY_CODE_FACTS_SCHEMA,
+      provider: ARCHCONTEXT_CODE_FACTS_PROVIDER,
+      state: "index-missing",
+      indexPresent: false,
+      codeFactsVersion: ARCHCONTEXT_CODE_FACTS_VERSION,
+      issues: []
+    },
+    retryable: false
+  };
+}
+
+function unavailableIndex(): RepositoryReadiness {
+  return {
+    facts: {
+      schemaVersion: REPOSITORY_CODE_FACTS_SCHEMA,
+      provider: ARCHCONTEXT_CODE_FACTS_PROVIDER,
+      state: "unavailable",
+      codeFactsVersion: ARCHCONTEXT_CODE_FACTS_VERSION,
+      reasonCode: "index-open-failed",
+      message: BUILTIN_OPEN_FAILED_MESSAGE
+    },
+    retryable: false
+  };
+}
+
 /**
  * Inspects the built-in `code-facts.sqlite` store strictly read-only without creating any directory,
  * database, or worktree file (`ADR-0059` §2–§4).
@@ -172,86 +202,29 @@ export interface BuiltinRepositoryCodeFactsOptions {
 export function inspectBuiltinRepositoryCodeFactsReadiness(
   root: string,
   options: BuiltinRepositoryCodeFactsOptions = {}
-): { facts: RepositoryCodeFactsV2; retryable: boolean } {
+): RepositoryReadiness {
   const tier = options.tier ?? "freshness";
   let repositoryRoot: string;
   try {
     repositoryRoot = findRepositoryRoot(root);
   } catch {
-    return {
-      facts: {
-        schemaVersion: REPOSITORY_CODE_FACTS_SCHEMA,
-        provider: ARCHCONTEXT_CODE_FACTS_PROVIDER,
-        state: "index-missing",
-        indexPresent: false,
-        codeFactsVersion: ARCHCONTEXT_CODE_FACTS_VERSION,
-        issues: []
-      },
-      retryable: false
-    };
+    return missingIndex();
   }
 
   let dbPath: string;
   try {
     dbPath = options.databasePath ?? defaultCodeFactsStorePath(repositoryRoot);
   } catch {
-    return {
-      facts: {
-        schemaVersion: REPOSITORY_CODE_FACTS_SCHEMA,
-        provider: ARCHCONTEXT_CODE_FACTS_PROVIDER,
-        state: "unavailable",
-        codeFactsVersion: ARCHCONTEXT_CODE_FACTS_VERSION,
-        reasonCode: "index-open-failed",
-        message: BUILTIN_OPEN_FAILED_MESSAGE
-      },
-      retryable: false
-    };
+    return unavailableIndex();
   }
 
-  if (!pathExistsNoFollow(dbPath)) {
-    return {
-      facts: {
-        schemaVersion: REPOSITORY_CODE_FACTS_SCHEMA,
-        provider: ARCHCONTEXT_CODE_FACTS_PROVIDER,
-        state: "index-missing",
-        indexPresent: false,
-        codeFactsVersion: ARCHCONTEXT_CODE_FACTS_VERSION,
-        issues: []
-      },
-      retryable: false
-    };
-  }
-
-  if (!isRegularFileNoFollow(dbPath)) {
-    return {
-      facts: {
-        schemaVersion: REPOSITORY_CODE_FACTS_SCHEMA,
-        provider: ARCHCONTEXT_CODE_FACTS_PROVIDER,
-        state: "unavailable",
-        codeFactsVersion: ARCHCONTEXT_CODE_FACTS_VERSION,
-        reasonCode: "index-open-failed",
-        message: BUILTIN_OPEN_FAILED_MESSAGE
-      },
-      retryable: false
-    };
-  }
+  if (!pathExistsNoFollow(dbPath)) return missingIndex();
+  if (!isRegularFileNoFollow(dbPath)) return unavailableIndex();
 
   let store: CodeFactsBlobStore | undefined;
   try {
     store = CodeFactsBlobStore.openReadOnly(dbPath);
-    if (!store) {
-      return {
-        facts: {
-          schemaVersion: REPOSITORY_CODE_FACTS_SCHEMA,
-          provider: ARCHCONTEXT_CODE_FACTS_PROVIDER,
-          state: "index-missing",
-          indexPresent: false,
-          codeFactsVersion: ARCHCONTEXT_CODE_FACTS_VERSION,
-          issues: []
-        },
-        retryable: false
-      };
-    }
+    if (!store) return missingIndex();
 
     const builtWithVersion = store.readEngineMeta("built_with_version") ?? ARCHCONTEXT_CODE_FACTS_VERSION;
     const rawExtractor = store.readEngineMeta("extractor_version");
@@ -321,17 +294,7 @@ export function inspectBuiltinRepositoryCodeFactsReadiness(
       retryable: compatIssues.length === 0
     };
   } catch {
-    return {
-      facts: {
-        schemaVersion: REPOSITORY_CODE_FACTS_SCHEMA,
-        provider: ARCHCONTEXT_CODE_FACTS_PROVIDER,
-        state: "unavailable",
-        codeFactsVersion: ARCHCONTEXT_CODE_FACTS_VERSION,
-        reasonCode: "index-open-failed",
-        message: BUILTIN_OPEN_FAILED_MESSAGE
-      },
-      retryable: false
-    };
+    return unavailableIndex();
   } finally {
     try { store?.close(); } catch { /* Ignore close errors on diagnostic path. */ }
   }

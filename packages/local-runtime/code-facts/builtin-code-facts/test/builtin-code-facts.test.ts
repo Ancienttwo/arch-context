@@ -16,7 +16,7 @@ import {
   loadBuiltinCapabilityProjectionInputs,
   openBuiltinSymbolReader,
   preloadCodeFactsGrammars,
-  readBuiltinRefImpactFacts,
+  readBuiltinRefImpactFactsSync,
   readBuiltinRepositoryStructuralFacts,
   retiredCodeFactsProviderWarnings,
   syncBuiltinTreeFacts,
@@ -348,6 +348,8 @@ describe("ADR-0059 Slice S3 builtin code-facts overlay, L2 graph & CodeFactsPort
         ].join("\n")
       );
       const c1 = commitFixture(fixture.root, "c1 selector base");
+      // Index c1 only, so the base side reads cached blobs and the changed head blob is read from Git.
+      await syncBuiltinTreeFacts(fixture.root);
 
       // Commit c2 modifies `finish` body inside src/done.ts
       writeFixtureFile(
@@ -372,9 +374,7 @@ describe("ADR-0059 Slice S3 builtin code-facts overlay, L2 graph & CodeFactsPort
       const baseExport = exportNativeContext(fixture.root, { source: "ref", ref: c1 });
       const headExport = exportNativeContext(fixture.root, { source: "ref", ref: c2 });
 
-      const directFacts = await readBuiltinRefImpactFacts(fixture.root, baseExport, headExport, {
-        persistToStore: true
-      });
+      const directFacts = readBuiltinRefImpactFactsSync(fixture.root, baseExport, headExport);
       expect(directFacts.baseFacts?.selectors).toEqual([
         {
           entrypointId: "entrypoint.demo.worker",

@@ -22,9 +22,7 @@ export {
 } from "./module-resolver";
 export {
   preloadCodeFactsGrammars,
-  readBuiltinRefImpactFacts,
-  readBuiltinRefImpactFactsSync,
-  type ReadBuiltinRefImpactOptions
+  readBuiltinRefImpactFactsSync
 } from "./ref-impact";
 export {
   assertBuiltinRepositoryCodeFactsReady,
