@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { FailureError, digestJson, type Json } from "@archcontext/contracts";
+import { FailureError, digestJson, type Json, type ModelValidationResult } from "@archcontext/contracts";
 import { evaluateChangeSetPaths } from "@archcontext/core/policy-engine";
 import {
   CHANGESET_BACKUP_SUFFIX,
@@ -17,7 +17,6 @@ import {
 import {
   EMPTY_PATH_SET,
   PLAN_OPERATIONS_SCHEMA,
-  assertModelValidationPassed,
   assertProjectionDeleteAllowed,
   assertProjectionGuardAllowed,
   assertProjectionGuardHolds,
@@ -29,6 +28,7 @@ import {
   entityPreimageFindings,
   isProjectionManifestDestination,
   isRefactorDecisionOnly,
+  modelValidationFailure,
   operationTargetPaths,
   pathScope,
   planManifestFieldsOperation,
@@ -118,12 +118,18 @@ export class ChangeSetEngine {
    * `render_agent_context` operation kind alone, so a `render_projection` operation carrying an
    * agent-context path is still denied even when the same draft legitimately widens elsewhere.
    */
-  preview(root: string, draft: ChangeSetDraft): { digest: string; paths: string[]; allowed: boolean; findings: string[] } {
+  preview(
+    root: string,
+    draft: ChangeSetDraft,
+    validateResult?: (changes: ReadonlyMap<string, string | null>) => ModelValidationResult
+  ): { digest: string; paths: string[]; allowed: boolean; findings: string[]; details?: FailureError["details"] } {
     const agentContextPaths = this.agentContextPathsFor(root, draft);
     const paths: string[] = [];
     const findings: string[] = [];
+    const changes = new Map<string, string | null>();
+    let manifestBody: string | undefined;
     if (draft.operations.some(operation => operation.op === "update_manifest_fields")) {
-      try { buildManifestUpdateBody(root, draft); }
+      try { manifestBody = buildManifestUpdateBody(root, draft); }
       catch (error) { findings.push(error instanceof Error ? error.message : String(error)); }
     }
     try { assertRefactorDecisionDraft(draft); }
@@ -132,12 +138,16 @@ export class ChangeSetEngine {
     catch (error) { findings.push(error instanceof Error ? error.message : String(error)); }
     for (const operation of draft.operations) {
       try {
-        if (operation.op === "update_adr_references") buildAdrReferenceBody(root, operation);
-        if (operation.op === "write_refactor_decision") refactorDecisionBody(root, operation);
+        const projection = operation.op === "render_projection" || operation.op === "render_agent_context";
+        if (!projection) {
+          const body = operationBody(root, operation, manifestBody);
+          if (operation.path) changes.set(operation.path, operation.op === "delete_entity" ? null : body);
+        }
         for (const file of operation.projectionFiles ?? []) {
           if ("delete" in file) assertProjectionDeleteAllowed(operation.op, file);
           else if ("guard" in file) assertProjectionGuardAllowed(operation.op, file);
           else if (operation.op === "render_agent_context") validateRootContractFileWrite(root, file, this.deps?.agentContextScope);
+          if (projection && !("guard" in file)) changes.set(file.path, "delete" in file ? null : file.body);
         }
       } catch (error) { findings.push(error instanceof Error ? error.message : String(error)); }
       const operationPaths = operationTargetPaths(operation);
@@ -147,7 +157,23 @@ export class ChangeSetEngine {
         ...entityPreimageFindings(root, operation)
       );
     }
-    return { digest: digestJson(draft as unknown as Json), paths, allowed: findings.length === 0, findings };
+    const digest = digestJson(draft as unknown as Json);
+    if (validateResult && findings.length === 0) {
+      if (rebuildsGeneratedProjection(draft, manifestBody)) {
+        for (const file of this.requireDeps().projection.planGeneratedProjection(root, changes)) {
+          changes.set(file.path, file.operation === "delete_entity" ? null : file.body);
+        }
+      }
+      const failure = modelValidationFailure(validateResult(changes), draft, "after");
+      if (failure) {
+        // Some callers display only findings. Use the issues that survived the public budget.
+        const issues = failure.details.issues as Array<{ invariant: string }>;
+        findings.push(...issues.map(issue => issue.invariant));
+        if (!findings.length) findings.push(failure.reasonCode);
+        return { digest, paths, allowed: false, findings, details: failure.details };
+      }
+    }
+    return { digest, paths, allowed: findings.length === 0, findings };
   }
 
   /**
@@ -176,13 +202,8 @@ export class ChangeSetEngine {
     const agentContextPaths = this.agentContextPathsFor(root, draft);
     const manifestBody = draft.operations.some(operation => operation.op === "update_manifest_fields")
       ? buildManifestUpdateBody(root, draft) : undefined;
-    // The same predicate controls the implicit rebuild below; check before any business write.
-    const explicitProjectionOnly = draft.operations.length > 0 && draft.operations.every(operation =>
-      (operation.op === "render_projection" || operation.op === "render_agent_context") &&
-      operation.projectionFiles !== undefined && operation.projectionFiles.length > 0
-    );
-    const projects = draft.operations.some(operation => operation.op === "render_projection" || operation.op === "render_agent_context")
-      || (!explicitProjectionOnly && manifestBody === undefined && !isRefactorDecisionOnly(draft.operations));
+    const rebuild = rebuildsGeneratedProjection(draft, manifestBody);
+    const projects = rebuild || draft.operations.some(operation => operation.op === "render_projection" || operation.op === "render_agent_context");
     const proposedManifests = draft.operations.flatMap(operation => operation.projectionFiles ?? [])
       .filter(file => isProjectionManifestDestination(root, file.path) && !("guard" in file)) as Array<ChangeSetProjectionFile | ChangeSetProjectionDelete>;
     for (const operation of draft.operations) {
@@ -228,19 +249,11 @@ export class ChangeSetEngine {
           continue;
         }
         if (!operation.path) throw new Error(`Change operation requires path: ${operation.op}`);
-        const body = operation.op === "update_manifest_fields" ? manifestBody!
-          : operation.op === "update_adr_references" ? buildAdrReferenceBody(root, operation)
-          : operation.op === "write_refactor_decision" ? refactorDecisionBody(root, operation)
-          : operation.body ?? "";
+        const body = operationBody(root, operation, manifestBody);
         if (writeOrDeferManifest(operation.path, operation.expectedHash, body, operation.op)) applied += 1;
         if (options.faultAfterOperations && applied >= options.faultAfterOperations) throw new Error("fault-injection");
       }
-      // Explicit projection-only drafts own their complete write set. Rebuilding
-      // unrelated generated outputs here would escape preview/receipt ownership
-      // and invalidate the caller's unchanged-input snapshot after commit.
-      // A decision-only draft writes Git-visible decision files, which are not model input: no
-      // generated projection can change, so none is planned (ADR-0046).
-      if (!explicitProjectionOnly && manifestBody === undefined && !isRefactorDecisionOnly(draft.operations)) {
+      if (rebuild) {
         for (const projection of deps.projection.planGeneratedProjection(root)) {
           if (writeOrDeferManifest(
             projection.path,
@@ -284,7 +297,8 @@ export class ChangeSetEngine {
 
   private async validateModel(root: string, draft: ChangeSetDraft, deps: ChangeSetEngineDeps, phase: "before" | "after"): Promise<void> {
     const result = await deps.modelStore.validateModel({ root, repositoryId: draft.reason.taskSessionId, headSha: draft.base.headSha });
-    assertModelValidationPassed(result, draft, phase);
+    const failure = modelValidationFailure(result, draft, phase);
+    if (failure) throw failure;
   }
 
   private requireDeps(): ChangeSetEngineDeps {
@@ -336,4 +350,21 @@ export class ChangeSetEngine {
       atomicWriteFile(absolute, tempPath!, body);
     }
   }
+}
+
+// Explicit projections own their entire write set. Manifest and refactor decision writes
+// also leave generated files alone, so their previews must retain those files as-is.
+function rebuildsGeneratedProjection(draft: ChangeSetDraft, manifestBody: string | undefined): boolean {
+  const explicitProjectionOnly = draft.operations.length > 0 && draft.operations.every(operation =>
+    (operation.op === "render_projection" || operation.op === "render_agent_context") &&
+    operation.projectionFiles !== undefined && operation.projectionFiles.length > 0
+  );
+  return !explicitProjectionOnly && manifestBody === undefined && !isRefactorDecisionOnly(draft.operations);
+}
+
+function operationBody(root: string, operation: ChangeOperation, manifestBody: string | undefined): string {
+  if (operation.op === "update_manifest_fields") return manifestBody!;
+  if (operation.op === "update_adr_references") return buildAdrReferenceBody(root, operation);
+  if (operation.op === "write_refactor_decision") return refactorDecisionBody(root, operation);
+  return operation.body ?? "";
 }

@@ -144,13 +144,17 @@ export function architectureModelIgnoreProbePaths(root: string): string[] {
   return [...new Set([...ARCHITECTURE_MODEL_COMMITTED_PATHS, ...collectArchContextFiles(root, directories)])];
 }
 
+const nativeModelEntries = [".archcontext/manifest.yaml", ".archcontext/model"];
+
 /** On-disk model inputs shared by the native refactor scan and its structural digest. */
 export function listNativeModelPaths(root: string): string[] {
-  return collectArchContextFiles(root, [".archcontext/manifest.yaml", ".archcontext/model"]);
+  return collectArchContextFiles(root, nativeModelEntries);
 }
 
-export function listModelFiles(root: string): ModelFile[] {
-  const paths = [...listNativeModelPaths(root), ...collectArchContextFiles(root, [
+/** A preview overlays complete bodies and deletions (null) on the same inputs as a disk read. */
+export function listModelFiles(root: string, changes?: ReadonlyMap<string, string | null>): ModelFile[] {
+  const paths = collectArchContextFiles(root, [
+    ...nativeModelEntries,
     ".archcontext/product.yaml",
     ".archcontext/decisions",
     ".archcontext/policies",
@@ -158,9 +162,9 @@ export function listModelFiles(root: string): ModelFile[] {
     ".archcontext/projections",
     ".archcontext/generated",
     "docs/adr"
-  ])].sort(compareModelPaths);
+  ], changes);
   return paths.map((path) => {
-    const body = readFileSync(resolve(root, path), "utf8");
+    const body = changes?.get(path) ?? readFileSync(resolve(root, path), "utf8");
     return {
       path,
       body,
@@ -179,19 +183,23 @@ function compareModelPaths(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
-function collectArchContextFiles(root: string, entries: string[]): string[] {
-  const files: string[] = [];
+function collectArchContextFiles(root: string, entries: string[], changes?: ReadonlyMap<string, string | null>): string[] {
+  const files = new Set<string>();
   for (const entry of entries) {
     const absolute = resolve(root, entry);
     if (!existsSync(absolute)) continue;
     const stat = readdirOrFile(absolute);
     if (stat === "file") {
-      files.push(entry);
+      files.add(entry);
       continue;
     }
-    for (const child of walk(entry)) files.push(child);
+    for (const child of walk(entry)) files.add(child);
   }
-  return [...new Set(files)].sort(compareModelPaths);
+  for (const [path, body] of changes ?? []) {
+    if (body === null) files.delete(path);
+    else if (entries.includes(path) || (isCollectableModelFile(path) && entries.some(entry => path.startsWith(`${entry}/`)))) files.add(path);
+  }
+  return [...files].sort(compareModelPaths);
 
   function walk(relativeDir: string): string[] {
     const out: string[] = [];
@@ -199,7 +207,7 @@ function collectArchContextFiles(root: string, entries: string[]): string[] {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const child = `${relativeDir}/${entry.name}`;
       if (entry.isDirectory()) out.push(...walk(child));
-      if (entry.isFile() && /\.(ya?ml|md)$/.test(entry.name) && isCollectableModelFile(child)) out.push(child);
+      if (entry.isFile() && isCollectableModelFile(child)) out.push(child);
     }
     return out;
   }
@@ -207,7 +215,7 @@ function collectArchContextFiles(root: string, entries: string[]): string[] {
 
 function isCollectableModelFile(path: string): boolean {
   if (path.startsWith("docs/adr/")) return /^docs\/adr\/ADR-\d{4}-.+\.md$/.test(path);
-  return true;
+  return /\.(ya?ml|md)$/.test(path);
 }
 
 function readdirOrFile(path: string): "directory" | "file" {

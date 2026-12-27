@@ -7,7 +7,7 @@ import { initializeArchContextModel } from "@archcontext/local-runtime/model-sto
 import { runCli } from "../src/main";
 import { createStartedProductionDaemon } from "@archcontext/local-runtime/runtime-daemon";
 
-test("plan rejects an invalid ADR base before approval and succeeds after its schema is repaired", async () => {
+test("plan and apply distinguish an invalid ADR base from a reference left unresolved by the draft", async () => {
   const scratch = mkdtempSync(join(tmpdir(), "archctx-base-validation-"));
   const previous = process.env.ARCHCONTEXT_STATE_DIR;
   process.env.ARCHCONTEXT_STATE_DIR = join(scratch, "state");
@@ -30,6 +30,27 @@ test("plan rejects an invalid ADR base before approval and succeeds after its sc
       details: { issueCount: 1, diagnostics: [{ path: "docs/adr/ADR-0001-x.md", code: "schema-version-missing" }], omittedIssueCount: 0 }
     } });
     expect(existsSync(join(root, path))).toBe(false);
+
+    const processPath = ".archcontext/model/nodes/process.x.yaml";
+    const processBody = "schemaVersion: archcontext.node/v2\nid: process.x\nkind: process\nname: X\nstatus: active\nsummary: Fixture\n";
+    for (const count of [1, 40]) {
+      const ids = Array.from({ length: count }, (_, i) => i ? `capability.unknown${i}` : "capability.unknown");
+      writeFileSync(adr, `---\nschemaVersion: archcontext.adr/v1\nid: adr.0001.x\ntitle: Example\nappliesTo: [${ids.join(", ")}]\n---\n# Example\n`);
+      const plan = await runCli("plan", ["--id", "changeset.unrelated", "--path", processPath, "--body", processBody, "--json"], root, { runtimeClient: daemon });
+      expect(plan.ok, JSON.stringify(plan)).toBe(true);
+      const { draft, preview } = plan.data as any;
+      expect(preview.allowed).toBe(false);
+      expect(preview.details.issues[0].invariant).toBe("docs/adr/ADR-0001-x.md: ADR appliesTo references unknown node capability.unknown");
+      expect(preview.details.issues.length).toBeLessThanOrEqual(32);
+      expect(preview.details.issues.length + (preview.details.omittedDiagnosticCount ?? 0)).toBe(count);
+      expect(existsSync(join(root, processPath))).toBe(false);
+
+      const refused = await runCli("apply", ["--id", draft.id, "--approved", "--expected-worktree-digest", draft.base.worktreeDigest, "--json"], root, { runtimeClient: daemon });
+      expect(refused).toMatchObject({ ok: false, error: { code: "AC_SCHEMA_INVALID", reasonCode: "native-context-model-invalid" } });
+      expect("error" in refused && refused.error?.details).toEqual(preview.details);
+      expect(existsSync(join(root, processPath))).toBe(false);
+    }
+
     writeFileSync(adr, "---\nschemaVersion: archcontext.adr/v1\ntitle: Example\n---\n# Example\n");
     git("add", "."); git("commit", "-qm", "repair ADR schema");
     const planned = await runCli("plan", args, root, { runtimeClient: daemon });

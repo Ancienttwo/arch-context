@@ -90,7 +90,7 @@ export interface ApplyOptions {
 }
 
 export interface ProjectionRebuilderPort {
-  planGeneratedProjection(root: string): {
+  planGeneratedProjection(root: string, changes?: ReadonlyMap<string, string | null>): {
     path: string;
     expectedHash: string;
     body: string;
