@@ -6,7 +6,6 @@ decidedAt: 2026-06-20
 appliesTo:
   - component.architecture-context.surfaces.cli
   - component.architecture-context.local-runtime.runtime-daemon
-  - component.architecture-context.surfaces.mcp-local
 supersedes: []
 ---
 

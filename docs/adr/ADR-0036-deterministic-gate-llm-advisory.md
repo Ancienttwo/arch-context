@@ -5,7 +5,6 @@ title: Deterministic Gate, LLM Advisory
 decidedAt: 2026-06-20
 appliesTo:
   - component.architecture-context.core.review-engine
-  - module.architecture-context.cloud
 supersedes: []
 ---
 
