@@ -7,10 +7,7 @@ import { hasIntentConfiguration } from "@archcontext/core/practice-catalog";
 import {
   readArchitectureDebt, readCompleteTaskArchitectureDebt, readIncrementalContractDrift, selectedProducerFailureEnvelope, unadoptedDebt
 } from "@archcontext/local-runtime/architecture-debt";
-import {
-  preloadCodeFactsGrammars,
-  syncBuiltinTreeFacts
-} from "@archcontext/local-runtime/builtin-code-facts";
+import { syncBuiltinTreeFacts } from "@archcontext/local-runtime/builtin-code-facts";
 import { hasSkippedWorktreePaths, readGitBlobTree, readNativeGitRoot, resolveNativeGitSnapshot, withDetachedGitWorktree } from "@archcontext/local-runtime/git-adapter";
 import { runtimeStatePaths, SqliteLocalStore, type ArchitectureDebtBaseCacheKey } from "@archcontext/local-runtime/local-store-sqlite";
 import { existsSync } from "node:fs";
@@ -90,7 +87,6 @@ function hasCodeFactsGap(report: ArchitectureDebtReportV1): boolean {
 async function syncDetachedWorktreeFacts(worktree: string, signal?: AbortSignal): Promise<void> {
   signal?.throwIfAborted();
   try {
-    await preloadCodeFactsGrammars();
     await syncBuiltinTreeFacts(worktree);
   } catch {
     if (signal?.aborted) signal.throwIfAborted();

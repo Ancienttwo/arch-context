@@ -162,14 +162,14 @@ No raw source bodies are stored in SQLite, preserving ArchContext's privacy and 
 
 Given either a **worktree root** or an immutable **Git ref (`--ref <commit-ish>`)**:
 
-1. **Commit ref mode (`export native --ref`, `archctx impact`)**:
+1. **Commit ref mode (`archctx impact`)**, which opens the store read-only and writes nothing:
    - Read `(path, mode, git_oid)` via `git ls-tree -r -z <tree-oid>`.
-   - Look up `git_oid` in `git_oid_map`. For cache misses on supported-language blobs `<= 1 MiB` (`1048576` bytes), stream bodies in one batch via `readGitBlobs` (`git cat-file --batch`), validate strict UTF-8, compute `sha256(utf8Text)` (or deterministic `oversize:<byteLength>` stamp above 1 MiB), and insert into `git_oid_map`.
+   - Look up `git_oid` in `git_oid_map`. For cache misses on supported-language blobs `<= 1 MiB` (`1048576` bytes), stream bodies in one batch via `readGitBlobs` (`git cat-file --batch`), validate strict UTF-8, compute `sha256(utf8Text)` (or deterministic `oversize:<byteLength>` stamp above 1 MiB), and parse them in memory.
 2. **Worktree mode (`sync`, `verify`, `checkpoint`, `projection`)**:
    - Run `git ls-files --stage -z` and `GIT_OPTIONAL_LOCKS=0 git status --porcelain=v1 -z --untracked-files=all` (never mutating `.git/index`, preserving #547).
    - Clean staged entries reuse `git_oid_map` directly with **zero worktree file reads**.
    - Modified worktree files and non-ignored untracked files read bounded bytes from disk (`<= 1 MiB` UTF-8 text or `oversize:<size>` stamp) to produce `(path -> blob_sha256)`.
-3. **Incremental L1 Extraction**:
+3. **Incremental L1 Extraction (worktree mode)**:
    - Query `blob_facts` for the distinct `(blob_sha256, language, EXTRACTION_VERSION)` keys of the tree manifest.
    - Parse only missing blobs with `web-tree-sitter` and commit `blob_facts`, `blob_declarations`, `blob_imports`, `blob_occurrences`, and `blob_decl_fts` in a single `BEGIN IMMEDIATE` transaction (updating `last_seen_at` on referenced blobs).
    - Compute deterministic `treeFactsDigest = digestJson(sorted([path, blob_sha256, language, EXTRACTION_VERSION]))`, replacing machine-dependent `indexedWorktreeDigest` / `lastIndexed` timestamps (#277).

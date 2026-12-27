@@ -15,12 +15,12 @@ import {
   EXTRACTION_VERSION,
   MAX_EXTRACTION_SOURCE_BYTES,
   countSourceLines,
-  extractBlobFactsForLanguage,
   extractBlobFactsForLanguageSync,
   isCodeFactsGrammarLoaded,
   languageForPath,
   measureSourceBlob,
-  oversizeSourceStamp
+  oversizeSourceStamp,
+  preloadCodeFactsGrammars
 } from "../../code-facts-extractor/src/index";
 import {
   CodeFactsBlobStore,
@@ -30,13 +30,11 @@ import {
 } from "../../code-facts-store/src/index";
 import {
   decodeUtf8,
-  readGitBlobTree,
   readGitBlobs,
   readHeadSha,
   readHeadShaAsync,
   readOnlyGit,
   readOnlyGitAsync,
-  resolveNativeGitSnapshot,
   type GitBlobDecodeLimits,
   type GitBlobRequest
 } from "../../../storage/git-adapter/src/index";
@@ -72,11 +70,9 @@ export interface TreeSourceBlobEntryV1 extends TreeBlobEntryV1 {
 }
 
 export interface BuiltinTreeManifestV1 {
-  readonly source: "ref" | "worktree";
   readonly root: string;
   readonly commitSha: string;
-  readonly treeOid: string | null;
-  /** All regular/executable Git-visible repo-relative POSIX paths in the tree or worktree. */
+  /** All regular/executable Git-visible repo-relative POSIX paths in the worktree. */
   readonly visiblePaths: ReadonlySet<string>;
   /** Supported-language UTF-8 source entries (plus `oversize` stamps) sorted by `path`. */
   readonly entries: readonly TreeSourceBlobEntryV1[];
@@ -249,77 +245,14 @@ export function streamGitBlobsChunked(
   return out;
 }
 
-function readSingleGitTextBlob(root: string, objectId: string, byteLength: number | null): string | undefined {
-  if (byteLength !== null && byteLength > CONFIG_FILE_MAX_BYTES) return undefined;
+function readSingleGitTextBlob(root: string, objectId: string): string | undefined {
   try {
-    const streamed = streamGitBlobsChunked(root, [{ objectId, byteLength }]).get(objectId);
+    const streamed = streamGitBlobsChunked(root, [{ objectId, byteLength: null }]).get(objectId);
     if (!streamed || !streamed.utf8Valid || !streamed.bytes) return undefined;
     return Buffer.from(streamed.bytes.buffer, streamed.bytes.byteOffset, streamed.bytes.byteLength).toString("utf8");
   } catch {
     return undefined;
   }
-}
-
-/**
- * Builds a checkout-free tree manifest from an immutable Git commit or `(commitSha, treeOid)` pair
- * using `git ls-tree -r -z -l` + `git_oid_map` + chunked `git cat-file --batch` (`ADR-0059` §3.1).
- */
-export function buildRefTreeManifest(
-  root: string,
-  refOrSnapshot: string | { commitSha: string; treeOid: string },
-  store?: CodeFactsBlobStore
-): BuiltinTreeManifestBuildResult {
-  const resolvedRoot = resolve(root);
-  const snapshot = typeof refOrSnapshot === "string"
-    ? resolveNativeGitSnapshot(resolvedRoot, refOrSnapshot)
-    : refOrSnapshot;
-
-  const rawEntries = readGitBlobTree(resolvedRoot, snapshot.treeOid, {
-    maxBytes: TREE_LISTING_MAX_BYTES,
-    sizes: true,
-    trees: false
-  });
-
-  const fileOidByPath = new Map<string, { objectId: string; byteLength: number | null }>();
-  const visibleList: string[] = [];
-  const supportedRecords: {
-    path: string;
-    language: CodeFactsLanguageV1;
-    objectId: string;
-    byteLength: number | null;
-  }[] = [];
-
-  for (const entry of rawEntries) {
-    if (entry.type !== "blob" || (entry.mode !== "100644" && entry.mode !== "100755")) continue;
-    if (!entry.utf8Valid || !isRepoRelativePosixPath(entry.path)) continue;
-    visibleList.push(entry.path);
-    fileOidByPath.set(entry.path, { objectId: entry.objectId, byteLength: entry.byteLength });
-    const language = languageForPath(entry.path);
-    if (language) {
-      supportedRecords.push({
-        path: entry.path,
-        language,
-        objectId: entry.objectId,
-        byteLength: entry.byteLength
-      });
-    }
-  }
-
-  return resolveGitBackedEntries({
-    source: "ref",
-    root: resolvedRoot,
-    commitSha: snapshot.commitSha,
-    treeOid: snapshot.treeOid,
-    visiblePaths: new Set(visibleList.sort(compareText)),
-    gitSupportedRecords: supportedRecords,
-    diskRecords: [],
-    readTextFile: (repoPath: string) => {
-      const info = fileOidByPath.get(repoPath);
-      if (!info) return undefined;
-      return readSingleGitTextBlob(resolvedRoot, info.objectId, info.byteLength);
-    },
-    store
-  });
 }
 
 interface StagedIndexRecord {
@@ -411,12 +344,6 @@ function readBoundedDiskFile(absPath: string, size: number): Buffer {
 }
 
 /**
- * Builds a worktree overlay tree manifest (`ADR-0059` §3.1):
- * - Clean staged files reuse `git_oid_map` / `git cat-file --batch` with zero worktree file reads.
- * - Modified and non-ignored untracked regular files read bounded bytes from the worktree.
- * - Never writes or refreshes `.git/index` (`GIT_OPTIONAL_LOCKS=0`).
- */
-/**
  * Engine-meta key of the manifest the last worktree sync of `root` indexed. The store is shared by
  * every linked worktree of a repository, so each worktree keeps its own row.
  */
@@ -424,6 +351,12 @@ export function lastSyncedManifestKey(root: string): string {
   return `last_synced_manifest:${createHash("sha256").update(resolve(root)).digest("hex")}`;
 }
 
+/**
+ * Builds a worktree overlay tree manifest (`ADR-0059` §3.1):
+ * - Clean staged files reuse `git_oid_map` / `git cat-file --batch` with zero worktree file reads.
+ * - Modified and non-ignored untracked regular files read bounded bytes from the worktree.
+ * - Never writes or refreshes `.git/index` (`GIT_OPTIONAL_LOCKS=0`).
+ */
 export function buildWorktreeTreeManifest(
   root: string,
   store?: CodeFactsBlobStore
@@ -445,7 +378,6 @@ function buildWorktreeTreeManifestFromGitState(
     path: string;
     language: CodeFactsLanguageV1;
     objectId: string;
-    byteLength: number | null;
   }[] = [];
 
   for (const rec of staged) {
@@ -462,8 +394,7 @@ function buildWorktreeTreeManifestFromGitState(
       gitSupportedRecords.push({
         path: rec.path,
         language,
-        objectId: rec.objectId,
-        byteLength: null
+        objectId: rec.objectId
       });
     }
   }
@@ -488,10 +419,8 @@ function buildWorktreeTreeManifestFromGitState(
 
   const sortedVisible = new Set([...visibleSet].sort(compareText));
   return resolveGitBackedEntries({
-    source: "worktree",
     root: resolvedRoot,
     commitSha: headSha,
-    treeOid: null,
     visiblePaths: sortedVisible,
     gitSupportedRecords,
     diskRecords,
@@ -509,7 +438,7 @@ function buildWorktreeTreeManifestFromGitState(
       }
       const cleanOid = cleanOidByPath.get(repoPath);
       if (cleanOid) {
-        return readSingleGitTextBlob(resolvedRoot, cleanOid, null);
+        return readSingleGitTextBlob(resolvedRoot, cleanOid);
       }
       return undefined;
     },
@@ -518,16 +447,13 @@ function buildWorktreeTreeManifestFromGitState(
 }
 
 function resolveGitBackedEntries(input: {
-  source: "ref" | "worktree";
   root: string;
   commitSha: string;
-  treeOid: string | null;
   visiblePaths: ReadonlySet<string>;
   gitSupportedRecords: readonly {
     path: string;
     language: CodeFactsLanguageV1;
     objectId: string;
-    byteLength: number | null;
   }[];
   diskRecords: readonly DiskFileRecord[];
   readTextFile: (repoPath: string) => string | undefined;
@@ -536,12 +462,12 @@ function resolveGitBackedEntries(input: {
   const uniqueGitOids = [...new Set(input.gitSupportedRecords.map((r) => r.objectId))];
   const cachedOids = input.store ? input.store.lookupGitOids(uniqueGitOids) : new Map<string, GitOidMappingV1>();
 
-  const uncachedRequests: { objectId: string; byteLength: number | null }[] = [];
+  const uncachedRequests: { objectId: string; byteLength: null }[] = [];
   const seenUncached = new Set<string>();
   for (const rec of input.gitSupportedRecords) {
     if (!cachedOids.has(rec.objectId) && !seenUncached.has(rec.objectId)) {
       seenUncached.add(rec.objectId);
-      uncachedRequests.push({ objectId: rec.objectId, byteLength: rec.byteLength });
+      uncachedRequests.push({ objectId: rec.objectId, byteLength: null });
     }
   }
 
@@ -684,10 +610,8 @@ function resolveGitBackedEntries(input: {
 
   return {
     manifest: {
-      source: input.source,
       root: input.root,
       commitSha: input.commitSha,
-      treeOid: input.treeOid,
       visiblePaths: input.visiblePaths,
       entries,
       unindexedSupportedPaths,
@@ -705,34 +629,44 @@ export interface SyncBuiltinTreeResult {
   insertedBlobs: number;
   touchedBlobs: number;
   mappedGitOids: number;
-  prunedBlobs: number;
 }
 
 /**
- * Incrementally populates `code-facts.sqlite` for either the live worktree (`ref` omitted) or an
- * immutable Git ref (`ref` specified), parsing only missing `(blobSha256, language, EXTRACTION_VERSION)`
- * blobs and creating zero files inside any Git worktree (`ADR-0059` §3.1).
+ * Incrementally populates `code-facts.sqlite` for the live worktree, parsing only missing
+ * `(blobSha256, language, EXTRACTION_VERSION)` blobs and creating zero files inside any Git
+ * worktree (`ADR-0059` §3.1). Reads Git off the event loop.
  */
 export async function syncBuiltinTreeFacts(
   root: string,
-  options: {
-    ref?: string | { commitSha: string; treeOid: string };
-    databasePath?: string;
-    nowMs?: number;
-    prune?: boolean;
-  } = {}
+  options: { databasePath?: string } = {}
 ): Promise<SyncBuiltinTreeResult> {
+  await preloadCodeFactsGrammars();
   const resolvedRoot = resolve(root);
-  const databasePath = options.databasePath ?? defaultCodeFactsStorePath(resolvedRoot);
-  const nowMs = options.nowMs ?? Date.now();
+  return indexWorktree(resolvedRoot, await readWorktreeGitStateAsync(resolvedRoot), options.databasePath);
+}
 
-  // Read Git before taking the store's writer lock, so concurrent syncs overlap their Git processes.
-  const worktreeGitState = options.ref === undefined ? await readWorktreeGitStateAsync(resolvedRoot) : undefined;
+/**
+ * Synchronous variant of `syncBuiltinTreeFacts` for in-process projection and flow commands where
+ * `preloadCodeFactsGrammars()` has already initialized the `web-tree-sitter` runtime.
+ */
+export function syncBuiltinTreeFactsSync(
+  root: string,
+  options: { databasePath?: string } = {}
+): SyncBuiltinTreeResult {
+  const resolvedRoot = resolve(root);
+  return indexWorktree(resolvedRoot, readWorktreeGitState(resolvedRoot), options.databasePath);
+}
+
+/** The only writer of worktree facts. Every grammar that a missing blob needs must be loaded. */
+function indexWorktree(
+  resolvedRoot: string,
+  gitState: WorktreeGitState,
+  databasePath: string = defaultCodeFactsStorePath(resolvedRoot)
+): SyncBuiltinTreeResult {
+  const nowMs = Date.now();
   const store = CodeFactsBlobStore.openWritable(databasePath);
   try {
-    const built = worktreeGitState === undefined
-      ? buildRefTreeManifest(resolvedRoot, options.ref!, store)
-      : buildWorktreeTreeManifestFromGitState(resolvedRoot, worktreeGitState, store);
+    const built = buildWorktreeTreeManifestFromGitState(resolvedRoot, gitState, store);
 
     const mappedGitOids = store.putGitOidMappings(built.newOidMappings);
 
@@ -778,128 +712,6 @@ export async function syncBuiltinTreeFacts(
       }
       const bytes = pending.bytes ?? (pending.gitOid ? backfilled.get(pending.gitOid)?.bytes ?? null : null);
       if (!bytes) continue;
-      extractedBatch.push(await extractBlobFactsForLanguage(pending.language, bytes));
-    }
-
-    const upsertRes = store.upsertBlobFactsBatch(extractedBatch, nowMs);
-    const presentKeys = allKeys.filter((k) => !missingSet.has(`${k.blobSha256}|${k.language}`));
-    const touchedExisting = store.touchBlobs(presentKeys, nowMs);
-    store.writeEngineMeta("built_with_version", ARCHCONTEXT_CODE_FACTS_VERSION);
-    store.writeEngineMeta("extractor_version", String(EXTRACTION_VERSION));
-    store.writeEngineMeta("index_state", "complete");
-    store.writeEngineMeta("pending_refs", "0");
-    if (options.ref === undefined) {
-      store.writeEngineMeta(lastSyncedManifestKey(built.manifest.root), JSON.stringify({
-        source: built.manifest.source,
-        commitSha: built.manifest.commitSha,
-        treeOid: built.manifest.treeOid,
-        visiblePaths: [...built.manifest.visiblePaths],
-        entries: built.manifest.entries,
-        unindexedSupportedPaths: [...built.manifest.unindexedSupportedPaths],
-        treeFactsDigest: built.manifest.treeFactsDigest
-      }));
-    }
-
-    let prunedBlobs = 0;
-    const shouldPrune = options.prune === true || (() => {
-      if (databasePath === ":memory:") return false;
-      try { return statSync(databasePath).size > AUTO_PRUNE_STORE_BYTES; }
-      catch { return false; }
-    })();
-    if (shouldPrune) {
-      const retain = new Set(built.manifest.entries.map((e) => e.blobSha256));
-      prunedBlobs = store.pruneExpiredBlobs({
-        activeExtractorVersion: EXTRACTION_VERSION,
-        nowMs,
-        retainBlobHashes: retain
-      }).deletedBlobs;
-    }
-
-    return {
-      manifest: built.manifest,
-      databasePath,
-      insertedBlobs: upsertRes.inserted,
-      touchedBlobs: upsertRes.touched + touchedExisting,
-      mappedGitOids,
-      prunedBlobs
-    };
-  } finally {
-    store.close();
-  }
-}
-
-/**
- * Resolves blob facts synchronously from an optional read-only `CodeFactsBlobStore` plus preloaded
- * `web-tree-sitter` grammars for any uncached in-memory blobs. Returns `undefined` if a missing
- * blob requires a grammar that has not been preloaded yet.
- */
-
-/**
- * Synchronous variant of `syncBuiltinTreeFacts` for in-process projection and flow commands where
- * `preloadCodeFactsGrammars()` has already initialized the `web-tree-sitter` runtime.
- */
-export function syncBuiltinTreeFactsSync(
-  root: string,
-  options: {
-    ref?: string | { commitSha: string; treeOid: string };
-    databasePath?: string;
-    nowMs?: number;
-    prune?: boolean;
-  } = {}
-): SyncBuiltinTreeResult {
-  const resolvedRoot = resolve(root);
-  const databasePath = options.databasePath ?? defaultCodeFactsStorePath(resolvedRoot);
-  const nowMs = options.nowMs ?? Date.now();
-
-  const store = CodeFactsBlobStore.openWritable(databasePath);
-  try {
-    const built = options.ref !== undefined
-      ? buildRefTreeManifest(resolvedRoot, options.ref, store)
-      : buildWorktreeTreeManifest(resolvedRoot, store);
-
-    const mappedGitOids = store.putGitOidMappings(built.newOidMappings);
-
-    const allKeys: BlobFactKeyV1[] = [...built.pendingBlobs.values()].map((item) => ({
-      blobSha256: item.blobSha256,
-      language: item.language,
-      extractorVersion: EXTRACTION_VERSION
-    }));
-
-    const missingKeys = store.missingBlobKeys(allKeys);
-    const missingSet = new Set(missingKeys.map((k) => `${k.blobSha256}|${k.language}`));
-
-    const needGitBackfill: { objectId: string; byteLength: number | null }[] = [];
-    for (const key of missingKeys) {
-      const pending = built.pendingBlobs.get(`${key.blobSha256}|${key.language}`);
-      if (pending && !pending.oversize && !pending.bytes && pending.gitOid) {
-        needGitBackfill.push({ objectId: pending.gitOid, byteLength: pending.byteLength });
-      }
-    }
-    const backfilled = needGitBackfill.length > 0
-      ? streamGitBlobsChunked(resolvedRoot, needGitBackfill)
-      : new Map<string, StreamedGitBlobMeasurement>();
-
-    const extractedBatch: ExtractedBlobFactsV1[] = [];
-    for (const key of missingKeys) {
-      const pending = built.pendingBlobs.get(`${key.blobSha256}|${key.language}`);
-      if (!pending) continue;
-      if (pending.oversize) {
-        extractedBatch.push({
-          blobSha256: pending.blobSha256,
-          language: pending.language,
-          extractorVersion: EXTRACTION_VERSION,
-          byteLength: pending.byteLength,
-          lineCount: 0,
-          oversize: true,
-          parseErrors: 0,
-          declarations: [],
-          imports: [],
-          occurrences: []
-        });
-        continue;
-      }
-      const bytes = pending.bytes ?? (pending.gitOid ? backfilled.get(pending.gitOid)?.bytes ?? null : null);
-      if (!bytes) continue;
       extractedBatch.push(extractBlobFactsForLanguageSync(pending.language, bytes));
     }
 
@@ -910,31 +722,20 @@ export function syncBuiltinTreeFactsSync(
     store.writeEngineMeta("extractor_version", String(EXTRACTION_VERSION));
     store.writeEngineMeta("index_state", "complete");
     store.writeEngineMeta("pending_refs", "0");
-    if (options.ref === undefined) {
-      store.writeEngineMeta(lastSyncedManifestKey(built.manifest.root), JSON.stringify({
-        source: built.manifest.source,
-        commitSha: built.manifest.commitSha,
-        treeOid: built.manifest.treeOid,
-        visiblePaths: [...built.manifest.visiblePaths],
-        entries: built.manifest.entries,
-        unindexedSupportedPaths: [...built.manifest.unindexedSupportedPaths],
-        treeFactsDigest: built.manifest.treeFactsDigest
-      }));
-    }
+    store.writeEngineMeta(lastSyncedManifestKey(built.manifest.root), JSON.stringify({
+      commitSha: built.manifest.commitSha,
+      visiblePaths: [...built.manifest.visiblePaths],
+      entries: built.manifest.entries,
+      unindexedSupportedPaths: [...built.manifest.unindexedSupportedPaths],
+      treeFactsDigest: built.manifest.treeFactsDigest
+    }));
 
-    let prunedBlobs = 0;
-    const shouldPrune = options.prune === true || (() => {
-      if (databasePath === ":memory:") return false;
-      try { return statSync(databasePath).size > AUTO_PRUNE_STORE_BYTES; }
-      catch { return false; }
-    })();
-    if (shouldPrune) {
-      const retain = new Set(built.manifest.entries.map((e) => e.blobSha256));
-      prunedBlobs = store.pruneExpiredBlobs({
+    if (exceedsAutoPruneSize(databasePath)) {
+      store.pruneExpiredBlobs({
         activeExtractorVersion: EXTRACTION_VERSION,
         nowMs,
-        retainBlobHashes: retain
-      }).deletedBlobs;
+        retainBlobHashes: new Set(built.manifest.entries.map((e) => e.blobSha256))
+      });
     }
 
     return {
@@ -942,14 +743,24 @@ export function syncBuiltinTreeFactsSync(
       databasePath,
       insertedBlobs: upsertRes.inserted,
       touchedBlobs: upsertRes.touched + touchedExisting,
-      mappedGitOids,
-      prunedBlobs
+      mappedGitOids
     };
   } finally {
     store.close();
   }
 }
 
+function exceedsAutoPruneSize(databasePath: string): boolean {
+  if (databasePath === ":memory:") return false;
+  try { return statSync(databasePath).size > AUTO_PRUNE_STORE_BYTES; }
+  catch { return false; }
+}
+
+/**
+ * Resolves blob facts synchronously from an optional read-only `CodeFactsBlobStore` plus preloaded
+ * `web-tree-sitter` grammars for any uncached in-memory blobs. Returns `undefined` if a missing
+ * blob requires a grammar that has not been preloaded yet.
+ */
 export function resolveManifestBlobFactsSync(
   root: string,
   built: BuiltinTreeManifestBuildResult,

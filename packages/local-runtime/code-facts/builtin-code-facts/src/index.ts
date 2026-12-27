@@ -42,7 +42,6 @@ export {
 export {
   ARCHCONTEXT_CODE_FACTS_PROVIDER_ENV,
   AUTO_PRUNE_STORE_BYTES,
-  buildRefTreeManifest,
   buildWorktreeTreeManifest,
   computeTreeFactsDigest,
   resolveCodeFactsProviderId,
