@@ -87,11 +87,12 @@ No command retries or rebuilds an incompatible store automatically. `doctor` set
 `reindexRecommended: true` for version, extraction-version, or index-state issues. Pending source
 changes alone remain visible as freshness issues and do not block a pre-sync compatibility check.
 `doctor.codeFacts` (`archcontext.repository-code-facts/v2`) reports `provider: "builtin"` and
-`codeFactsVersion: "builtin-v4"`.
+`codeFactsVersion: "builtin-v5"`.
 
-Before upgrading from `builtin-v3`, finish pending projection applies with the old CLI. The
+Before upgrading from `builtin-v4` or earlier, finish pending projection applies with the old CLI. The
 projection receipt schemas pin the engine version. Upgrade `archctx` and `archctx-contracts`
-together, then run `archctx index seed --json` to refresh facts even for unchanged files.
+together, then run `archctx index seed --json`. Extraction version 5 rebuilds the Unicode
+identifier tokens for unchanged files in the existing store.
 Run `archctx flows check --json` to verify selector evidence. A call through an unresolved
 `this` field can report `evidence-truncated` when the method name matches a selector but the
 receiver cannot identify a target. Only a resolved call can prove the selector.

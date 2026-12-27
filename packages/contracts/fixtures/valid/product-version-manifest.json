@@ -34,7 +34,7 @@
     "sqliteMigrations": "0001_runtime_state..0012_explorer_projection_index",
     "codeFacts": {
       "provider": "builtin",
-      "extractionVersion": 4,
+      "extractionVersion": 5,
       "grammars": {
         "packageName": "@vscode/tree-sitter-wasm",
         "version": "0.3.1"

@@ -365,7 +365,7 @@ test("projection result contract denies raw bodies and keeps deterministic resul
       ...valid.inputSnapshot,
       generatedFrom: {
         codeFactsProvider: "builtin",
-        codeFactsVersion: "builtin-v4"
+        codeFactsVersion: "builtin-v5"
       }
     }
   } as any).valid).toBe(false);
@@ -759,7 +759,7 @@ function recoveryProofFixture(intent: ProjectionApplyRecoveryIntentV1): Projecti
     layoutVersion: "archcontext.docs-layout/v1" as const,
     generatedFrom: {
       codeFactsProvider: "builtin" as const,
-      codeFactsVersion: "builtin-v4" as const,
+      codeFactsVersion: "builtin-v5" as const,
       codeFactsStatus: "ready" as const
     }
   };

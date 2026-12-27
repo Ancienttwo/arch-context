@@ -17,7 +17,7 @@
     "layoutVersion": "archcontext.docs-layout/v1",
     "generatedFrom": {
       "codeFactsProvider": "builtin",
-      "codeFactsVersion": "builtin-v4",
+      "codeFactsVersion": "builtin-v5",
       "codeFactsStatus": "ready"
     }
   },
@@ -36,7 +36,7 @@
     "layoutVersion": "archcontext.docs-layout/v1",
     "generatedFrom": {
       "codeFactsProvider": "builtin",
-      "codeFactsVersion": "builtin-v4",
+      "codeFactsVersion": "builtin-v5",
       "codeFactsStatus": "ready"
     }
   },
@@ -74,5 +74,5 @@
       "projection_target.entity.capability.api"
     ]
   },
-  "receiptDigest": "sha256:98e4215df73d110dadb3f28cd9b0f85b5244bd4ce6ec89d24b2aeb8a25d6fd16"
+  "receiptDigest": "sha256:406b93b4e07bbd212f5f363d95ebfdde346ccfb7e15484c6aed55bfe50068636"
 }

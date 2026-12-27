@@ -383,30 +383,23 @@ function classifyDatabase(db: SqliteDatabase): "empty" | "proven" | "unproven" {
   }
 }
 
+function identifierSegments(value: string): string[] {
+  return value.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+}
+
 function splitCamelAndSeparators(value: string): string[] {
   const split = value
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
-    .replace(/[^A-Za-z0-9]+/g, " ")
-    .toLowerCase()
-    .trim();
-  if (!split) return [];
-  return [...new Set(split.split(/\s+/).filter(Boolean))];
+    .replace(/([\p{Ll}\p{N}]\p{M}*)(?=[\p{Lu}\p{Lt}])/gu, "$1 ")
+    .replace(/([\p{Lu}\p{Lt}]\p{M}*)(?=[\p{Lu}\p{Lt}]\p{M}*\p{Ll})/gu, "$1 ");
+  return identifierSegments(split);
 }
 
 export function tokenizeIdentifierForFts(value: string): string {
-  const compoundSegments = value
-    .replace(/[^A-Za-z0-9]+/g, " ")
-    .toLowerCase()
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  const subtokens = splitCamelAndSeparators(value);
-  return [...new Set([...compoundSegments, ...subtokens])].join(" ");
+  return [...new Set([...identifierSegments(value), ...splitCamelAndSeparators(value)])].join(" ");
 }
 
 function buildFtsMatchExpression(query: string): string | undefined {
-  const terms = splitCamelAndSeparators(query).slice(0, 12);
+  const terms = [...new Set(splitCamelAndSeparators(query))].slice(0, 12);
   if (terms.length === 0) return undefined;
   return `qualified_tokens : (${terms.map((term) => `"${term}"*`).join(" AND ")})`;
 }
@@ -978,7 +971,8 @@ export class CodeFactsBlobStore {
     const limit = Math.max(1, Math.min(options.limit ?? 25, 500));
     const candidateLimit = Math.max(limit * 8, 64);
     const uniqueKinds = options.kinds && options.kinds.length > 0 ? [...new Set(options.kinds)] : undefined;
-    const loweredQuery = query.trim().toLowerCase();
+    const trimmedQuery = query.trim();
+    const loweredQuery = trimmedQuery.toLowerCase();
 
     const kindClause = uniqueKinds
       ? ` AND d.kind IN (${uniqueKinds.map(() => "?").join(",")})`
@@ -997,15 +991,14 @@ export class CodeFactsBlobStore {
            AND d.extractor_version = ?${kindClause}`;
     const orderAndLimit = `
          ORDER BY CASE
-                    WHEN lower(d.name) = ? THEN 0
-                    WHEN substr(lower(d.name), 1, ?) = ? THEN 1
+                    WHEN d.name = ? OR lower(d.name) = ? THEN 0
+                    WHEN instr(d.name, ?) = 1 OR instr(lower(d.name), ?) = 1 THEN 1
                     ELSE 2
                   END ASC,
                   rank_score ASC, d.name ASC, d.blob_sha256 ASC, d.decl_ord ASC
          LIMIT ?`;
-    // The same exact-name and prefix tiers as the final score, so the candidate cut never drops an
-    // exact match that the score below would rank first.
-    const orderParams: unknown[] = [loweredQuery, loweredQuery.length, loweredQuery];
+    // SQLite lower() only folds ASCII. Keep original-case Unicode matches ahead of the candidate limit.
+    const orderParams = [trimmedQuery, loweredQuery, trimmedQuery, loweredQuery];
 
     let rows: Record<string, unknown>[];
     if (options.allowedBlobs !== undefined) {

@@ -646,6 +646,48 @@ describe("ADR-0059 Slice S1 contracts & content-addressed SQLite store", () => {
     }
   });
 
+  test("searchDeclarations keeps Unicode identifiers, marks and camel-case parts intact", () => {
+    const store = CodeFactsBlobStore.openWritable(":memory:");
+    try {
+      const blob = makeSampleBlob({ imports: [], occurrences: [] });
+      const names = ["計算總額", "parseÜbersicht", "cafe\u0301Prix", "गणित२", "गणित३", "HTTPÜberblick"];
+      store.upsertBlobFactsBatch([{
+        ...blob,
+        declarations: names.map((name, declOrd) => ({ ...blob.declarations[0]!, declOrd, name, qualifiedName: name }))
+      }]);
+      const search = (query: string) =>
+        store.searchDeclarations(query, { extractorVersion: blob.extractorVersion }).map((hit) => hit.name);
+      for (const name of names) expect(search(name)).toEqual([name]);
+      expect(search("parseüber")).toEqual(["parseÜbersicht"]);
+      expect(search("übersicht")).toEqual(["parseÜbersicht"]);
+      expect(search("überblick")).toEqual(["HTTPÜberblick"]);
+      expect(search("prix")).toEqual(["cafe\u0301Prix"]);
+      expect(search("bersicht")).toEqual([]);
+      expect(tokenizeIdentifierForFts("गणित२")).toBe("गणित२");
+      expect(tokenizeIdentifierForFts("cafe\u0301Prix")).toContain("cafe\u0301prix");
+    } finally {
+      store.close();
+    }
+  });
+
+  test("searchDeclarations ranks an exact Unicode name ahead of more than 64 prefix matches", () => {
+    const store = CodeFactsBlobStore.openWritable(":memory:");
+    try {
+      const blob = makeSampleBlob({ imports: [], occurrences: [] });
+      const target = "ÉtatCompte";
+      const declarations = Array.from({ length: 81 }, (_, declOrd) => {
+        const name = declOrd === 0 ? target : "ÉtatCompteExtra";
+        const qualifiedName = declOrd === 0 ? `DeepModule.ManyExtraWordsHere.${target}` : name;
+        return { ...blob.declarations[0]!, declOrd, name, qualifiedName };
+      });
+      store.upsertBlobFactsBatch([{ ...blob, declarations }]);
+      const hits = store.searchDeclarations(target, { extractorVersion: blob.extractorVersion, limit: 5 });
+      expect(hits[0]?.name).toBe(target);
+    } finally {
+      store.close();
+    }
+  });
+
   test("searchDeclarations keeps an exact-name match whose long qualified name ranks low on bm25", () => {
     const scratch = mkdtempSync(join(tmpdir(), "archctx-cf-search-exact-"));
     const dbPath = join(scratch, "code-facts.sqlite");
