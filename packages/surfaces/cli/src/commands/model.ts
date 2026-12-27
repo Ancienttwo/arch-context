@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
+import { readRepositoryInputFile } from "../repository-input";
 import {
   FailureError,
   NativeContextError,
@@ -292,9 +293,11 @@ async function readResolvePathsFrom(args: string[], cwd: string, deps: CliRuntim
   if (source === undefined || source.startsWith("--")) return { problem: "resolve --paths-from requires a file path or - for stdin" };
   let content: string;
   try {
-    content = source === "-"
-      ? await (deps.readStdin ? deps.readStdin() : readFileSync(0, "utf8"))
-      : readFileSync(resolve(cwd, source), "utf8");
+    const read = source === "-"
+      ? { content: await (deps.readStdin ? deps.readStdin() : readFileSync(0, "utf8")) }
+      : readRepositoryInputFile(cwd, "resolve --paths-from", source, "--paths-from");
+    if ("problem" in read) return read;
+    content = read.content;
   } catch (error) {
     return { problem: `resolve --paths-from ${source} is not readable: ${error instanceof Error ? error.message : String(error)}` };
   }
