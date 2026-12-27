@@ -1735,6 +1735,11 @@ describe("refactor JSON schemas", () => {
   test("the scan schema enforces the recording contract", () => {
     const scan = JSON.parse(readFileSync(join(repoRoot, "packages/contracts/fixtures/valid/runtime-refactor-scan.json"), "utf8"));
     expect(issuesOf(scanSchema, scan)).toEqual([]);
+    const withTestReach = structuredClone(scan);
+    withTestReach.snapshot.modules[0].tests.testReachedFileCount = 1;
+    expect(issuesOf(scanSchema, withTestReach)).toEqual([]);
+    withTestReach.snapshot.modules[0].tests.testReachedFileCount = -1;
+    expect(issuesOf(scanSchema, withTestReach).length).toBeGreaterThan(0);
     const { recordCommand: _command, ...withoutCommand } = scan;
     expect(issuesOf(scanSchema, withoutCommand).length).toBeGreaterThan(0);
     const unrecordable = { ...withoutCommand, recording: { ...scan.recording, recordable: false, reasonCode: "refactor-run-exceeds-ledger-size-limit" } };

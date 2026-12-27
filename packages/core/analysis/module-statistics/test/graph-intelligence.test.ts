@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { moduleStatisticsSnapshotInvariantIssues } from "@archcontext/contracts";
 import {
   buildModuleStatisticsSnapshot,
   computeInstability,
@@ -12,7 +13,7 @@ import {
 import { makeInput } from "./factories";
 
 describe("module-statistics #636 / #637 pure graph intelligence", () => {
-  test("computes instability and test caller coverage cleanly when structuralFacts are supplied", () => {
+  test("computes instability and test reach when structuralFacts are supplied", () => {
     expect(computeInstability(0, 0)).toBeNull();
     expect(computeInstability(3, 2)).toBe(0.4);
 
@@ -56,8 +57,72 @@ describe("module-statistics #636 / #637 pure graph intelligence", () => {
     const runtime = measurement.snapshot.modules.find((m) => m.nodeId === "module.runtime")!;
     expect(runtime.tests.coverageStatus).toBe("measured");
     expect(runtime.tests.observedTestEdges).toBe(2);
-    expect(runtime.tests.callerCoverage).toBeGreaterThan(0);
-    expect(measurement.snapshot.codeFacts.reasonCodes).not.toContain("caller-coverage-unknown");
+    expect(runtime.tests.testReachedFileCount).toBe(1);
+    expect(runtime.tests.callerCoverage).toBeNull();
+    expect(measurement.snapshot.codeFacts.reasonCodes).toContain("caller-coverage-unknown");
+  });
+
+  describe("test reach stays separate from the inbound call boundary (#715)", () => {
+    const MAIN = "packages/runtime/main.ts";
+    const MAIN_TEST = "packages/runtime/test/main.test.ts";
+    const structuralFacts = (coverage: "complete" | "partial", callEdges: { fromPath: string; toPath: string }[]) => ({
+      coverage,
+      reasonCodes: coverage === "partial" ? ["code-facts-call-limit"] : [],
+      callEdges: callEdges.map((edge) => ({ ...edge, fromSymbol: "caller", toSymbol: "callee", kind: "calls" as const })),
+      callEdgeCount: callEdges.length,
+      callEdgeLimit: 128_000,
+      callEdgeLimitExceeded: coverage === "partial",
+      fileStructures: []
+    });
+    const measure = (
+      coverage: "complete" | "partial",
+      callEdges: { fromPath: string; toPath: string }[],
+      overrides: Partial<ReturnType<typeof makeInput>> = {}
+    ) => {
+      const base = makeInput();
+      const { snapshot } = measureModuleStatistics({
+        ...base,
+        trackedFiles: [...base.trackedFiles, { path: MAIN_TEST, lineCount: 10 }],
+        ...overrides,
+        structuralFacts: structuralFacts(coverage, callEdges)
+      });
+      expect(moduleStatisticsSnapshotInvariantIssues(snapshot)).toEqual([]);
+      return snapshot.modules.find((module) => module.nodeId === "module.runtime")!.tests;
+    };
+
+    test("resolved inbound production calls without a test edge are not a zero caller ratio", () => {
+      expect(measure("complete", [{ fromPath: "packages/core/index.ts", toPath: MAIN }])).toEqual({
+        testFileCount: 1,
+        observedTestEdges: 0,
+        testReachedFileCount: 0,
+        callerCoverage: null,
+        coverageStatus: "measured"
+      });
+    });
+
+    test("tests that reach every production file are not a full caller ratio", () => {
+      expect(measure("complete", [{ fromPath: MAIN_TEST, toPath: MAIN }])).toMatchObject({
+        observedTestEdges: 1,
+        testReachedFileCount: 1,
+        callerCoverage: null,
+        coverageStatus: "measured"
+      });
+    });
+
+    test("a cut call or import read keeps the observed counts and is partial", () => {
+      // The missing test edge could be past the cut, so the zero must not read as measured.
+      expect(measure("partial", [])).toMatchObject({ observedTestEdges: 0, callerCoverage: null, coverageStatus: "partial" });
+      expect(measure("partial", [{ fromPath: MAIN_TEST, toPath: MAIN }])).toMatchObject({
+        observedTestEdges: 1,
+        testReachedFileCount: 1,
+        callerCoverage: null,
+        coverageStatus: "partial"
+      });
+      expect(measure("complete", [], { importNodeLimitExceeded: true })).toMatchObject({
+        observedTestEdges: 0,
+        coverageStatus: "partial"
+      });
+    });
   });
 
   test("detectLowCohesionGodFiles finds AST disconnected components without regexes", () => {

@@ -169,11 +169,18 @@ export interface ModuleStatisticsV1 {
    * measurement, so it is independent of `coverageStatus`: a producer may know
    * the boundary ratio while observing no test evidence at all, and it may know
    * test files while the boundary stays unresolved. Only the 0-1 ratio bound is
-   * enforced; the two fields are never coupled (PRD 0.3-16).
+   * enforced; the two fields are never coupled (PRD 0.3-16). It is `null` unless
+   * the index attested both resolved and unresolved inbound calls.
+   *
+   * `testReachedFileCount` is the number of owned non-test files that at least one
+   * observed test import or call edge reaches. `coverageStatus` describes this test
+   * evidence: under `partial`, `observedTestEdges` and `testReachedFileCount` are
+   * lower bounds, so a zero does not prove that no test reaches the module.
    */
   tests: {
     testFileCount: number | null;
     observedTestEdges: number | null;
+    testReachedFileCount?: number | null;
     callerCoverage: number | null;
     coverageStatus: ModuleTestsCoverageStatus;
   };

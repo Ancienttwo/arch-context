@@ -4,6 +4,7 @@ import { assessRefactor, type RefactorAssessmentInputV1 } from "../src/index";
 import {
   CONTESTED_MODEL,
   MODEL,
+  TRACKED_FILES,
   UNDECLARED_MODEL,
   digestOf,
   makeAssessmentInput,
@@ -232,6 +233,33 @@ describe("confidence", () => {
       "rollback:proposal",
       "tests:component.a"
     ]);
+  });
+
+  test("testsObserved follows how complete the test edges are (#715)", () => {
+    const testFile = "src/m/a/test/x.test.ts";
+    const confidenceOf = (coverage: "complete" | "partial", reached: boolean) => assessProposal(["src/m/a/x.ts"], {
+      snapshot: makeSnapshot({
+        trackedFiles: [...TRACKED_FILES, { path: testFile, lineCount: 5 }],
+        structuralFacts: {
+          coverage,
+          reasonCodes: [],
+          callEdges: reached
+            ? [{ fromPath: testFile, toPath: "src/m/a/x.ts", fromSymbol: "t", toSymbol: "x", kind: "calls" }]
+            : [],
+          callEdgeCount: reached ? 1 : 0,
+          callEdgeLimit: 1,
+          callEdgeLimitExceeded: coverage === "partial",
+          fileStructures: []
+        }
+      })
+    }).assessment.confidence;
+
+    expect(confidenceOf("complete", true)).toMatchObject({ callerCoverage: null, testsObserved: true });
+    expect(confidenceOf("complete", true).unresolvedEvidence).toEqual(["caller-coverage:component.a", "rollback:proposal"]);
+    expect(confidenceOf("complete", false).testsObserved).toBe(false);
+    expect(confidenceOf("partial", true).testsObserved).toBe(true);
+    expect(confidenceOf("partial", false).testsObserved).toBeNull();
+    expect(confidenceOf("partial", true).unresolvedEvidence).toContain("tests:component.a");
   });
 });
 

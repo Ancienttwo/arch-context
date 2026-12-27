@@ -418,6 +418,7 @@ export function moduleStatisticsInvariantIssues(module: ModuleStatisticsV1, pref
   issues.push(
     ...nonNegativeIntegerIssues(`${prefix}.tests.testFileCount`, module.tests.testFileCount),
     ...nonNegativeIntegerIssues(`${prefix}.tests.observedTestEdges`, module.tests.observedTestEdges),
+    ...nonNegativeIntegerIssues(`${prefix}.tests.testReachedFileCount`, module.tests.testReachedFileCount ?? null),
     ...ratioIssues(`${prefix}.tests.callerCoverage`, module.tests.callerCoverage),
     ...nonNegativeIntegerIssues(`${prefix}.uncertainty.unresolvedImports`, module.uncertainty.unresolvedImports)
   );
