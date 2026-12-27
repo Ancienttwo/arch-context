@@ -272,7 +272,9 @@ async function runCliUnchecked(command = "help", args: string[] = [], cwd: strin
     case "constraints": return runConstraintsCommand(args, cwd);
     case "resolve": return runResolveCommand(args, cwd, deps);
     case "help":
-    default: return generalHelpEnvelope();
+    case "--help":
+    case "-h": return generalHelpEnvelope();
+    default: return cliArgumentFailure(command, `Unknown command ${command}`);
     }
   };
   try {
@@ -284,6 +286,10 @@ async function runCliUnchecked(command = "help", args: string[] = [], cwd: strin
 }
 
 export async function runCliProcessEntry(argv: string[], cwd: string, versions: { node: string; bun?: string }): Promise<void> {
+  process.stdout.on("error", (error: NodeJS.ErrnoException) => {
+    if (error.code !== "EPIPE") throw error;
+    process.exit(process.exitCode ?? 0);
+  });
   const [, , command, ...args] = argv;
   const nodeEngineError = nodeEngineErrorEnvelope(command ?? "help", versions);
   if (nodeEngineError) {

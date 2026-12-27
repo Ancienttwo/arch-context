@@ -223,7 +223,7 @@ test("archctx hash fails closed for paths a ChangeSet could not write or files t
       [["--path", "package.json"], "Path is outside ArchContext write allowlist: package.json"],
       [["--path", path], `hash --path is not an existing file: ${path}`],
       [["--path", ".archcontext/model/nodes"], "hash --path is not an existing file: .archcontext/model/nodes"],
-      [["--path", ".archcontext/model/nodes/linked.yaml"], "Refusing to write through symlink: .archcontext/model/nodes/linked.yaml"]
+      [["--path", ".archcontext/model/nodes/linked.yaml"], "Refusing to follow symlink: .archcontext/model/nodes/linked.yaml"]
     ];
     for (const [args, message] of cases) {
       expect(await runCli("hash", args, root), args.join(" ")).toMatchObject({ ok: false, error: { code: "AC_SCHEMA_INVALID", message } });
