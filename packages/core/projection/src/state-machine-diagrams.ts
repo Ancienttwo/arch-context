@@ -1,25 +1,26 @@
 import type { StateMachineMachineReport, StateMachinePathStep, StateMachineRegion, StateMachineV1 } from "@archcontext/contracts";
 import { checkStateMachines } from "@archcontext/core/state-machine-engine";
+import type { EntitySummaryText } from "./entity-summary-text";
 
 /** Model-only §2.1 for one capability, machines in id order; absent machines add no bytes to its document. */
-export function renderStateMachineSection(machines: readonly StateMachineV1[]): string[] {
+export function renderStateMachineSection(machines: readonly StateMachineV1[], text: EntitySummaryText): string[] {
   if (machines.length === 0) return [];
   const ordered = [...machines].sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
   const reports = checkStateMachines(ordered, { protection: true });
-  return ["", "### 2.1 狀態機", ...ordered.flatMap((machine, index) => machineLines(machine, reports[index]!))];
+  return ["", `### 2.1 ${text.stateMachines}`, ...ordered.flatMap((machine, index) => machineLines(machine, reports[index]!, text))];
 }
 
-function machineLines(machine: StateMachineV1, report: StateMachineMachineReport): string[] {
+function machineLines(machine: StateMachineV1, report: StateMachineMachineReport, text: EntitySummaryText): string[] {
   return [
-    "", `#### ${machine.name}`, "", `- ID:\`${machine.id}\``,
-    `- 檢查:\`${report.reachableStates}\` 個可達全域狀態 / \`${report.transitions}\` 次轉移`,
+    "", `#### ${machine.name}`, "", `- ID${text.labelSeparator}\`${machine.id}\``,
+    `- ${text.check}${text.labelSeparator}\`${report.reachableStates}\` ${text.reachable} / \`${report.transitions}\` ${text.transitions}`,
     "", "```mermaid", "stateDiagram-v2", "  direction LR",
-    ...machine.regions.flatMap((region) => regionLines(machine, region)),
+    ...machine.regions.flatMap((region) => regionLines(machine, region, text)),
     ...classLines(machine, report),
-    "```", "", "| 規則 | 類型 | 結果 | 最短路徑 | 守衛 | 追蹤 |", "| --- | --- | --- | --- | --- | --- |",
-    ...resultRows(machine, report),
-    "", "| 事件 | 來源 |", "| --- | --- |",
-    ...eventRows(machine)
+    "```", "", text.rulesHeader, "| --- | --- | --- | --- | --- | --- |",
+    ...resultRows(machine, report, text),
+    "", text.eventsHeader, "| --- | --- |",
+    ...eventRows(machine, text)
   ];
 }
 
@@ -28,7 +29,7 @@ function stateNodeId(region: string, state: string): string {
 }
 
 /** The states and arrows of one region; a machine with several regions draws each as a composite state. */
-function regionLines(machine: StateMachineV1, region: StateMachineRegion): string[] {
+function regionLines(machine: StateMachineV1, region: StateMachineRegion, text: EntitySummaryText): string[] {
   const composite = machine.regions.length > 1;
   const indent = composite ? "    " : "  ";
   const lines: string[] = [];
@@ -42,7 +43,10 @@ function regionLines(machine: StateMachineV1, region: StateMachineRegion): strin
       const target = step.then[region.id];
       if (target === undefined) continue;
       const guards = machine.regions.filter((other) => other.id !== region.id && step.when[other.id] !== undefined)
-        .map((other) => ` [when ${other.label} is ${step.when[other.id]!.map((id) => other.states.find((state) => state.id === id)!.label).join(" or ")}]`).join("");
+        .map((other) => {
+          const states = step.when[other.id]!.map((id) => other.states.find((state) => state.id === id)!.label);
+          return ` [${text.when} ${other.label} ${text.is} ${states.join(` ${text.or} `)}]`;
+        }).join("");
       for (const source of step.when[region.id]!) {
         if (source === target) continue;
         const arrow = `${stateNodeId(region.id, source)} --> ${stateNodeId(region.id, target)}`;
@@ -83,7 +87,7 @@ function classLines(machine: StateMachineV1, report: StateMachineMachineReport):
 }
 
 /** One row per declared rule in declaration order, then one row per built-in break. */
-function resultRows(machine: StateMachineV1, report: StateMachineMachineReport): string[] {
+function resultRows(machine: StateMachineV1, report: StateMachineMachineReport, text: EntitySummaryText): string[] {
   const events = new Map(machine.events.map((event) => [event.id, event]));
   const regions = new Map(machine.regions.map((region) => [region.id, region]));
   const eventLabel = (step: StateMachinePathStep) => {
@@ -91,25 +95,25 @@ function resultRows(machine: StateMachineV1, report: StateMachineMachineReport):
     return `${event.label}${event.steps.length > 1 ? ` #${step.step}` : ""}`;
   };
   const pathLabel = (path: StateMachinePathStep[] | undefined) => path === undefined ? "—"
-    : path.length === 0 ? "初始狀態" : path.map(eventLabel).join(" → ");
+    : path.length === 0 ? text.initial : path.map(eventLabel).join(" → ");
   const rows = machine.rules.map((rule) => {
     const result = report.rules.find((result) => result.id === rule.id)!;
-    const protection = result.protectedBy === undefined ? "—" : result.protectedBy.length === 0 ? "無"
-      : result.protectedBy.map((guard) => `${eventLabel(guard)} / ${regions.get(guard.region)!.label}`).join("、");
+    const protection = result.protectedBy === undefined ? "—" : result.protectedBy.length === 0 ? text.none
+      : result.protectedBy.map((guard) => `${eventLabel(guard)} / ${regions.get(guard.region)!.label}`).join(text.separator);
     return `| \`${rule.id}\` ${rule.label} | \`${result.kind}\` | \`${result.status}\` | ${pathLabel(result.path)} | ${protection} | ${result.tracking ?? "—"} |`;
   });
   for (const failure of report.breaks) {
     const subject = failure.kind === "unreachable-state" ? `${failure.region}.${failure.state}`
       : failure.kind === "dead-step" ? `${failure.event}#${failure.step}`
-        : machine.regions.map((region) => `${region.id}=${failure.state[region.id]}`).join("、");
+        : machine.regions.map((region) => `${region.id}=${failure.state[region.id]}`).join(text.separator);
     rows.push(`| \`${subject}\` | \`${failure.kind}\` | \`broken\` | ${pathLabel(failure.kind === "deadlock" ? failure.path : undefined)} | — | — |`);
   }
   return rows;
 }
 
-function eventRows(machine: StateMachineV1): string[] {
+function eventRows(machine: StateMachineV1, text: EntitySummaryText): string[] {
   return machine.events.map((event) => {
-    const source = event.source.kind === "environment" ? "environment"
+    const source = event.source.kind === "environment" ? text.environment
       : `\`${event.source.path}${event.source.symbol === undefined ? "" : `#${event.source.symbol}`}\``;
     return `| \`${event.id}\` ${event.label} | ${source} |`;
   });

@@ -230,7 +230,7 @@ export interface ArchitectureCapabilityScaleV1 {
   lineCountBucket: ArchitectureScaleBucketV1;
 }
 
-/** Languages of the module-document skeleton headings (#302). */
+/** Languages for generated module text and new document headings. */
 export const ARCHITECTURE_DOCS_LANGUAGES = ["zh-Hant", "zh-Hans", "en"] as const;
 export type ArchitectureDocsLanguage = typeof ARCHITECTURE_DOCS_LANGUAGES[number];
 
