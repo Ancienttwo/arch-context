@@ -1,16 +1,13 @@
-import { basename } from "node:path";
 import {
-  ARCHITECTURE_DOCS_PROJECTION_MANIFEST_SCHEMA_VERSION,
   PROJECTION_TARGET_SCHEMA_VERSION,
   type ProjectionTargetV1,
   type ArchitectureHistory,
   type StateMachineV1
 } from "@archcontext/contracts";
-import { ancestorChain, nativeNodeSource, nodeSubtreeIds, type NativeModel, type NativeNode } from "@archcontext/core/architecture-domain";
+import { nativeNodeSource, type NativeModel, type NativeNode } from "@archcontext/core/architecture-domain";
 import { renderHistoryMarkdown } from "./architecture-history";
 import {
   REPO_HARNESS_PROJECTION_PROFILE,
-  RUNTIME_TOPOLOGY_DIAGRAM_PATH,
   contractFilesForNode,
   type ArchitectureDocumentationLayout,
   type ProjectionLayoutTargetDraft
@@ -24,12 +21,11 @@ import {
   renderEntityDecisionsSection,
   renderProjectionEntrypoints,
   renderRelationSummary,
+  renderScaleMagnitude,
   renderSemanticP1Section,
   renderSemanticP2Section
 } from "./docs-sections";
 import {
-  ARCHITECTURE_DOCS_GENERATED_BEGIN_PREFIX,
-  ARCHITECTURE_DOCS_GENERATED_END_PREFIX,
   ARCHITECTURE_DOCS_RENDERER_VERSION,
   type ArchitectureCapabilityScaleV1,
   type ArchitectureDecisionRecord,
@@ -37,7 +33,7 @@ import {
   type CapabilitySourceScaleSignal
 } from "./docs-types";
 import { exportDocumentationLikeC4Model, exportDocumentationStructurizrWorkspace, exportMermaidModel, pathSegment } from "./exports-dsl";
-import { scaleMagnitudeBucketLabel } from "./footprints";
+import type { EntitySummaryText } from "./entity-summary-text";
 import { entitySummarySkeleton, generatedEndMarker, generatedStartMarker } from "./regions";
 import { exportRuntimeTopologyMermaid, renderRuntimeTopologySummary } from "./runtime-topology";
 
@@ -91,6 +87,7 @@ export function renderTargetGeneratedBody(
   target: ProjectionTargetDraft,
   model: NativeModel,
   input: {
+    entityText: EntitySummaryText;
     scaleSignalsByNodeId: Map<string, CapabilitySourceScaleSignal>;
     scaleByNodeId: Map<string, ArchitectureCapabilityScaleV1>;
     semanticCompilationsByNodeId: Map<string, SemanticCapabilityDiagramCompilation>;
@@ -103,7 +100,7 @@ export function renderTargetGeneratedBody(
   if (target.type === "architecture-index") return renderArchitectureIndex(model, input.layout);
   if (target.type === "entity-summary") {
     const node = model.nodes.find((entry) => entry.id === target.scope.id)!;
-    return renderEntitySummary(node, model, {
+    return renderEntitySummary(node, model, input.entityText, {
       scaleSignal: input.scaleSignalsByNodeId.get(node.id),
       scale: input.scaleByNodeId.get(node.id),
       scaleByNodeId: input.scaleByNodeId,
@@ -169,14 +166,13 @@ function renderArchitectureIndex(model: NativeModel, layout: ArchitectureDocumen
  * scale signal is printed as an explicit "not derivable" note — never as an empty diagram fence, a
  * synthesised edge, or an invented line anchor.
  *
- * Nothing here is a function of the repository ref. Every value printed is derived from the
- * architecture model or from a measurement bucketed coarsely enough that ordinary edits under the
- * node's footprint do not move it, so a diff on this document means an architecture assertion
- * changed.
+ * The selected language, model, proof and bucketed measurements determine the bytes. The
+ * repository ref stays out of the region so unrelated commits do not change its digest.
  */
 function renderEntitySummary(
   node: NativeNode,
   model: NativeModel,
+  text: EntitySummaryText,
   input: {
     scaleSignal?: CapabilitySourceScaleSignal;
     /** `architectureCapabilityScale(scaleSignal)`, the buckets the document prints for this node. */
@@ -197,56 +193,58 @@ function renderEntitySummary(
   const incoming = model.relations.filter((relation) => relation.target === node.id);
   const outgoing = model.relations.filter((relation) => relation.source === node.id);
   const localContracts = contractFilesForNode(node);
-  // Direct `component` children (#299). A node without them renders exactly as before.
   const components = model.nodes.filter((entry) => entry.parent === node.id && entry.kind === "component");
+  const fact = (label: string, value: string) => `> **${label}**${text.labelSeparator}${value}`;
+  const paths = (values: readonly string[]) => values.map((path) => `\`${path}\``).join(text.separator);
+  const noRelations = `- ${text.none}${text.period}`;
   const lines = [
-    `> **狀態**:${node.status ? `\`${node.status}\`` : "未宣告(`status` 缺失)"}`,
-    `> **Capability ID**:\`${node.id}\`(kind \`${node.kind}\`)`,
-    `> **Matched Prefixes**:${include.length > 0 ? include.map((pattern) => `\`${pattern}\``).join("、") : "未宣告(`source.include` 缺失)"}`,
-    `> **Local Contracts**:${localContracts.length > 0 ? localContracts.map((entry) => `\`${entry}\``).join("、") : "未宣告(`extensions.localContracts` 缺失)"}`,
-    "> **事實優先級**:倉庫當前狀態 > 本文檔機器區 > 本文檔人工區。機器區(引言、§1、§2)由 ArchContext 從架構模型與源碼度量投影生成,手改會在下次投影被覆蓋。本文檔不記錄出處;本次投影所驗證的 commit 見 `docs/architecture/.projection-manifest.json`。",
+    fact(text.status, node.status ? `\`${node.status}\`` : text.missingStatus),
+    fact(text.capabilityId, `\`${node.id}\`${text.kindPrefix}\`${node.kind}\`${text.kindSuffix}`),
+    fact(text.prefixes, include.length > 0 ? paths(include) : text.missingPrefixes),
+    fact(text.contracts, localContracts.length > 0 ? paths(localContracts) : text.missingContracts),
+    fact(text.precedence, text.introduction),
     ...(node.summary ? ["", node.summary] : []),
     "",
-    "## 1. P1:能力架構地圖",
+    `## 1. ${text.p1}`,
     "",
-    "### 1.1 架構圖",
+    `### 1.1 ${text.diagram}`,
     "",
-    ...renderSemanticP1Section(input.semanticCompilation),
+    ...renderSemanticP1Section(input.semanticCompilation, text),
     "",
-    "### 1.2 模組職責表",
+    `### 1.2 ${text.responsibilities}`,
     "",
-    ...renderProjectionEntrypoints(node, components).lines,
+    ...renderProjectionEntrypoints(node, components, text).lines,
     "",
-    "### 1.3 規模信號",
+    `### 1.3 ${text.scale}`,
     "",
     ...(input.scaleSignal && input.scale
       ? [
-        `- 規模量級:\`${scaleMagnitudeBucketLabel(input.scale.fileCountBucket)}\` 個文件 / \`${scaleMagnitudeBucketLabel(input.scale.lineCountBucket)}\` 行`,
-        `- 匹配前綴:${input.scaleSignal.includePatterns.map((pattern) => `\`${pattern}\``).join("、")}`,
+        `- ${text.magnitude}${text.labelSeparator}${renderScaleMagnitude(input.scale, text)}`,
+        `- ${text.matched}${text.labelSeparator}${paths(input.scaleSignal.includePatterns)}`,
         ...(input.scaleSignal.excludePatterns.length > 0
-          ? [`- 排除前綴:${input.scaleSignal.excludePatterns.map((pattern) => `\`${pattern}\``).join("、")}`]
+          ? [`- ${text.excluded}${text.labelSeparator}${paths(input.scaleSignal.excludePatterns)}`]
           : []),
-        "- 推導:掃描 `source.include` 減 `source.exclude`,跳過 `.git/` 與 `node_modules/`,再按 1–2–5 階梯分桶。精確計數不入本文檔:量級足以回答「這個能力有多大」,而逐行計數會讓覆蓋範圍內任何一次源碼改動都改寫本文檔。"
+        `- ${text.derivation}`
       ]
-      : ["- 未宣告 `source.include`,規模信號無法推導。"]),
+      : [`- ${text.noScale}`]),
     "",
-    "### 1.4 依賴邊界",
+    `### 1.4 ${text.dependencies}`,
     "",
-    "出向關係:",
+    `${text.outgoing}${text.colon}`,
     "",
-    ...(outgoing.length === 0 ? ["- 無。"] : outgoing.map((relation) => `- \`${relation.kind}\` → \`${relation.target}\` — ${relation.intent}`)),
+    ...(outgoing.length === 0 ? [noRelations] : outgoing.map((relation) => `- \`${relation.kind}\` → \`${relation.target}\` — ${relation.intent}`)),
     "",
-    "入向關係:",
+    `${text.incoming}${text.colon}`,
     "",
-    ...(incoming.length === 0 ? ["- 無。"] : incoming.map((relation) => `- \`${relation.kind}\` ← \`${relation.source}\` — ${relation.intent}`)),
-    ...renderComponentOutboundRelations(components, model.relations),
-    ...renderComponentTable(components, input.scaleByNodeId),
-    ...renderEntityDecisionsSection(node, model.nodes, input.decisions, input.targetPath),
+    ...(incoming.length === 0 ? [noRelations] : incoming.map((relation) => `- \`${relation.kind}\` ← \`${relation.source}\` — ${relation.intent}`)),
+    ...renderComponentOutboundRelations(components, model.relations, text),
+    ...renderComponentTable(components, input.scaleByNodeId, text),
+    ...renderEntityDecisionsSection(node, model.nodes, input.decisions, input.targetPath, text),
     "",
-    "## 2. P2:端到端數據流",
+    `## 2. ${text.p2}`,
     "",
-    ...renderSemanticP2Section(input.semanticCompilation),
-    ...renderStateMachineSection(input.stateMachines)
+    ...renderSemanticP2Section(input.semanticCompilation, text),
+    ...renderStateMachineSection(input.stateMachines, text)
   ];
   return `${lines.join("\n")}\n`;
 }

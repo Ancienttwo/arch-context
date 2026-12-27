@@ -2705,10 +2705,15 @@ describe("archctx CLI", () => {
     }
   });
 
-  test("github is not a command: it answers the command list, which omits it", async () => {
-    const result = await runCli("github", ["connect"], tmpdir()) as any;
-    expect(result).toMatchObject({ ok: true, requestId: "help" });
-    expect(result.data.commands).not.toContain("github");
+  test("github fails as an unknown command and general help omits it", async () => {
+    const result = await runCli("github", ["connect"], tmpdir());
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "AC_SCHEMA_INVALID", action: "correct-command-arguments", reasonCode: "cli-input-invalid" }
+    });
+    const help = await runCli("help", [], tmpdir());
+    expect(help).toMatchObject({ ok: true, requestId: "help" });
+    expect((help.data as any).commands).not.toContain("github");
   });
 
   test("CLI exposes repo and landscape commands without changing single-repo defaults", async () => {

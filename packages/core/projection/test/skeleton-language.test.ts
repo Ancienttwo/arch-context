@@ -83,7 +83,7 @@ const EXPECTED_SKELETONS: Record<ArchitectureDocsLanguage, { before: string; aft
   }
 };
 
-describe("module document skeleton language (#302)", () => {
+describe("module document language", () => {
   test("without docs.language a new document keeps the legacy skeleton byte for byte", () => {
     expect(outside(entity(render(), "module.payment"))).toEqual(LEGACY_SKELETON);
   });
@@ -93,16 +93,20 @@ describe("module document skeleton language (#302)", () => {
   });
 
   for (const language of ARCHITECTURE_DOCS_LANGUAGES) {
-    test(`a new document gets the ${language} skeleton; the generated region does not change`, () => {
+    test(`a new document gets the ${language} skeleton and generated region`, () => {
       const legacy = entity(render(), "module.payment");
       const localized = entity(render({ docsLanguage: language }), "module.payment");
       expect(outside(localized)).toEqual(EXPECTED_SKELETONS[language]);
-      expect(localized.generatedBodyDigest).toBe(legacy.generatedBodyDigest);
-      expect(localized.target).toEqual(legacy.target);
+      expect(localized.target.targetId).toBe(legacy.target.targetId);
+      expect(localized.generatedBodyDigest).not.toBe(legacy.generatedBodyDigest);
+      expect(localized.target.sourceDigest).not.toBe(legacy.target.sourceDigest);
+      const missingStatus = { "zh-Hant": "未宣告（缺少 `status`）", "zh-Hans": "未声明（缺少 `status`）", en: "Not declared (`status` is missing)" };
+      expect(localized.body).toContain(missingStatus[language]);
+      if (language === "en") expect(localized.body).not.toMatch(/\p{Script=Han}/u);
     });
   }
 
-  test("a re-render never rewrites the headings of an existing document, whatever docs.language says", () => {
+  test("a language change replaces only the generated regions and settles after one projection", () => {
     const first = render();
     const existingFiles = [...first.files.map(({ path, body }) => ({ path, body })), first.manifest];
     const payment = entity(first, "module.payment");
@@ -110,9 +114,23 @@ describe("module document skeleton language (#302)", () => {
     const seeded = existingFiles.map((file) => file.path === payment.path ? { ...file, body: withHumanText } : file);
     for (const language of ARCHITECTURE_DOCS_LANGUAGES) {
       const again = render({ docsLanguage: language, existingFiles: seeded });
-      expect(entity(again, "module.payment").body).toBe(withHumanText);
-      expect(entity(again, "module.billing").body).toBe(entity(first, "module.billing").body);
-      expect(again.drift.diffs.filter((diff) => diff.path !== first.manifest.path)).toEqual([]);
+      const fresh = render({ docsLanguage: language });
+      for (const id of ["module.payment", "module.billing"]) {
+        const previous = entity(first, id);
+        const existing = id === "module.payment" ? withHumanText : previous.body;
+        const expected = entity(fresh, id);
+        const { before, after } = outside(expected);
+        const region = expected.body.slice(before.length, -after.length);
+        const preserved = outside({ ...previous, body: existing });
+        expect(entity(again, id).body).toBe(preserved.before + region + preserved.after);
+        expect(entity(again, id).target).toEqual(expected.target);
+      }
+      expect(again.drift.diffs.filter((diff) => diff.path !== first.manifest.path).map((diff) => [diff.path, diff.reasonCode])).toEqual([
+        [entity(first, "module.billing").path, "projection-generated-region-stale"],
+        [payment.path, "projection-generated-region-stale"]
+      ]);
+      const settled = render({ docsLanguage: language, existingFiles: [...again.files, again.manifest] });
+      expect(settled.drift.diffs).toEqual([]);
     }
   });
 

@@ -339,6 +339,32 @@ describe("ADR-0059 Slice S1 contracts & content-addressed SQLite store", () => {
     }
   });
 
+  test.each(["sqliteCache", "blob_decl_ftsCache", "blobXdecl_fts_data", "blob_declXfts_data"])(
+    "refuses a code-facts schema with an extra table named %s without changing its bytes",
+    (name) => {
+      const dir = mkdtempSync(join(tmpdir(), "archctx-cf-schema-"));
+      const dbPath = join(dir, "code-facts.sqlite");
+      try {
+        CodeFactsBlobStore.openWritable(dbPath).close();
+        const raw = new Database(dbPath);
+        try {
+          // Keep the entire fixture in the main file so a switch back to WAL would change its bytes.
+          raw.exec(`PRAGMA journal_mode = DELETE; CREATE TABLE ${name} (id INTEGER);`);
+        } finally {
+          raw.close();
+        }
+        const before = readFileSync(dbPath);
+        const refusal = expect.objectContaining({ code: "AC_PRECONDITION_FAILED", reasonCode: "local-store-unproven-file" });
+        expect(() => CodeFactsBlobStore.openReadOnly(dbPath)?.close()).toThrow(refusal);
+        expect(readFileSync(dbPath)).toEqual(before);
+        expect(() => CodeFactsBlobStore.openWritable(dbPath).close()).toThrow(refusal);
+        expect(readFileSync(dbPath)).toEqual(before);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  );
+
   test("preserves existing parent directory mode while tightening newly created directories (#660)", () => {
     if (process.platform === "win32") return;
     const scratch = mkdtempSync(join(tmpdir(), "archctx-cf-dirmode-"));

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://archcontext.dev/schemas/runtime/runtime-verify.schema.json",
-  "title": "RuntimeVerifyV1",
+  "title": "RuntimeVerifyV2",
   "additionalProperties": false,
   "type": "object",
   "required": [
@@ -13,7 +13,7 @@
   ],
   "properties": {
     "schemaVersion": {
-      "const": "archcontext.runtime-verify/v1"
+      "const": "archcontext.runtime-verify/v2"
     },
     "base": {
       "minLength": 1,

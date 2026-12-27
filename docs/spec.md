@@ -193,7 +193,7 @@ status with no item or byte budget.
 
 ### Read-Only PR Verification and Batch Impact
 
-- `archctx verify --base <ref> --json` returns `archcontext.runtime-verify/v1` with resolved base
+- `archctx verify --base <ref> --json` returns `archcontext.runtime-verify/v2` with resolved base
   and HEAD and seven check results under `checks` (`validate`, `flows`, `state-machines`,
   `constraints`, `docs`, `projection`, `debt`). The command loads the native worktree model once and
   shares one zero-copy read-only `code-facts.sqlite` handle under `<stateRoot>/repositories/`.

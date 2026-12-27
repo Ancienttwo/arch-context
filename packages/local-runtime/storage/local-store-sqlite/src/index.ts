@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ARCHCONTEXT_LOCAL_STORE_PATH_ENV, runtimeStatePaths } from "../../runtime-state-paths/src/index";
 import { acquireOsLock, assertStoreFileAdmissible, ensurePrivateDir, isOsLockHeld, storeWriterLockPath, type OsLock } from "./os-lock";
+import { SELECT_USER_SCHEMA_OBJECTS } from "./schema-objects";
 export { ARCHCONTEXT_STATE_DIR_ENV, ARCHCONTEXT_LOCAL_STORE_PATH_ENV, defaultArchContextStateRoot, runtimeStatePaths, type RuntimeStatePaths } from "../../runtime-state-paths/src/index";
 
 const runtimeRequire = createRequire(import.meta.url);
@@ -194,7 +195,7 @@ function classifyLocalStoreDatabase(db: SqliteDatabase): {
   const userVersion = Number(versionRow?.user_version ?? 0);
   const masterRows = db
     .prepare(
-      "SELECT type, name, sql FROM sqlite_master WHERE type IN ('table', 'view', 'trigger', 'index') AND name NOT LIKE 'sqlite_%' AND (type != 'index' OR sql IS NOT NULL)"
+      `${SELECT_USER_SCHEMA_OBJECTS} AND type IN ('table', 'view', 'trigger', 'index') AND (type != 'index' OR sql IS NOT NULL)`
     )
     .all();
 

@@ -51,14 +51,18 @@ Adopting the rows in a repository whose manifest has none: run `archctx docs app
 
 ### Module document language
 
-A new module document gets a skeleton outside the generated region: the title and empty `## 3`, `## 4` and `## Optimization Backlog` headings. Set `docs.language` in `.archcontext/manifest.yaml` to select the language of the title and the `## 3` and `## 4` headings:
+Set `docs.language` in `.archcontext/manifest.yaml` to choose the language of module documents. The supported values are `zh-Hant` (Traditional Chinese), `zh-Hans` (Simplified Chinese) and `en` (English).
 
 ```yaml
 docs:
-  language: zh-Hans # zh-Hant, zh-Hans or en
+  language: zh-Hans
 ```
 
-Without `docs.language`, the renderer writes the headings of earlier releases (`## 3. P3:設計決策與不變量`). Any other value fails the projection with `architecture-docs-language-invalid`. The setting applies only to a module document that does not exist yet. The projection never rewrites the skeleton of an existing document, so a change of the setting does not change existing headings. To change them, edit them by hand: they are outside the generated region. The generated region (the intro, `## 1` and `## 2`) stays in Traditional Chinese.
+Each projection renders the introduction, `## 1` and `## 2` in the selected language, including component tables, the ADR heading in §1.6 and state machine reports in §2.1 when present. Model text, ADR titles, identifiers and diagnostic details keep their source values. After changing the setting, run the usual projection plan and apply. The generated regions update without a migration.
+
+For new documents, the setting also selects the title and the `## 3` and `## 4` headings. Existing titles, headings and notes outside the generated markers stay untouched. Edit those by hand if needed. Keep the `## Optimization Backlog` heading in English so readers can locate it.
+
+Leaving `docs.language` unset preserves the original document bytes and `sourceDigest`. Unsupported values fail the projection with `architecture-docs-language-invalid`.
 
 `complete_task` validates active documentation projections when `docs/architecture/.projection-manifest.json` exists. A successful completion must have projection drift count zero.
 

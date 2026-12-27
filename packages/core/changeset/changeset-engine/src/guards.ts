@@ -289,19 +289,19 @@ export function buildManifestUpdateBody(root: string, draft: ChangeSetDraft): st
   return renderManifestFieldsUpdate(readFileSync(absolute, "utf8"), operation.fields);
 }
 
-export function assertModelValidationPassed(result: ModelValidationResult, draft: ChangeSetDraft, phase: "before" | "after"): void {
+export function modelValidationFailure(result: ModelValidationResult, draft: ChangeSetDraft, phase: "before" | "after"): FailureError | undefined {
   // The base may have dangling references or schema errors on nodes this draft repairs.
   // The after-apply model must be fully valid.
   const errors = phase === "before" ? changeSetBaseModelBlockingErrors(result, draft) : result.errors;
   const blocked = phase === "before" ? errors.length > 0 : !result.valid;
-  if (blocked) {
-    const path = errors[0]?.match(/^(\.archcontext\/.+?): /)?.[1];
-    const error = new FailureError("AC_SCHEMA_INVALID", "native-context-model-invalid", {
-      invariant: `model-validation-${phase}-apply`,
-      ...(path ? { path } : {})
-    });
-    // Keep the local diagnostic. Public adapters publish only the classified failure.
-    error.message = `ChangeSet model validation failed ${phase} apply: ${errors.join("; ") || "unknown validation error"}`;
-    throw error;
-  }
+  if (!blocked) return undefined;
+  const path = errors[0]?.match(/^(\.archcontext\/.+?): /)?.[1];
+  const error = new FailureError("AC_SCHEMA_INVALID", "native-context-model-invalid", {
+    invariant: `model-validation-${phase}-apply`,
+    ...(path ? { path } : {}),
+    // The validator reports whole-model errors. The native failure policy bounds the public list.
+    ...(phase === "after" ? { issues: errors.map(invariant => ({ entityId: "model", field: "$", invariant })) } : {})
+  });
+  error.message = `ChangeSet model validation failed ${phase} apply: ${errors.join("; ") || "unknown validation error"}`;
+  return error;
 }

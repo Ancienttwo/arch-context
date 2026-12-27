@@ -38,6 +38,7 @@ import { classifyArchitectureMajorChange, compileArchitectureSemanticState } fro
 import { renderAgentContextProjection } from "./agent-context";
 import { assertArchitectureDocsLanguage, semanticArchitectureNodes } from "./docs-inputs";
 import { normalizeNativeModel } from "./exports-dsl";
+import { ENTITY_SUMMARY_TEXT } from "./entity-summary-text";
 import { architectureDocumentationTargetDrafts, projectionTarget, renderTargetGeneratedBody } from "./docs-renderer";
 import {
   ARCHITECTURE_DOCS_RENDERER_VERSION,
@@ -161,8 +162,8 @@ export function renderArchitectureDocumentationProjection(input: {
    */
   architectureHistory?: ArchitectureHistory;
   /**
-   * `docs.language` (`loadArchitectureDocumentationLanguage`): the headings of a new module
-   * document's skeleton. An existing document keeps its headings. Absent writes the legacy headings.
+   * `docs.language` controls generated module text and new skeletons. Existing human sections
+   * keep their headings. Omitting the setting preserves the legacy bytes.
    */
   docsLanguage?: ArchitectureDocsLanguage;
   rendererVersion?: typeof ARCHITECTURE_DOCS_RENDERER_VERSION;
@@ -247,6 +248,7 @@ export function renderArchitectureDocumentationProjection(input: {
   // carries it: a marker records only the target, the renderer version and the output digest of
   // its own body, and a row records the output digest.
   const docsLanguage = input.docsLanguage === undefined ? undefined : assertArchitectureDocsLanguage(input.docsLanguage);
+  const entityText = ENTITY_SUMMARY_TEXT[docsLanguage ?? "legacy"];
   const targetDrafts = architectureDocumentationTargetDrafts(model, layout, docsLanguage);
   // Every declared footprint is documented by the entity-summary target of its nearest
   // ancestor-or-self that has one, or by both topology targets for a topology node; a footprint no
@@ -284,6 +286,7 @@ export function renderArchitectureDocumentationProjection(input: {
     // A node that declares `source.include` with no measured scale signal throws
     // `architecture-docs-projection-scale-signal-missing` here.
     const generatedBody = renderTargetGeneratedBody(draft, model, {
+      entityText,
       scaleSignalsByNodeId,
       scaleByNodeId,
       semanticCompilationsByNodeId,

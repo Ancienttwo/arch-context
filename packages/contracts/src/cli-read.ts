@@ -1,7 +1,7 @@
 import type { ArchitectureDebtReportV1 } from "./architecture-debt";
 import type { ContractDriftPacketV1, IntentProfileV1 } from "./intent-drift";
 import type { ProjectionSliceV1 } from "./projection";
-import type { RuntimeVerifyV1 } from "./runtime-verify";
+import type { RuntimeVerifyV2 } from "./runtime-verify";
 import type { ArchContextError } from "./schema";
 import {
   ArchContextErrorSchema,
@@ -137,7 +137,7 @@ export const CliCheckPrOutputSchema = StrictObject({
   baseSha: GitOidSchema,
   headSha: GitOidSchema,
   blockingChecks: Type.Array(Type.String({ minLength: 1 })),
-  verify: Ref<RuntimeVerifyV1>("https://archcontext.dev/schemas/runtime/runtime-verify.schema.json"),
+  verify: Ref<RuntimeVerifyV2>("https://archcontext.dev/schemas/runtime/runtime-verify.schema.json"),
   slice: Type.Optional(CliCheckSliceArmSchema as unknown as typeof JsonObjectSchema)
 });
 export type CliCheckPrOutputV1 = Omit<Static<typeof CliCheckPrOutputSchema>, "slice"> & {
