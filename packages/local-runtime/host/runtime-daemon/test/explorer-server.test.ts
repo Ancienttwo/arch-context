@@ -1,4 +1,5 @@
 import { createInitializedGitRepo, rmSync, tempRepo, removeTempRepo, createStartedTestDaemon } from "./runtime-test-fixtures";
+import { execFileSync } from "node:child_process";
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -312,6 +313,23 @@ summary: Add an Explorer module
         .filter((item) => item.verificationStatus === "DRIFT")
         .flatMap((item) => item.provenance.declaredEntityIds);
       expect(driftIds).toEqual([entityId]);
+
+      // Removing a committed node must not flag an unchanged committed node that shifts into a capped page.
+      rmSync(join(root, ".archcontext", "model", "nodes", `${entityId}.yaml`));
+      for (const name of ["module.a", "module.b", "module.c"]) {
+        writeFileSync(
+          join(root, ".archcontext", "model", "nodes", `${name}.yaml`),
+          `schemaVersion: archcontext.node/v2\nid: ${name}\nkind: module\nname: ${name}\nstatus: active\nsummary: Committed\n`,
+          "utf8"
+        );
+      }
+      execFileSync("git", ["add", "."], { cwd: root });
+      execFileSync("git", ["-c", "user.name=ArchContext Test", "-c", "user.email=archcontext@example.test", "commit", "-m", "add three modules"], { cwd: root });
+      rmSync(join(root, ".archcontext", "model", "nodes", "module.a.yaml"));
+      const cappedRes = await fetch(`${url}projection/v2?maxNodes=2&maxRelations=20`, { headers });
+      expect(cappedRes.status).toBe(200);
+      const capped = (await cappedRes.json() as { data: ExplorerProjectionV2 }).data;
+      expect(capped.occurrences.filter((item) => item.verificationStatus === "DRIFT")).toEqual([]);
     } finally {
       await daemon?.stop();
       removeTempRepo(root);

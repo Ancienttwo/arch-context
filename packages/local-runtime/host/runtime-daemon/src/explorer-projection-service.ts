@@ -212,21 +212,22 @@ export class ExplorerProjectionService {
       backlinks: 0
     }, [...activeState.entities.reduce((counts, entity) => counts.set(entity.kind, (counts.get(entity.kind) ?? 0) + 1), new Map<string, number>()).entries()]
       .map(([kind, count]) => ({ kind, count })).sort((a, b) => a.kind.localeCompare(b.kind)), bindingRows.length > readPlan.limits.maxBindings);
-    const gitComparisonGraph = selectProjectionGraphFromAuthority(readPlan, yamlPlan.state);
-    const headComparisonGraph = readCommittedHeadComparisonGraph(
+    const headComparisonState = readCommittedHeadComparisonState(
       root,
       scope,
-      readPlan,
       worktreeFiles,
-      gitComparisonGraph,
+      yamlPlan.state,
       this.context.clock()
     );
+    const totalStateItems =
+      headComparisonState.entities.length + headComparisonState.relations.length + headComparisonState.constraints.length
+      + yamlPlan.state.entities.length + yamlPlan.state.relations.length + yamlPlan.state.constraints.length + 1;
     const boundedDrift = diffArchitectureLedgerBookStates({
-      previousState: headComparisonGraph,
-      nextState: gitComparisonGraph,
+      previousState: headComparisonState,
+      nextState: yamlPlan.state,
       fromRef: "git-head",
       toRef: "worktree",
-      maxItems: readPlan.limits.maxGraphRows,
+      maxItems: Math.max(readPlan.limits.maxGraphRows, totalStateItems),
       maxBytes: 10_000_000
     });
     const projectionInput = {
@@ -300,12 +301,11 @@ function isCommittedModelPath(path: string): boolean {
   return MODEL_DIR_PREFIXES.some((prefix) => path.startsWith(prefix)) && /\.(ya?ml|md)$/.test(path);
 }
 
-function readCommittedHeadComparisonGraph(
+function readCommittedHeadComparisonState(
   root: string,
   scope: ArchitectureLedgerScope,
-  readPlan: ReturnType<typeof planProjectionRead>,
   worktreeFiles: readonly ModelFile[],
-  worktreeGraph: ArchitectureLedgerGraphState,
+  worktreeState: ArchitectureLedgerGraphState,
   createdAt: string
 ): ArchitectureLedgerGraphState {
   let treeOid: string;
@@ -332,7 +332,7 @@ function readCommittedHeadComparisonGraph(
     headFiles.length === worktreeFiles.length
     && headFiles.every((file, index) => file.path === worktreeFiles[index]!.path && file.digest === worktreeFiles[index]!.digest)
   ) {
-    return worktreeGraph;
+    return worktreeState;
   }
   if (!headFiles.some((file) => file.path === ".archcontext/manifest.yaml" || file.path.startsWith(".archcontext/model/"))) {
     return emptyArchitectureLedgerState();
@@ -345,7 +345,7 @@ function readCommittedHeadComparisonGraph(
       createdAt,
       command: "archctx explorer projection"
     });
-    return selectProjectionGraphFromAuthority(readPlan, headPlan.state);
+    return headPlan.state;
   } catch {
     return emptyArchitectureLedgerState();
   }
