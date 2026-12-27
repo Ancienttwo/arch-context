@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "archcontext.runtime-verify/v1",
+  "schemaVersion": "archcontext.runtime-verify/v2",
   "base": "origin/main",
   "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",

@@ -173,13 +173,17 @@ test("verify-green requires positive sync evidence even when validation returns 
     const sync = () => runCli("sync", ["--check", "--json"], root);
     const verify = () => runCli("checkpoint", ["--verify-green", "--json"], root, { runtimeClient: {} as any });
     expect(await sync()).toMatchObject({ ok: true, data: { fresh: true } });
-    expect(await verify()).toMatchObject({ ok: true, data: { light: "green", autoExtinguishReady: true } });
+    expect(await verify()).toMatchObject({
+      ok: true, data: { measurement: "unconfigured", light: "yellow", autoExtinguishReady: false, provenance: { projectionFresh: true } }
+    });
 
     const page = join(root, manifestTargetPath(root, KEPT));
     const original = readFileSync(page);
     rmSync(page);
     expect(await sync()).toMatchObject({ ok: true, data: { fresh: false } });
-    expect(await verify()).toMatchObject({ ok: true, data: { light: "red", autoExtinguishReady: false } });
+    expect(await verify()).toMatchObject({
+      ok: true, data: { measurement: "unconfigured", light: "red", autoExtinguishReady: false, blockers: [{ kind: "projection-stale" }] }
+    });
     writeFileSync(page, original);
 
     // The model can still be loaded. Validation succeeds as an operation but supplies no freshness.

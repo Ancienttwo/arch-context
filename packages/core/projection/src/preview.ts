@@ -5,12 +5,13 @@ import {
   type ProjectionSliceCapabilityV1
 } from "@archcontext/contracts";
 import { matchesGlob, nativeNodeSource, type NativeModel } from "@archcontext/core/architecture-domain";
+import { ENTITY_SUMMARY_TEXT } from "./entity-summary-text";
 import { renderProjectionEntrypoints } from "./docs-sections";
 import { resolveArchitectureDocumentationLayout, type ArchitectureProjectionProfile } from "./layout";
 import { compileSemanticP1, renderSemanticFlowchartSource, semanticP1Scope } from "./semantic-diagrams";
 
-const SLICE_DIAGRAM_HEADING = "1.1 架構圖";
-const SLICE_ENTRYPOINTS_HEADING = "1.2 模組職責表";
+// A slice compares model revisions without reading either document or its language setting.
+const sliceText = ENTITY_SUMMARY_TEXT.legacy;
 
 function projectionSliceRevision(model: NativeModel, profile: ArchitectureProjectionProfile) {
   return {
@@ -57,14 +58,14 @@ export function renderArchitectureProjectionSlice(input: {
       `### [${capabilityId}](${modulePath})`,
       "",
       ...(current ? [
-        `#### ${SLICE_DIAGRAM_HEADING}`,
+        `#### 1.1 ${sliceText.diagram}`,
         "",
         ...(diagramMermaid ? ["```mermaid", diagramMermaid, "```"] : [
-          "> **human-action-required**: P1 semantic authority is unprovable; no diagram was generated.",
+          `> **human-action-required**: ${sliceText.noP1}`,
           ...current.p1.diagnostics.map(({ code, detail }) => `- \`${code}\`: ${detail}`)
         ]),
         "",
-        `#### ${SLICE_ENTRYPOINTS_HEADING}`,
+        `#### 1.2 ${sliceText.responsibilities}`,
         "",
         ...current.lines
       ] : ["Capability removed."])
@@ -110,7 +111,7 @@ function renderSliceSections({ model, nodes }: ReturnType<typeof projectionSlice
   const components = model.nodes.filter((entry) => entry.parent === capabilityId && entry.kind === "component");
   const p1 = compileSemanticP1(capabilityId, model.nodes, model.relations, scope);
   const entriesByNode = new Map([node, ...components].map((entry) => [entry.id, JSON.stringify(nativeNodeSource(entry)?.entrypoints ?? [])]));
-  return { p1, entriesByNode, ...renderProjectionEntrypoints(node, components) };
+  return { p1, entriesByNode, ...renderProjectionEntrypoints(node, components, sliceText) };
 }
 
 function renderTargetedSliceDiagram({ p1 }: ReturnType<typeof renderSliceSections>, targets: ReadonlySet<string>): string {

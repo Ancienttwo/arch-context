@@ -28,6 +28,7 @@
     "@archcontext/core": "workspace:*",
     "@node-rs/jieba": "^2.0.1",
     "@vscode/tree-sitter-wasm": "0.3.1",
-    "koffi": "3.1.6"
+    "koffi": "3.1.6",
+    "smol-toml": "1.9.1"
   }
 }
