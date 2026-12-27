@@ -1,9 +1,10 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { REVIEW_FAIL_ON_CATEGORIES, stableYaml, type Json } from "@archcontext/contracts";
 import { assertPathHasNoSymlinkSegments } from "@archcontext/core/changeset-engine";
 import { writeFileWithoutFollowingSymlinks } from "@archcontext/local-runtime/descriptor-write";
 import { rebuildGeneratedProjection, withTrailingNewline } from "./generated-projection";
+import { discoverCandidateDirs } from "./workspace-inference";
 
 export { planGeneratedProjection, rebuildGeneratedProjection, type GeneratedProjectionOperation } from "./generated-projection";
 
@@ -160,7 +161,7 @@ export function initializeArchContextModel(
   root: string,
   productName = "ArchContext Project",
   options: InitializeArchContextOptions = {}
-): { inferredNodeIds: string[]; instructionsProjection: boolean } {
+): { inferredNodeIds: string[]; instructionsProjection: boolean; warnings?: string[] } {
   const productId = `product.${productName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "app"}`;
   const files: Array<{ path: string; body: string }> = [];
   const addYaml = (path: string, value: Json) => files.push({ path, body: stableYaml(value) });
@@ -233,6 +234,9 @@ export function initializeArchContextModel(
     rebuildGeneratedProjection(root);
     return {
       inferredNodeIds: inferred.map((entry) => entry.nodeId),
+      ...(options.infer && inferred.length === 0
+        ? { warnings: ["Inference found no candidate directories. Wrote the placeholder capability.architecture.context."] }
+        : {}),
       instructionsProjection: !(options.modelOnly === true || options.noInstructions === true)
     };
   } catch (error) {
@@ -240,8 +244,6 @@ export function initializeArchContextModel(
     throw error;
   }
 }
-
-const IGNORED_INFER_DIRS = new Set([".git", ".archcontext", ".codegraph", ".claude", ".codex", "node_modules", "dist", "build", "coverage", "test", "tests", "__tests__"]);
 
 interface InferredCapabilityEntry {
   dir: string;
@@ -279,62 +281,6 @@ function inferInitialCapabilities(root: string): InferredCapabilityEntry[] {
     entries.push({ dir, nodeId, slug, displayName });
   }
   return entries;
-}
-
-function discoverCandidateDirs(root: string): string[] {
-  if (!existsSync(root)) return [];
-  const discovered = new Set<string>();
-  const pkgPath = resolve(root, "package.json");
-  if (existsSync(pkgPath)) {
-    try {
-      const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { workspaces?: unknown };
-      const patterns = Array.isArray(pkg.workspaces)
-        ? pkg.workspaces
-        : pkg.workspaces && typeof pkg.workspaces === "object" && Array.isArray((pkg.workspaces as { packages?: unknown }).packages)
-          ? (pkg.workspaces as { packages: unknown[] }).packages
-          : [];
-      for (const raw of patterns) {
-        if (typeof raw !== "string") continue;
-        const clean = raw.replace(/\/\*+$/, "").replace(/^\/+|\/+$/g, "");
-        if (!clean || clean.includes("*")) continue;
-        const abs = resolve(root, clean);
-        if (!existsSync(abs)) continue;
-        if (raw.endsWith("/*") || raw.endsWith("/**")) {
-          for (const entry of readdirSync(abs, { withFileTypes: true })) {
-            if (entry.isDirectory() && !IGNORED_INFER_DIRS.has(entry.name) && !entry.name.startsWith(".")) {
-              discovered.add(`${clean}/${entry.name}`);
-            }
-          }
-        } else if (lstatIfExists(abs)?.isDirectory()) {
-          discovered.add(clean);
-        }
-      }
-    } catch {
-      // Ignore malformed package.json during optional inference.
-    }
-  }
-  if (discovered.size === 0) {
-    for (const container of ["packages", "apps", "services", "libs"]) {
-      const abs = resolve(root, container);
-      if (!existsSync(abs)) continue;
-      for (const entry of readdirSync(abs, { withFileTypes: true })) {
-        if (entry.isDirectory() && !IGNORED_INFER_DIRS.has(entry.name) && !entry.name.startsWith(".")) {
-          discovered.add(`${container}/${entry.name}`);
-        }
-      }
-    }
-  }
-  if (discovered.size === 0) {
-    const srcAbs = resolve(root, "src");
-    if (existsSync(srcAbs)) {
-      for (const entry of readdirSync(srcAbs, { withFileTypes: true })) {
-        if (entry.isDirectory() && !IGNORED_INFER_DIRS.has(entry.name) && !entry.name.startsWith(".")) {
-          discovered.add(`src/${entry.name}`);
-        }
-      }
-    }
-  }
-  return [...discovered].sort().slice(0, 32);
 }
 
 function lstatIfExists(path: string) {

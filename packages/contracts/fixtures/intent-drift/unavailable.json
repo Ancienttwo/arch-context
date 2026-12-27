@@ -1,0 +1,45 @@
+{
+  "schemaVersion": "archcontext.contract-drift-packet/v1",
+  "repositoryId": "repo.8f3a000011112222",
+  "worktreePath": "/tmp/app-wt-feat-pay",
+  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "headSha": "working-tree",
+  "light": "red",
+  "autoExtinguishReady": false,
+  "activeIntents": [],
+  "blockers": [
+    {
+      "id": "drift_4b7f75a1fca1f886",
+      "kind": "model-parse-failure",
+      "visualLens": "topology",
+      "affectedNodes": [],
+      "diffAttribution": {
+        "file": ".archcontext/model/nodes/capability.workers.yaml",
+        "addedLines": [
+          7
+        ],
+        "offendingSpecifier": "MODEL_PARSE_FAILURE"
+      },
+      "blastRadius": {
+        "upstreamCallers": [],
+        "downstreamTargets": []
+      },
+      "humanSummary": "Architecture model file .archcontext/model/nodes/capability.workers.yaml failed to parse at line 7 (yaml-syntax-error).",
+      "agentRepairDirective": {
+        "why": "MODEL_PARSE_FAILURE: .archcontext model declaration in .archcontext/model/nodes/capability.workers.yaml line 7 is malformed (yaml-syntax-error).",
+        "howToFix": "Fix the YAML syntax or schema error in .archcontext/model/nodes/capability.workers.yaml around line 7 and validate the model.",
+        "verifyCommand": "archctx checkpoint --verify-green --json"
+      },
+      "severity": "error"
+    }
+  ],
+  "advisories": [],
+  "provenance": {
+    "comparisonScope": "head-to-worktree",
+    "projectionFresh": true,
+    "filesEvaluated": 0,
+    "hunksEvaluated": 0
+  },
+  "measurement": "unavailable",
+  "packetDigest": "sha256:27b08ed0936eaabeee9daaeb5cc8eb535fc889f696fb59d2f97cd7f77d9ecd86"
+}

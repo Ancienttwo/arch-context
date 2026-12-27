@@ -203,8 +203,8 @@ export function runContractDriftCommand(
       ...(options.databasePath !== undefined ? { databasePath: options.databasePath } : {}),
       allowUnconfigured: true,
       ...(options.checkProjectionFreshness ? { checkProjectionFreshness: true } : {})
-    })!;
-    if (contractDriftPacketIssues(packet).length > 0) {
+    });
+    if (!packet || contractDriftPacketIssues(packet).length > 0) {
       return failureEnvelope(requestId, knownFailure("AC_SCHEMA_INVALID", "debt-report-invalid"));
     }
     return okEnvelope(requestId, packet as unknown as Json);

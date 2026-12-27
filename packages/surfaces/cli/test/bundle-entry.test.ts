@@ -69,6 +69,30 @@ afterAll(() => {
 });
 
 describe("bundled bin/archctx.mjs (#297)", () => {
+  test("unknown commands fail while general help exits successfully", async () => {
+    const unknown = await runBundle(REPO_ROOT, ["nonsense"], { allowFailure: true, expectExitCode: 1 });
+    expect(unknown).toMatchObject({ ok: false, error: { code: "AC_SCHEMA_INVALID" } });
+    for (const args of [[], ["help"], ["--help"], ["-h"]]) {
+      expect(await runBundle(REPO_ROOT, args)).toMatchObject({ ok: true, requestId: "help" });
+    }
+  }, TEST_TIMEOUT_MS);
+
+  test("closing stdout early preserves the command status without a pipe error", async () => {
+    for (const [command, status] of [["help", 0], ["nonsense", 1]] as const) {
+      const child = spawn("node", [bundlePath, command], { timeout: PROCESS_TIMEOUT_MS });
+      child.stdout.destroy();
+      child.stdin.end();
+      let stderr = "";
+      child.stderr.on("data", chunk => { stderr += chunk.toString(); });
+      const code = await new Promise<number | null>((resolve, reject) => {
+        child.once("error", reject);
+        child.once("close", resolve);
+      });
+      expect(stderr).not.toContain("EPIPE");
+      expect(code, stderr).toBe(status);
+    }
+  }, TEST_TIMEOUT_MS);
+
   test("the CLI entry block stays after every top-level declaration of main.ts", () => {
     const source = readFileSync(join(REPO_ROOT, "packages/surfaces/cli/src/main.ts"), "utf8");
     const entry = source.indexOf("\nif (import.meta.main) {");

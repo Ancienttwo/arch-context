@@ -1,5 +1,6 @@
 import { openSync, closeSync, readSync } from "node:fs";
 import { resolve } from "node:path";
+import { repositoryInputPath } from "./repository-input";
 import { NativeContextError, nativeContextErrorEnvelope, okEnvelope, toEnvelope, type Json, type JsonEnvelope, type RefImpactV1, type RefImpactBatchV1 } from "@archcontext/contracts";
 import { IMPACT_LIMITS, readRefImpact, readRefImpactBatch, type RefImpactOptions } from "@archcontext/local-runtime/model-store-yaml";
 
@@ -7,7 +8,7 @@ const invalid = (category: string): never => { throw new NativeContextError("nat
 export function runRefImpactCommand(args: string[], cwd: string, reader: typeof readRefImpact = readRefImpact): JsonEnvelope {
   if (args.includes("--help") || args.includes("-h")) return okEnvelope("impact", {
     command: "impact", usage: ["archctx impact --base <ref> --head <ref> [--depth <0..10>] --json", "archctx impact --paths-from <file|-> [--depth <0..10>] --json", "archctx impact --batch-file <json-path> --json"],
-    source: "Read-only Git objects and an existing code facts index with readiness probes; paths-from uses the current stable worktree model. No checkout, daemon, index initialization or sync.",
+    source: "Read-only Git objects and an existing code facts index with readiness probes; --paths-from uses the current stable worktree model and reads a repository-relative regular file (no .. or symlinks) or stdin (-). No checkout, daemon, index initialization or sync.",
     coverage: "Declaration ranges require a complete existing index whose indexed source bytes match the selected tree. Missing, ambiguous, partial or stale evidence remains unknown. Historical trees without matching index facts remain unknown. Paths-only input has unknown line counts and model delta. Renames are a deletion plus an addition; dependents use the head model."
   });
   const batchRequested = args.includes("--batch-file");
@@ -66,7 +67,14 @@ export function runRefImpactCommand(args: string[], cwd: string, reader: typeof 
 function readImpactInput(cwd: string, path: string, category: "impact-paths-file" | "impact-batch-file"): string {
   let fd: number | undefined;
   try {
-    fd = path === "-" ? 0 : openSync(resolve(cwd, path), "r");
+    if (path === "-") fd = 0;
+    else {
+      const input = category === "impact-paths-file"
+        ? repositoryInputPath(cwd, path, "impact --paths-from", "--paths-from")
+        : { absolute: resolve(cwd, path) };
+      if ("problem" in input) throw new Error(input.problem);
+      fd = openSync(input.absolute, "r");
+    }
     const bytes = Buffer.alloc(IMPACT_LIMITS.diffBytes + 1);
     let length = 0;
     while (length < bytes.length) {
@@ -78,6 +86,8 @@ function readImpactInput(cwd: string, path: string, category: "impact-paths-file
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length));
   } catch (error) {
     if (error instanceof NativeContextError) throw error;
-    throw new NativeContextError("native-context-input-unreadable", { category });
+    throw new NativeContextError("native-context-input-unreadable", {
+      category: category === "impact-paths-file" ? "open-or-read" : category
+    });
   } finally { if (fd !== undefined && fd !== 0) closeSync(fd); }
 }

@@ -1,6 +1,7 @@
 import {
   CLI_CHECK_SCHEMA_VERSION,
   FailureError,
+  decodeContractDriftPacket,
   errorEnvelope,
   failureEnvelope,
   isRepoRelativePosixPath,
@@ -156,6 +157,18 @@ function shouldUseSingletonHost(deps: CliRuntimeDeps): boolean {
   return Object.keys(injected).length === 0 && localStorePath === undefined && maxRepoSessions === undefined;
 }
 
+// A running singleton can predate the CLI's packet contract, even at the same product version.
+function intentRpcEnvelope(requestId: "debt" | "checkpoint", envelope: JsonEnvelope): JsonEnvelope {
+  if (envelope.ok) {
+    try {
+      decodeContractDriftPacket(envelope.data);
+    } catch {
+      return failureEnvelope(requestId, knownFailure("AC_SCHEMA_INVALID", "debt-report-invalid"));
+    }
+  }
+  return { ...envelope, requestId };
+}
+
 export async function runDebtCommand(args: string[], cwd: string, deps: CliRuntimeDeps = {}): Promise<JsonEnvelope> {
   const { values, strayPositional } = collectMultiValueFlags(args, ["--changed-path"], ["--base"]);
   if (strayPositional !== undefined) {
@@ -187,7 +200,7 @@ export async function runDebtCommand(args: string[], cwd: string, deps: CliRunti
           ...(changedPaths.length > 0 ? { changedPaths } : {}),
           ...(base !== undefined ? { baseRef: base } : {})
         });
-        return { ...res.envelope, requestId: "debt" };
+        return intentRpcEnvelope("debt", res.envelope);
       } finally {
         client.close();
       }
@@ -238,7 +251,7 @@ export async function runCheckpointCommand(args: string[], cwd: string, deps: Cl
           ...(changedPaths.length > 0 ? { changedPaths } : {}),
           verifyGreen: true
         });
-        return { ...res.envelope, requestId: "checkpoint" };
+        return intentRpcEnvelope("checkpoint", res.envelope);
       } finally {
         client.close();
       }

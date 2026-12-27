@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import {
   ARCHCONTEXT_NODE_RANGE,
   ARCHCONTEXT_PRODUCT_VERSION,
+  CONTRACT_DRIFT_PACKET_SCHEMA_VERSION,
   FailureError,
   archctxCapabilities,
   errorEnvelope,
@@ -271,7 +272,9 @@ async function runCliUnchecked(command = "help", args: string[] = [], cwd: strin
     case "constraints": return runConstraintsCommand(args, cwd);
     case "resolve": return runResolveCommand(args, cwd, deps);
     case "help":
-    default: return generalHelpEnvelope();
+    case "--help":
+    case "-h": return generalHelpEnvelope();
+    default: return cliArgumentFailure(command, `Unknown command ${command}`);
     }
   };
   try {
@@ -283,6 +286,10 @@ async function runCliUnchecked(command = "help", args: string[] = [], cwd: strin
 }
 
 export async function runCliProcessEntry(argv: string[], cwd: string, versions: { node: string; bun?: string }): Promise<void> {
+  process.stdout.on("error", (error: NodeJS.ErrnoException) => {
+    if (error.code !== "EPIPE") throw error;
+    process.exit(process.exitCode ?? 0);
+  });
   const [, , command, ...args] = argv;
   const nodeEngineError = nodeEngineErrorEnvelope(command ?? "help", versions);
   if (nodeEngineError) {
@@ -313,6 +320,8 @@ export async function runCliProcessEntry(argv: string[], cwd: string, versions: 
   if ((command === "checkpoint" || command === "debt") && result.ok) {
     const data = result.data as
       | {
+          schemaVersion?: string;
+          measurement?: string;
           blockers?: unknown[];
           light?: string;
           contractDrift?: { blockers?: unknown[]; light?: string };
@@ -320,7 +329,8 @@ export async function runCliProcessEntry(argv: string[], cwd: string, versions: 
       | undefined;
     const directBlocked = (data?.blockers?.length ?? 0) > 0 || data?.light === "red";
     const nestedBlocked = (data?.contractDrift?.blockers?.length ?? 0) > 0 || data?.contractDrift?.light === "red";
-    if (directBlocked || nestedBlocked) process.exitCode = 2;
+    const unmeasured = data?.schemaVersion === CONTRACT_DRIFT_PACKET_SCHEMA_VERSION && data.measurement !== "evaluated";
+    if (unmeasured || directBlocked || nestedBlocked) process.exitCode = 2;
   }
   if (command === "sync" && args.includes("--check") && result.ok && (result.data as { fresh?: boolean } | undefined)?.fresh === false) process.exitCode = 2;
 }
@@ -329,6 +339,9 @@ function renderResult(result: any, format: string): string {
   if (format === "markdown" && result.requestId === "projection.slice" && result.ok) return result.data.markdown.trimEnd();
   if (format !== "human") return JSON.stringify(result, null, 2);
   if (!result.ok) return `ERROR ${result.error?.code}: ${result.error?.message}`;
+  if (result.data?.schemaVersion === CONTRACT_DRIFT_PACKET_SCHEMA_VERSION) {
+    return `${result.data.light.toUpperCase()} ${result.requestId} (intent ${result.data.measurement})\n${JSON.stringify(result.data, null, 2)}`;
+  }
   const codeFactsLine = result.requestId === "doctor" ? `${doctorCodeFactsLine(result.data?.codeFacts)}\n` : "";
   return `OK ${result.requestId}\n${codeFactsLine}${JSON.stringify(result.data, null, 2)}`;
 }

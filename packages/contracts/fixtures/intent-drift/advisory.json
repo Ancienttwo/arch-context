@@ -1,0 +1,57 @@
+{
+  "schemaVersion": "archcontext.contract-drift-packet/v1",
+  "repositoryId": "repo.8f3a000011112222",
+  "worktreePath": "/tmp/app-wt-feat-pay",
+  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "headSha": "working-tree",
+  "measurement": "evaluated",
+  "light": "yellow",
+  "autoExtinguishReady": true,
+  "activeIntents": [
+    {
+      "id": "cloudflare-serverless-low-cost",
+      "title": "Cloudflare Serverless Low-Cost Stateless"
+    }
+  ],
+  "blockers": [],
+  "advisories": [
+    {
+      "id": "drift_1317000e0fbeca9f",
+      "kind": "flow-contract-break",
+      "visualLens": "sequence",
+      "affectedNodes": [
+        "capability.store",
+        "capability.workers"
+      ],
+      "diffAttribution": {
+        "file": "src/workers/checkout.ts",
+        "addedLines": [
+          4
+        ],
+        "offendingSpecifier": "../store/internal"
+      },
+      "blastRadius": {
+        "upstreamCallers": [],
+        "downstreamTargets": [
+          "capability.store"
+        ]
+      },
+      "humanSummary": "The checkout worker bypasses the store entrypoint.",
+      "agentRepairDirective": {
+        "why": "The profile requires explicit entrypoints between capabilities.",
+        "howToFix": "Import the declared store entrypoint.",
+        "verifyCommand": "archctx checkpoint --verify-green --json"
+      },
+      "profileId": "cloudflare-serverless-low-cost",
+      "invariantId": "inv.cloudflare.stateless-entry-contract",
+      "severity": "warning"
+    }
+  ],
+  "provenance": {
+    "comparisonScope": "head-to-worktree",
+    "projectionFresh": true,
+    "filesEvaluated": 1,
+    "hunksEvaluated": 1
+  },
+  "packetDigest": "sha256:e638b85181a02ae54e02aac3086123c6ee156c880530d753e97822c3ad3d0441"
+}

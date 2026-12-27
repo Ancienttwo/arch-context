@@ -28,6 +28,78 @@ function snapshot(root: string): Record<string, string | null> {
   }));
 }
 
+describe("workspace inference", () => {
+  test("combines declared members, applies each workspace's exclusions and writes their source boundaries", () => {
+    const { base, root, outside } = tempRoots();
+    try {
+      writeFileSync(join(root, "Cargo.toml"), [
+        "[workspace]",
+        "members = [",
+        '  "crates/*", # include both crates',
+        '  "./shared",',
+        "]",
+        'exclude = ["crates/old", "python/*"]'
+      ].join("\n"));
+      writeFileSync(join(root, "pyproject.toml"), [
+        "[tool.uv.workspace]",
+        "members = ['python/**/client', 'python/*-kit']",
+        "exclude = ['python/old-*']"
+      ].join("\n"));
+      writeFileSync(join(root, "go.work"), [
+        "go 1.23.0",
+        "use ./go/cli // command",
+        "use (",
+        "  ./go/build",
+        '  "./go/data service"',
+        "  ./mod[1]",
+        "  ./crates/linked",
+        "  ./shared",
+        "  ../outside",
+        ")",
+        "replace example.org/dep => ./vendor/dep"
+      ].join("\r\n"));
+      writeFileSync(join(root, "package.json"), JSON.stringify({ workspaces: { packages: ["js/*", ".plugins/foo", ".plugins/linked"] } }));
+      for (const dir of ["crates/two", "crates/one", "crates/old", "shared", "python/api/client", "python/old-kit",
+        "python/dev-kit", "go/cli", "go/build", "go/data service", "vendor/dep", "js/web", "js/build", "apps/unlisted",
+        ".plugins/foo", "js/.hidden", "mod[1]", "mod1"]) {
+        mkdirSync(join(root, dir), { recursive: true });
+      }
+      symlinkSync(outside, join(root, "crates", "linked"), "junction");
+      symlinkSync(outside, join(root, ".plugins", "linked"), "junction");
+      const result = initializeArchContextModel(root, "Mixed", { infer: true, modelOnly: true });
+      expect(result.inferredNodeIds).toEqual([
+        "capability.plugins.foo", "capability.crates.one", "capability.crates.two", "capability.go.build", "capability.go.cli",
+        "capability.go.data-service", "capability.js.web", "capability.workspace.mod-1", "capability.python.api-client",
+        "capability.python.dev-kit", "capability.workspace.shared"
+      ]);
+      expect(result.warnings).toBeUndefined();
+      const node = readFileSync(join(root, ".archcontext/model/nodes/capability.crates.one.yaml"), "utf8");
+      expect(Bun.YAML.parse(node)).toMatchObject({ source: { include: ["crates/one/**"] } });
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  test.each([
+    ["Cargo.toml", "[workspace]\nmembers = ["],
+    ["pyproject.toml", "[tool.uv.workspace]\nexclude = 'bad'"],
+    ["go.work", "use (\n  ./unfinished\n"],
+    ["package.json", '{"workspaces": [42]}']
+  ])("rejects an invalid %s before writing even when a conventional folder exists", (manifestPath, body) => {
+    const { base, root } = tempRoots();
+    try {
+      mkdirSync(join(root, "packages", "fallback"), { recursive: true });
+      writeFileSync(join(root, manifestPath), body);
+      expect(() => initializeArchContextModel(root, "Invalid", { infer: true })).toThrow(expect.objectContaining({
+        code: "AC_SCHEMA_INVALID", reasonCode: "workspace-manifest-invalid", details: { manifestPath }
+      }));
+      expect(existsSync(join(root, ".archcontext"))).toBe(false);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("initializeArchContextModel is create-only (#167)", () => {
   test("creates every initial model file on a fresh repository", () => {
     const { base, root } = tempRoots();

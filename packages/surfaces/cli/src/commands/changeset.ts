@@ -10,6 +10,7 @@ import {
 import { assertPathHasNoSymlinkSegments, planManifestFieldsOperation, PLAN_OPERATIONS_SCHEMA, type ChangeOperation } from "@archcontext/core/changeset-engine";
 import { assertAllowedArchContextPath } from "@archcontext/core/policy-engine";
 import { findRepositoryRoot } from "@archcontext/local-runtime/git-adapter";
+import { readRepositoryInputFile } from "../repository-input";
 import type { RuntimeDaemonClient } from "@archcontext/local-runtime/runtime-daemon";
 import { readFlag, requireFlag } from "../cli-flags";
 import type { CliRuntimeDeps } from "../cli-types";
@@ -98,17 +99,6 @@ function assertHashPathAllowed(cwd: string, path: string): void {
   }
 }
 
-function readRepositoryInputFile(cwd: string, flag: string, file: string): { content: string } | { problem: string } {
-  if (!isRepoRelativePosixPath(file)) return { problem: `plan ${flag} must be a repository-relative POSIX path inside the repository; use --body - to read stdin` };
-  try {
-    const absolute = assertPathHasNoSymlinkSegments(cwd, file);
-    if (!statSync(absolute).isFile()) return { problem: `plan ${flag} ${file} is not a regular file` };
-    return { content: readFileSync(absolute, "utf8") };
-  } catch (error) {
-    return { problem: `plan ${flag} ${file} is not readable: ${error instanceof Error ? error.message : String(error)}` };
-  }
-}
-
 async function readCliPlanOperations(args: string[], cwd: string, deps: CliRuntimeDeps): Promise<ChangeOperation[] | string> {
   if (args.includes("--operations-file")) {
     const conflicts = CLI_PLAN_ENTITY_FLAGS.filter((flag) => args.includes(flag));
@@ -117,7 +107,7 @@ async function readCliPlanOperations(args: string[], cwd: string, deps: CliRunti
     if (!file) return "plan --operations-file requires a path";
     const read = file === "-"
       ? { content: await (deps.readStdin ? deps.readStdin() : readFileSync(0, "utf8")) }
-      : readRepositoryInputFile(cwd, "--operations-file", file);
+      : readRepositoryInputFile(cwd, "plan --operations-file", file, "--body");
     if ("problem" in read) return read.problem;
     let parsed: Json;
     try {
@@ -160,7 +150,7 @@ async function readCliPlanBody(args: string[], cwd: string, deps: CliRuntimeDeps
   if (hasBodyFile) {
     const file = readFlag(args, "--body-file");
     if (!file) return { problem: "plan --body-file requires a path" };
-    const read = readRepositoryInputFile(cwd, "--body-file", file);
+    const read = readRepositoryInputFile(cwd, "plan --body-file", file, "--body");
     return "problem" in read ? read : read.content;
   }
   if (!hasBody) return undefined;

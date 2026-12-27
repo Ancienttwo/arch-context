@@ -6,6 +6,7 @@ import {
 } from "@archcontext/contracts";
 import type { NativeNode } from "@archcontext/core/architecture-domain";
 import { generatedMarkerAttributes, scanDocumentRegions } from "./document-regions";
+import { ENTITY_SUMMARY_SKELETON_TEXT } from "./entity-summary-text";
 import { RETIRED_ARCHITECTURE_CHANGELOG } from "./layout";
 import {
   ARCHITECTURE_DOCS_GENERATED_BEGIN_PREFIX,
@@ -26,20 +27,8 @@ function entitySummaryTitle(node: Pick<NativeNode, "id">): string {
 }
 
 /**
- * Skeleton headings per `docs.language`. The `legacy` entry is the text every release before #302
- * wrote; a repository that sets no language keeps it byte for byte. `Optimization Backlog` stays
- * the same in every language because agents and tools find the section by that heading.
- */
-const ENTITY_SUMMARY_SKELETON_TEXT: Record<ArchitectureDocsLanguage | "legacy", { titleSuffix: string; p3: string; history: string }> = {
-  legacy: { titleSuffix: " 架構文檔", p3: "## 3. P3:設計決策與不變量", history: "## 4. 歷史決策記錄(append-only)" },
-  "zh-Hant": { titleSuffix: " 架構文檔", p3: "## 3. P3：設計決策與不變量", history: "## 4. 歷史決策記錄（append-only）" },
-  "zh-Hans": { titleSuffix: " 架构文档", p3: "## 3. P3：设计决策与不变量", history: "## 4. 历史决策记录（append-only）" },
-  en: { titleSuffix: " Architecture", p3: "## 3. P3: Design Decisions and Invariants", history: "## 4. Decision History (append-only)" }
-};
-
-/**
- * The scaffold of a new module document. Only a file that does not exist yet gets it, so changing
- * `docs.language` never rewrites the headings of an existing document (#302).
+ * Only a new module document gets this scaffold. Readers locate Optimization Backlog by its
+ * exact heading, so it stays the same in every language.
  */
 export function entitySummarySkeleton(node: Pick<NativeNode, "id">, docsLanguage: ArchitectureDocsLanguage | undefined): { prefix: string; suffix: string } {
   const text = ENTITY_SUMMARY_SKELETON_TEXT[docsLanguage ?? "legacy"];

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { toEnvelope } from "@archcontext/contracts";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -84,16 +85,28 @@ describe("repo-harness projection layout", () => {
     expect(layout.targets.filter((target) => target.type === "relation-summary")).toHaveLength(0);
   });
 
-  test("rejects malformed explicit identity and contract paths", () => {
-    expect(() => resolveArchitectureDocumentationLayout({
-      nodes: [capability("capability.Bad.name", "a/AGENTS.md", "a/CLAUDE.md")], relations: [], profile: REPO_HARNESS_PROJECTION_PROFILE
-    })).toThrow("repo-harness-profile-node-identity-invalid");
-    expect(() => agentContextTargetPaths([
-      capability("capability.runtime-harness.hook-adapters", "a/AGENTS.md", "a/AGENTS.md")
-    ], REPO_HARNESS_PROJECTION_PROFILE)).toThrow("repo-harness-profile-contract-file-invalid");
-    expect(() => agentContextTargetPaths([
-      capability("capability.runtime-harness.hook-adapters", "a/context.md", "a/CLAUDE.md")
-    ], REPO_HARNESS_PROJECTION_PROFILE)).toThrow("repo-harness-profile-contract-file-invalid");
+  test("identifies the node and field in classified profile failures", () => {
+    const id = "capability.runtime-harness.hook-adapters";
+    function check(run: () => unknown, nodeId: string, reasonCode: string, field: string) {
+      try {
+        run();
+      } catch (error) {
+        expect(toEnvelope("layout", error, "public-operation").error).toMatchObject({
+          code: "AC_SCHEMA_INVALID", reasonCode, details: { nodeId, field }
+        });
+        return;
+      }
+      throw new Error("Expected profile rejection");
+    }
+    const layout = (node: NativeModel["nodes"][number]) => resolveArchitectureDocumentationLayout({
+      nodes: [node], relations: [], profile: REPO_HARNESS_PROJECTION_PROFILE
+    });
+    check(() => layout({ id, kind: "capability", name: id }), id, "projection-layout-path-invalid", "extensions.contractFiles.agents");
+    check(() => layout(capability(id, "a/AGENTS.md", "../CLAUDE.md")), id, "projection-layout-path-invalid", "extensions.contractFiles.claude");
+    check(() => layout(capability("capability.Bad.name", "a/AGENTS.md", "a/CLAUDE.md")), "capability.Bad.name", "repo-harness-profile-node-identity-invalid", "id");
+    const targets = (agents: string, claude: string) => agentContextTargetPaths([capability(id, agents, claude)], REPO_HARNESS_PROJECTION_PROFILE);
+    check(() => targets("a/AGENTS.md", "a/AGENTS.md"), id, "repo-harness-profile-contract-file-invalid", "extensions.contractFiles.claude");
+    check(() => targets("a/context.md", "a/CLAUDE.md"), id, "repo-harness-profile-contract-file-invalid", "extensions.contractFiles.agents");
   });
 
   test("exact-reads targets and recursively discovers nested orphan markdown", () => {

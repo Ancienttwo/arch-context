@@ -11,6 +11,7 @@
     "worktreePath",
     "baseSha",
     "headSha",
+    "measurement",
     "light",
     "autoExtinguishReady",
     "activeIntents",
@@ -38,6 +39,14 @@
     "headSha": {
       "minLength": 1,
       "type": "string"
+    },
+    "measurement": {
+      "type": "string",
+      "enum": [
+        "evaluated",
+        "unconfigured",
+        "unavailable"
+      ]
     },
     "light": {
       "type": "string",

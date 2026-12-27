@@ -44,6 +44,8 @@ export const CODE_FACTS_ISSUE_MESSAGES = Object.freeze({
 const policies: Record<string, Policy> = {
   "debt-head-sparse-checkout": { code: "AC_PRECONDITION_FAILED", message: "Architecture debt delta requires a full head checkout. Materialize the skipped paths and retry." },
   "debt-measurement-interrupted": { code: "AC_RUNTIME_UNAVAILABLE", message: "Architecture debt measurement was interrupted.", retryable: true },
+  "intent-base-unresolved": { code: "AC_PRECONDITION_FAILED", message: "The requested intent comparison base does not resolve to a commit." },
+  "intent-evidence-unavailable": { code: "AC_PRECONDITION_FAILED", message: "The intent check could not read the worktree evidence." },
   "history-shallow-repository": { code: "AC_PRECONDITION_FAILED", message: "Architecture history requires a complete Git repository.", action: "unshallow-repository", facts: { historyReadReason: "optional:historyReadReason" } },
   "code-facts-read-not-ready": { code: "AC_CODE_FACTS_UNAVAILABLE", message: "The existing code facts index does not attest to the current source population.", facts: { issues: "codeFactsIssues" }, action: "sync-code-facts", retryable: false },
   "git-worktree-required": { code: "AC_REPO_NOT_FOUND", message: "This operation requires a Git worktree.", fields: ["checks"] },
@@ -108,6 +110,9 @@ Object.assign(policies, {
   "apply-model-changed": {"code": "AC_PRECONDITION_FAILED", "message": "ChangeSet model digest changed before apply.", "facts": {"expectedModelDigest": "sha256", "actualModelDigest": "sha256"}},
   "apply-preimage-changed": {"code": "AC_PRECONDITION_FAILED", "message": "Projection preimage changed before apply.", "facts": {"issueCount": "uint"}},
   "projection-input-invalid": {"code": "AC_SCHEMA_INVALID", "message": "Projection input invalid.", "facts": {}},
+  "projection-layout-path-invalid": { code: "AC_SCHEMA_INVALID", message: "Supply a repository-relative POSIX file path.", facts: { nodeId: "id", field: "projectionLayoutField" } },
+  "repo-harness-profile-node-identity-invalid": { code: "AC_SCHEMA_INVALID", message: "Expected a capability with id capability.<domain>.<name>.", facts: { nodeId: "id", field: "projectionIdentityField" } },
+  "repo-harness-profile-contract-file-invalid": { code: "AC_SCHEMA_INVALID", message: "Contract files must be named AGENTS.md for agents and CLAUDE.md for claude.", facts: { nodeId: "id", field: "projectionContractField" } },
   "projection-approval-required": {"code": "AC_USER_CONFIRMATION_REQUIRED", "message": "Review the projection request, then call again with approved: true.", "facts": {}},
   "waiver-owner-registry-invalid": {"code": "AC_SCHEMA_INVALID", "message": "Practice waiver owner registry invalid.", "facts": {}},
   "waiver-input-invalid": {"code": "AC_SCHEMA_INVALID", "message": "Practice waiver input invalid.", "facts": {}},
@@ -126,6 +131,7 @@ Object.assign(policies, {
   "changeset-interrupted": {code: "AC_PRECONDITION_FAILED", message: "An earlier ChangeSet left backups of files it replaced, so archctx starts no other ChangeSet. If another archctx write is running, retry after it finishes. Otherwise compare each listed .archctx-backup file with the file at the same path without that suffix, keep the correct content at that path, and remove the backup. See docs/runbooks/crash-recovery.md.", action: "resolve-changeset-backups", retryable: false, facts: {pathCount: "uint", paths: "diagnosticPaths", omittedPathCount: "uint"}},
   "deps-input-invalid": {"code": "AC_SCHEMA_INVALID","message": "Deps input invalid.","facts": {"field":"optional:depsField","issue":"optional:depsIssue"}},
   "deps-workspace-invalid": {"code": "AC_SCHEMA_INVALID","message": "Deps workspace invalid.","facts": {}},
+  "workspace-manifest-invalid": { code: "AC_SCHEMA_INVALID", message: "Cannot infer capabilities. Check the workspace manifest and its member declarations.", facts: { manifestPath: "repoPath" }, action: "repair-workspace-manifest" },
   "workspace-exports-unsupported": {"code": "AC_SCHEMA_INVALID","message": "A workspace package.json exports value has an unsupported shape.","facts": {"manifestPath":"repoPath","subpath":"exportsSubpath"}},
   "deps-model-unreadable": {"code": "AC_MODEL_ADOPTION_REQUIRED","message": "Deps model unreadable.","facts": {}},
   "code-facts-unavailable": {"code": "AC_CODE_FACTS_UNAVAILABLE","message": "Code facts unavailable.","facts": {}},
@@ -304,6 +310,9 @@ function dataRecord(value: unknown): Record<string, PropertyDescriptor> {
   return fields;
 }
 const localEnums: Readonly<Record<string, readonly string[]>> = {
+  projectionIdentityField: ["id", "kind"],
+  projectionContractField: ["extensions.contractFiles.agents", "extensions.contractFiles.claude"],
+  projectionLayoutField: ["extensions.contractFiles.agents", "extensions.contractFiles.claude", "modulePath"],
   projectionInputField: ["headSha","worktreeDigest","sourceFiles"],
   ownershipAction: ["remove-whole-file-outputs-and-reapply"],
   historyReadReason: ARCHITECTURE_HISTORY_READ_REASONS,

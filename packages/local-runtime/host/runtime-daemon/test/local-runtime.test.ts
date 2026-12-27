@@ -303,12 +303,28 @@ describe("local runtime foundation", () => {
       removeTempRepo(root);
     }
   });
+  test("init reports the placeholder when workspace exclusions leave no inference candidates", async () => {
+    const root = tempRepo();
+    const daemon = await createStartedTestDaemon();
+    try {
+      mkdirSync(join(root, "packages", "ignored"), { recursive: true });
+      writeFileSync(join(root, "Cargo.toml"), '[workspace]\nmembers = ["packages/*"]\nexclude = ["packages/ignored"]\n');
+      const init = await daemon.init(root, "Empty", { infer: true, modelOnly: true });
+      expect(init).toMatchObject({ ok: true, data: { inferredNodeIds: [], warnings: [expect.stringContaining("capability.architecture.context")] } });
+      expect(existsSync(join(root, ".archcontext/model/nodes/capability.architecture.context.yaml"))).toBe(true);
+    } finally {
+      await daemon.stop();
+      removeTempRepo(root);
+    }
+  });
+
   test("init, validate, sync, context, and status share one runtime session", async () => {
     const root = tempRepo();
     try {
       const daemon = await createStartedTestDaemon();
       const init = await daemon.init(root, "Test App");
       expect(init.ok).toBe(true);
+      expect(init.data).not.toHaveProperty("warnings");
       expect(readFileSync(join(root, ".archcontext/manifest.yaml"), "utf8")).toContain("archcontext.manifest/v1");
       mkdirSync(join(root, ".archcontext/decisions"), { recursive: true });
       writeFileSync(

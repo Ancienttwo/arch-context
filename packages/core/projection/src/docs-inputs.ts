@@ -92,10 +92,9 @@ export function parseArchitectureDocumentationProfile(body: string): Architectur
 const ARCHCONTEXT_MANIFEST_PATH = ".archcontext/manifest.yaml";
 
 /**
- * `docs.language` from `.archcontext/manifest.yaml`. It selects the headings of a new module
- * document's skeleton only. Without the setting the renderer writes the legacy headings. A missing
- * or unreadable manifest declares nothing here, as for `codeFacts.required`; manifest shape is
- * `archctx validate`'s concern. A value that is not a supported language fails closed.
+ * `docs.language` selects the generated text of module documents and the headings of new ones.
+ * A missing or unreadable manifest declares nothing here. The renderer preserves the original
+ * format in that case. `archctx validate` checks the manifest shape. Unsupported values fail closed.
  */
 export function loadArchitectureDocumentationLanguage(root: string): ArchitectureDocsLanguage | undefined {
   const path = resolve(root, ARCHCONTEXT_MANIFEST_PATH);
