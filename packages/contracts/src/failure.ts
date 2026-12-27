@@ -44,6 +44,8 @@ export const CODE_FACTS_ISSUE_MESSAGES = Object.freeze({
 const policies: Record<string, Policy> = {
   "debt-head-sparse-checkout": { code: "AC_PRECONDITION_FAILED", message: "Architecture debt delta requires a full head checkout. Materialize the skipped paths and retry." },
   "debt-measurement-interrupted": { code: "AC_RUNTIME_UNAVAILABLE", message: "Architecture debt measurement was interrupted.", retryable: true },
+  "intent-base-unresolved": { code: "AC_PRECONDITION_FAILED", message: "The requested intent comparison base does not resolve to a commit." },
+  "intent-evidence-unavailable": { code: "AC_PRECONDITION_FAILED", message: "The intent check could not read the worktree evidence." },
   "history-shallow-repository": { code: "AC_PRECONDITION_FAILED", message: "Architecture history requires a complete Git repository.", action: "unshallow-repository", facts: { historyReadReason: "optional:historyReadReason" } },
   "code-facts-read-not-ready": { code: "AC_CODE_FACTS_UNAVAILABLE", message: "The existing code facts index does not attest to the current source population.", facts: { issues: "codeFactsIssues" }, action: "sync-code-facts", retryable: false },
   "git-worktree-required": { code: "AC_REPO_NOT_FOUND", message: "This operation requires a Git worktree.", fields: ["checks"] },

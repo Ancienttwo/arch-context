@@ -27,6 +27,28 @@ describe("single-source TypeBox schema registry", () => {
     }
   });
 
+  test("intent consumers can distinguish missing evidence, findings and verified repairs", () => {
+    const sample = (name: string) => decodeContractDriftPacket(
+      JSON.parse(readFileSync(join(REPO_ROOT, "packages/contracts/fixtures/intent-drift", `${name}.json`), "utf8"))
+    );
+    const unconfigured = sample("unconfigured");
+    expect(unconfigured).toMatchObject({ measurement: "unconfigured", light: "yellow", autoExtinguishReady: false });
+    expect(sample("configured-clean")).toMatchObject({ measurement: "evaluated", light: "green", autoExtinguishReady: true });
+    expect(sample("advisory")).toMatchObject({ measurement: "evaluated", light: "yellow", autoExtinguishReady: true });
+    expect(sample("blocker")).toMatchObject({ measurement: "evaluated", light: "red", autoExtinguishReady: false });
+    expect(sample("unavailable")).toMatchObject({ measurement: "unavailable", light: "red", autoExtinguishReady: false });
+
+    const { packetDigest, ...body } = unconfigured;
+    const relabeled = { ...body, measurement: "evaluated" as const };
+    expect(contractDriftPacketDigest(relabeled)).not.toBe(packetDigest);
+    expect(() => decodeContractDriftPacket({ ...relabeled, packetDigest })).toThrow("packetDigest");
+    for (const claim of [body, relabeled]) {
+      const forged = { ...claim, light: "green" as const, autoExtinguishReady: true };
+      expect(() => decodeContractDriftPacket({ ...forged, packetDigest: contractDriftPacketDigest(forged) }))
+        .toThrow("failed invariant validation");
+    }
+  });
+
   test("new #640, #641, #642, and #643 single-source schemas accept representative valid payloads and reject invalid ones", () => {
     const resolveSchema = publishedSchemaResolver();
     const zeroSha = "a".repeat(40);
@@ -517,6 +539,7 @@ describe("single-source TypeBox schema registry", () => {
       worktreePath: "/tmp/app-wt-feat-pay",
       baseSha: "a".repeat(40),
       headSha: "working-tree",
+      measurement: "evaluated",
       light: "red",
       autoExtinguishReady: false,
       activeIntents: [
