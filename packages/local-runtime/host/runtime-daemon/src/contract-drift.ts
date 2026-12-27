@@ -43,7 +43,6 @@ import {
   isGitRevisionArgument,
   listGitVisibleFiles,
   localGitEnv,
-  readHeadSha,
   readWorkspacePackages
 } from "@archcontext/local-runtime/git-adapter";
 import { listModelFiles } from "@archcontext/local-runtime/model-store-yaml";
@@ -166,7 +165,7 @@ function resolveHeadShaFast(root: string): string {
       // Fall back to git rev-parse HEAD
     }
   }
-  return readHeadSha(root);
+  return resolveGitCommit(root, "HEAD") ?? "unborn";
 }
 
 function archContextTreeSignature(root: string): string {
@@ -294,47 +293,27 @@ export function readIncrementalContractDrift(
   let baseSha = headCommitSha;
   let comparisonScope: DriftComparisonScope = "head-to-worktree";
   let parsedHunks: FileDiffAttribution[] = [];
-  let headUnborn = headCommitSha === "unborn";
-  // Set only when the diff is not relative to HEAD and cannot tell whether the worktree is dirty.
-  let trackedChangesSinceHead: boolean | undefined;
+  const headUnborn = headCommitSha === "unborn";
 
   if (options.baseRef !== undefined) {
     if (!isGitRevisionArgument(options.baseRef)) {
       throw new FailureError("AC_SCHEMA_INVALID", "cli-input-invalid");
     }
-    const resolvedBase = tryGitRevParseCommit(root, options.baseRef);
-    const diffAttempt = resolvedBase ? tryGitDiffU3(root, resolvedBase, explicitPaths) : { ok: false, hunks: [] };
-    if (diffAttempt.ok && resolvedBase) {
-      parsedHunks = diffAttempt.hunks;
-      baseSha = resolvedBase;
-      if (resolvedBase !== headCommitSha) trackedChangesSinceHead = hasTrackedChangesSinceHead(root);
-      comparisonScope = "base-to-worktree";
-    } else {
-      comparisonScope = "head-to-worktree";
-      if (!headUnborn) parsedHunks = tryGitDiffU3(root, headCommitSha, explicitPaths).hunks;
-    }
+    const resolvedBase = resolveGitCommit(root, options.baseRef);
+    if (!resolvedBase) throw new FailureError("AC_PRECONDITION_FAILED", "intent-base-unresolved");
+    baseSha = resolvedBase;
+    comparisonScope = "base-to-worktree";
   } else if (explicitPaths.length > 0) {
     comparisonScope = "changed-paths";
-    if (!headUnborn) {
-      const headAttempt = tryGitDiffU3Cached(root, headCommitSha, explicitPaths);
-      if (headAttempt.ok) parsedHunks = headAttempt.hunks;
-      else headUnborn = readHeadSha(root) === "unborn";
-    }
   } else if (!headUnborn) {
-    // Default scope (PRD Module 3): merge-base with main/master -> worktree whenever a merge-base
-    // exists, so drift committed earlier on the branch stays visible while the worktree is dirty.
-    const mergeBase = tryDefaultMergeBase(root, headCommitSha);
-    const baseAttempt = mergeBase !== undefined && mergeBase !== headCommitSha
-      ? tryGitDiffU3(root, mergeBase, [])
-      : undefined;
-    if (mergeBase !== undefined && baseAttempt?.ok) {
-      parsedHunks = baseAttempt.hunks;
-      baseSha = mergeBase;
-      comparisonScope = "base-to-worktree";
-      trackedChangesSinceHead = hasTrackedChangesSinceHead(root);
-    } else {
-      parsedHunks = tryGitDiffU3(root, headCommitSha, []).hunks;
-    }
+    // A branch's committed drift stays visible alongside dirty worktree edits.
+    baseSha = tryDefaultMergeBase(root, headCommitSha) ?? headCommitSha;
+    if (baseSha !== headCommitSha) comparisonScope = "base-to-worktree";
+  }
+  if (baseSha !== "unborn") {
+    parsedHunks = comparisonScope === "changed-paths"
+      ? readGitDiffU3Cached(root, baseSha, explicitPaths)
+      : readGitDiffU3(root, baseSha, explicitPaths);
   }
 
   const hunksByPath = new Map<string, DiffHunkAttribution[]>(parsedHunks.map((entry) => [entry.path, entry.hunks]));
@@ -347,10 +326,8 @@ export function readIncrementalContractDrift(
         : []
   );
 
-  const hasWorkingTreeDirty =
-    (trackedChangesSinceHead ?? parsedHunks.length > 0) ||
-    untrackedSet.size > 0 ||
-    headUnborn;
+  const hasWorkingTreeDirty = headUnborn || untrackedSet.size > 0 ||
+    (baseSha === headCommitSha ? parsedHunks.length > 0 : hasTrackedChangesSinceHead(root));
   const headSha = hasWorkingTreeDirty ? "working-tree" : headCommitSha;
 
   const candidatePaths = new Set<string>(explicitPaths);
@@ -387,8 +364,9 @@ export function readIncrementalContractDrift(
       try {
         const stat = lstatSync(absPath);
         isFile = !stat.isSymbolicLink() && stat.isFile();
-      } catch {
-        isFile = false;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== "ENOENT" && code !== "ENOTDIR") throw evidenceUnavailable();
       }
       if (!isFile) {
         changedFiles.push({
@@ -423,7 +401,8 @@ export function readIncrementalContractDrift(
 
       const language = languageForPath(relPath);
       let cachedFacts: CachedBlobDriftFacts | undefined;
-      if (language && !measured.oversize && measured.utf8Text !== null) {
+      if (language) {
+        if (measured.oversize || measured.utf8Text === null) throw evidenceUnavailable();
         const memKey = `${measured.blobSha256}:${language}:${EXTRACTION_VERSION}`;
         cachedFacts = readCachedDriftFacts(memKey);
         if (!cachedFacts) {
@@ -483,14 +462,7 @@ export function readIncrementalContractDrift(
     store?.close();
   }
 
-  let workspacePackages: ReturnType<typeof readWorkspacePackages> = [];
-  if (existsSync(join(root, "package.json"))) {
-    try {
-      workspacePackages = readWorkspacePackages(root);
-    } catch {
-      workspacePackages = [];
-    }
-  }
+  const workspacePackages = existsSync(join(root, "package.json")) ? readWorkspacePackages(root) : [];
 
   if (allVisiblePaths === undefined) {
     if (workspacePackages.length > 0) {
@@ -588,65 +560,68 @@ function locateModelParseFailure(root: string, error: unknown): { file: string; 
   };
 }
 
-function tryGitRevParseCommit(root: string, ref: string): string | undefined {
+function evidenceUnavailable(): FailureError {
+  return new FailureError("AC_PRECONDITION_FAILED", "intent-evidence-unavailable");
+}
+
+function readOptionalGitOid(root: string, args: string[]): string | undefined {
+  let sha: string;
   try {
-    const sha = execFileSync("git", ["rev-parse", "--verify", `${ref}^{commit}`], {
+    sha = execFileSync("git", args, {
       cwd: root,
       env: localGitEnv(),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"]
     }).trim();
-    return GIT_OID.test(sha) ? sha : undefined;
-  } catch {
-    return undefined;
+  } catch (error) {
+    // Both rev-parse --quiet and merge-base use status 1 for a missing match.
+    if ((error as { status?: number }).status === 1) return undefined;
+    throw evidenceUnavailable();
   }
+  if (!GIT_OID.test(sha)) throw evidenceUnavailable();
+  return sha;
+}
+
+function resolveGitCommit(root: string, ref: string): string | undefined {
+  return readOptionalGitOid(root, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
 }
 
 function tryDefaultMergeBase(root: string, headSha: string): string | undefined {
   for (const candidate of ["origin/main", "main", "origin/master", "master"]) {
-    const commit = tryGitRevParseCommit(root, candidate);
+    const commit = resolveGitCommit(root, candidate);
     if (!commit) continue;
-    try {
-      const base = execFileSync("git", ["merge-base", commit, headSha], {
-        cwd: root,
-        env: localGitEnv(),
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"]
-      }).trim();
-      if (GIT_OID.test(base)) return base;
-    } catch {
-      continue;
-    }
+    const base = readOptionalGitOid(root, ["merge-base", commit, headSha]);
+    if (base) return base;
   }
   return undefined;
 }
 
-function tryGitDiffU3Cached(
+function readGitDiffU3Cached(
   root: string,
   ref: string,
   paths: readonly string[]
-): { ok: boolean; hunks: FileDiffAttribution[] } {
+): FileDiffAttribution[] {
   const signature = gitWorktreeStateSignature(root, ref, paths);
   const cacheKey = `${root}\0${ref}\0${paths.join("\0")}`;
   if (signature !== undefined) {
     const hit = gitDiffCache.get(cacheKey);
     if (hit && hit.signature === signature) {
-      return { ok: true, hunks: hit.hunks };
+      return hit.hunks;
     }
   }
-  const fresh = tryGitDiffU3(root, ref, paths);
-  if (fresh.ok && signature !== undefined) {
+  const fresh = readGitDiffU3(root, ref, paths);
+  if (signature !== undefined) {
     if (gitDiffCache.has(cacheKey)) gitDiffCache.delete(cacheKey);
     else if (gitDiffCache.size >= GIT_DIFF_CACHE_LIMIT) {
       const oldest = gitDiffCache.keys().next().value;
       if (oldest !== undefined) gitDiffCache.delete(oldest);
     }
-    gitDiffCache.set(cacheKey, { signature, hunks: fresh.hunks });
+    gitDiffCache.set(cacheKey, { signature, hunks: fresh });
   }
   return fresh;
 }
 
-function tryGitDiffU3(root: string, ref: string, paths: readonly string[]): { ok: boolean; hunks: FileDiffAttribution[] } {
+function readGitDiffU3(root: string, ref: string, paths: readonly string[]): FileDiffAttribution[] {
   let stdout: string;
   try {
     const args = ["diff", "-U3", "--no-ext-diff", "--no-textconv", ref, ...(paths.length > 0 ? ["--", ...paths] : [])];
@@ -658,9 +633,9 @@ function tryGitDiffU3(root: string, ref: string, paths: readonly string[]): { ok
       maxBuffer: 32 * 1024 * 1024
     });
   } catch {
-    return { ok: false, hunks: [] };
+    throw evidenceUnavailable();
   }
-  return { ok: true, hunks: parseUnifiedDiffHunks(stdout) };
+  return parseUnifiedDiffHunks(stdout);
 }
 
 function hasTrackedChangesSinceHead(root: string): boolean {
@@ -671,8 +646,9 @@ function hasTrackedChangesSinceHead(root: string): boolean {
       stdio: ["ignore", "ignore", "ignore"]
     });
     return false;
-  } catch {
-    return true;
+  } catch (error) {
+    if ((error as { status?: number }).status === 1) return true;
+    throw evidenceUnavailable();
   }
 }
 
@@ -688,6 +664,6 @@ function readUntrackedPaths(root: string, paths: readonly string[]): string[] {
     });
     return stdout.split("\0").filter(Boolean);
   } catch {
-    return [];
+    throw evidenceUnavailable();
   }
 }

@@ -909,6 +909,60 @@ const checkoutMachine: StateMachineV1 = {
   ]
 };
 
+describe("generated module language", () => {
+  const component = { id: "component.docs.writer", kind: "component", name: "Writer", parent: checkoutMachine.capabilityId } as const;
+  const inputs = {
+    model: { ...model, nodes: [...model.nodes, component] },
+    decisions: [{ id: "ADR-0001", title: "Keep the model", path: "docs/adr/ADR-0001.md", appliesTo: [component.id] }],
+    stateMachines: [checkoutMachine]
+  };
+
+  test("omitting docs.language preserves the original full file and region source digest", () => {
+    const file = entityFile(render(inputs), checkoutMachine.capabilityId);
+    expect(file.digest).toBe("sha256:c6017f52cceb9015b451371a7b8eead5372c249d8c4d07e9c4725c787abfde29");
+    expect(file.target.sourceDigest).toBe("sha256:24d02ea0cb18f697d253e9ef7d7912da48d7b0ea50436320977136da6b2ac17f");
+  });
+
+  for (const { docsLanguage, status, headings, scale, guard } of [
+    {
+      docsLanguage: "zh-Hant", status: "> **狀態**：`active`",
+      headings: [
+        "## 1. P1：能力架構地圖", "### 1.1 架構圖", "### 1.2 模組職責表", "### 1.3 規模信號", "### 1.4 依賴邊界",
+        "### 1.5 組件結構", "### 1.6 架構決策 (ADR)", "## 2. P2：端到端數據流", "### 2.1 狀態機"
+      ],
+      scale: "`2–5` 個文件 / `1000–2000` 行", guard: "[當 Order 為 Open]"
+    },
+    {
+      docsLanguage: "zh-Hans", status: "> **状态**：`active`",
+      headings: [
+        "## 1. P1：能力架构地图", "### 1.1 架构图", "### 1.2 模块职责表", "### 1.3 规模信号", "### 1.4 依赖边界",
+        "### 1.5 组件结构", "### 1.6 架构决策 (ADR)", "## 2. P2：端到端数据流", "### 2.1 状态机"
+      ],
+      scale: "`2–5` 个文件 / `1000–2000` 行", guard: "[当 Order 为 Open]"
+    },
+    {
+      docsLanguage: "en", status: "> **Status**: `active`",
+      headings: [
+        "## 1. P1: Capability Architecture Map", "### 1.1 Architecture Diagram", "### 1.2 Module Responsibilities",
+        "### 1.3 Scale Signals", "### 1.4 Dependency Boundaries", "### 1.5 Component Structure",
+        "### 1.6 Architecture Decisions (ADR)", "## 2. P2: End-to-End Data Flow", "### 2.1 State Machines"
+      ],
+      scale: "`2–5` files / `1000–2000` lines", guard: "[when Order is Open]"
+    }
+  ] as const) {
+    test(`renders the entire module in ${docsLanguage} and preserves model and ADR text`, () => {
+      const body = entityFile(render({ ...inputs, docsLanguage }), checkoutMachine.capabilityId).body;
+      expect(body).toContain(status);
+      expect(body.match(/^#{2,3} [12]\..*$/gm)).toEqual([...headings]);
+      expect(body).toContain(scale);
+      expect(body).toContain(guard);
+      expect(body).toContain("Projects capability facts into module documentation.");
+      expect(body).toContain("[Keep the model](../../adr/ADR-0001.md) (`ADR-0001`)");
+      if (docsLanguage === "en") expect(body).not.toMatch(/\p{Script=Han}/u);
+    });
+  }
+});
+
 function machineSection(machines: StateMachineV1[]): string {
   const body = entityFile(render({ stateMachines: machines }), "capability.docs.projection").body;
   return body.slice(body.indexOf("### 2.1 狀態機"), body.indexOf("<!-- END ARCHCONTEXT:generated")).trimEnd();
