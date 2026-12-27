@@ -55,16 +55,17 @@ before its last write or during cleanup, so an operator decides which content to
 3. Copy each listed backup, each file that it belongs to, and each untracked or changed file that the
    ChangeSet could have written to a directory outside the repository. Git cannot restore uncommitted
    content.
-4. Find every file that the ChangeSet wrote: the operations of its plan, or `git status` when you do
-   not have the plan. Compare each one with its backup and with `git diff`. A file without a backup is
-   one of these:
+4. Compare every file in the operations of the ChangeSet plan with its backup and with `git diff`.
+   `git status` shows only the files that changed, so it cannot show that the ChangeSet was complete. A
+   file of the plan without a backup is one of these:
    - The ChangeSet created it.
+   - The ChangeSet stopped before it reached the file, which still has the old content.
    - The ChangeSet stopped during cleanup, which removes the backups one at a time. Every write was
      complete, so each file already has the new content.
    - The ChangeSet stopped during a rollback, which had already put the old content back.
 5. Choose one direction for the whole ChangeSet:
-   - **Keep the new content** when every file that the ChangeSet wrote has it. This is the result of a
-     stop during cleanup. Remove the backups.
+   - **Keep the new content** only when every file of the plan has it. This is the result of a stop
+     during cleanup. Remove the backups. Without the plan, go back instead.
    - **Go back** when you have the old content of every file that the ChangeSet replaced: from its
      backup, from Git, or already in place. Run `mv <path>.archctx-backup <path>` for each backup and
      restore the other files. Move a file aside only when you are sure that the ChangeSet created it.
