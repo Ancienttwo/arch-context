@@ -51,21 +51,26 @@ describe("workspace inference", () => {
         "use (",
         "  ./go/build",
         '  "./go/data service"',
+        "  ./mod[1]",
+        "  ./crates/linked",
         "  ./shared",
         "  ../outside",
         ")",
         "replace example.org/dep => ./vendor/dep"
       ].join("\r\n"));
-      writeFileSync(join(root, "package.json"), JSON.stringify({ workspaces: { packages: ["js/*"] } }));
+      writeFileSync(join(root, "package.json"), JSON.stringify({ workspaces: { packages: ["js/*", ".plugins/foo", ".plugins/linked"] } }));
       for (const dir of ["crates/two", "crates/one", "crates/old", "shared", "python/api/client", "python/old-kit",
-        "python/dev-kit", "go/cli", "go/build", "go/data service", "vendor/dep", "js/web", "js/build", "apps/unlisted"]) {
+        "python/dev-kit", "go/cli", "go/build", "go/data service", "vendor/dep", "js/web", "js/build", "apps/unlisted",
+        ".plugins/foo", "js/.hidden", "mod[1]", "mod1"]) {
         mkdirSync(join(root, dir), { recursive: true });
       }
       symlinkSync(outside, join(root, "crates", "linked"), "junction");
+      symlinkSync(outside, join(root, ".plugins", "linked"), "junction");
       const result = initializeArchContextModel(root, "Mixed", { infer: true, modelOnly: true });
       expect(result.inferredNodeIds).toEqual([
-        "capability.crates.one", "capability.crates.two", "capability.go.build", "capability.go.cli", "capability.go.data-service",
-        "capability.js.web", "capability.python.api-client", "capability.python.dev-kit", "capability.workspace.shared"
+        "capability.plugins.foo", "capability.crates.one", "capability.crates.two", "capability.go.build", "capability.go.cli",
+        "capability.go.data-service", "capability.js.web", "capability.workspace.mod-1", "capability.python.api-client",
+        "capability.python.dev-kit", "capability.workspace.shared"
       ]);
       expect(result.warnings).toBeUndefined();
       const node = readFileSync(join(root, ".archcontext/model/nodes/capability.crates.one.yaml"), "utf8");

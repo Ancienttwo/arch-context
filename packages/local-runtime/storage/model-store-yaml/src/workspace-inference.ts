@@ -8,6 +8,7 @@ const IGNORED_DIRS = new Set(["node_modules", "dist", "build", "coverage", "test
 interface Workspace {
   members: string[];
   exclude: string[];
+  literal?: boolean;
 }
 
 function table(value: unknown): Record<string, unknown> {
@@ -67,7 +68,7 @@ function readWorkspace(root: string, manifestPath: string): Workspace | undefine
   try {
     if (!stat.isFile()) throw new Error("Expected a regular manifest");
     const body = readFileSync(path, "utf8");
-    if (manifestPath === "go.work") return { members: patterns(goWorkMembers(body)), exclude: [] };
+    if (manifestPath === "go.work") return { members: patterns(goWorkMembers(body)), exclude: [], literal: true };
     if (manifestPath === "package.json") {
       const workspaces = table(JSON.parse(body)).workspaces;
       const entries = Array.isArray(workspaces) ? workspaces : table(workspaces).packages;
@@ -93,21 +94,22 @@ export function discoverCandidateDirs(root: string): string[] {
     if (!names) {
       // Walk real directories one segment at a time. A manifest glob must never traverse a link.
       names = readdirSync(join(root, dir), { withFileTypes: true })
-        .filter(entry => entry.isDirectory() && !entry.name.startsWith("."))
+        .filter(entry => entry.isDirectory())
         .map(entry => entry.name);
       listings.set(dir, names);
     }
     return names;
   }
-  function expand(dir: string, [segment, ...rest]: string[], exclude: string[]) {
-    if (segment === "**" && rest.length) expand(dir, rest, exclude);
+  function expand(dir: string, [segment, ...rest]: string[], exclude: string[], literal = false) {
+    const recursive = !literal && segment === "**";
+    if (recursive && rest.length) expand(dir, rest, exclude);
     for (const name of children(dir)) {
-      if (name !== segment && (IGNORED_DIRS.has(name) || !posix.matchesGlob(name, segment!))) continue;
+      if (name !== segment && (literal || name.startsWith(".") || IGNORED_DIRS.has(name) || !posix.matchesGlob(name, segment!))) continue;
       const path = dir ? dir + "/" + name : name;
       if (exclude.some(pattern => posix.matchesGlob(path, pattern))) continue;
-      if (segment === "**") expand(path, [segment, ...rest], exclude);
+      if (recursive) expand(path, [segment, ...rest], exclude);
       if (!rest.length) discovered.add(path);
-      else if (segment !== "**") expand(path, rest, exclude);
+      else if (!recursive) expand(path, rest, exclude, literal);
     }
   }
 
@@ -115,7 +117,7 @@ export function discoverCandidateDirs(root: string): string[] {
   for (const manifest of ["package.json", "Cargo.toml", "go.work", "pyproject.toml"]) {
     const workspace = readWorkspace(root, manifest);
     if (!workspace) continue;
-    for (const pattern of workspace.members) expand("", pattern.split("/"), workspace.exclude);
+    for (const pattern of workspace.members) expand("", pattern.split("/"), workspace.exclude, workspace.literal);
     excluded.push(...workspace.exclude);
   }
   if (!discovered.size) {
