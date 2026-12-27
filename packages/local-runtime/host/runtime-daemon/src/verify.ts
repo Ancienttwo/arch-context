@@ -15,7 +15,7 @@ import {
 import { loadNativeModelFromModelFiles } from "@archcontext/core/projection-engine";
 import { loadStateMachinesFromArchContext } from "@archcontext/core/state-machine-engine";
 import { findRepositoryRoot, isGitRevisionArgument, listGitVisibleFiles, readHeadSha, resolveNativeGitSnapshot } from "@archcontext/local-runtime/git-adapter";
-import { listModelFiles, validateModelFiles } from "@archcontext/local-runtime/model-store-yaml";
+import { listModelFiles, validateRepositoryModel } from "@archcontext/local-runtime/model-store-yaml";
 import {
   assertBuiltinRepositoryCodeFactsReady,
   builtinCodeFactsStorePresent,
@@ -65,7 +65,7 @@ export function runRuntimeVerifyCommand(cwd: string, base: string, options: Runt
     const machines = once(() => loadStateMachinesFromArchContext(root, model().nodes));
     const files = once(() => listGitVisibleFiles(root));
     // Verify measures the checkout's YAML even when standalone validate serves YAML authority.
-    const validate = check<ModelValidationResult>("validate", "cli", () => modelValidationEnvelope(validateModelFiles(modelFiles())));
+    const validate = check<ModelValidationResult>("validate", "cli", () => modelValidationEnvelope(validateRepositoryModel(root, modelFiles())));
 
     const inputs = { modelFiles, model, machines, files };
     const codeFacts = verifyBuiltinCodeFacts(root, options.databasePath);

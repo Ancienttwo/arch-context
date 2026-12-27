@@ -11,6 +11,8 @@ validation authority; error text is never parsed to guess them. Missing files,
 missing schema versions and node-schema errors currently have structured
 locations. Other errors and paths above the diagnostic byte budget count as
 omitted. Run `archctx validate --json` for the full local validation report.
+When the committed projection manifest uses the `repo-harness/v1` profile, validation also requires
+that profile's capability id and `extensions.contractFiles`.
 
 Raw validator messages, source bodies, absolute paths and process output are not
 copied into the refusal. Existing dangling-reference, node-schema and manifest

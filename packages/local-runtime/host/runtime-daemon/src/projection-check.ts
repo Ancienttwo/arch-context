@@ -25,7 +25,7 @@ import {
   inspectBuiltinRepositoryCodeFactsReadiness
 } from "@archcontext/local-runtime/builtin-code-facts";
 import { findRepositoryRoot } from "@archcontext/local-runtime/git-adapter";
-import { listModelFiles, planGeneratedProjection, validateModelFiles } from "@archcontext/local-runtime/model-store-yaml";
+import { planGeneratedProjection, validateRepositoryModel } from "@archcontext/local-runtime/model-store-yaml";
 import { projectionFreshnessContract } from "./projection-freshness";
 import {
   ProjectionExpectedSnapshotMismatchError,
@@ -51,7 +51,7 @@ export function runSyncCheckCommand(cwd: string, options: { noInstructions?: boo
     } catch {
       return publicFailureEnvelope("sync", "AC_REPO_NOT_FOUND", "git-worktree-required");
     }
-    const validation = validateModelFiles(listModelFiles(root));
+    const validation = validateRepositoryModel(root);
     if (!validation.valid) {
       if (validation.allowedTargetErrors?.length) {
         return publicFailureEnvelope("validate", "AC_SCHEMA_INVALID", "constraint-model-invalid", { issueCount: validation.allowedTargetErrors.length });
