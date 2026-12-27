@@ -94,10 +94,7 @@ function setupIntentRepoFixture(profiles: string[], extraManifest: Record<string
       provider: "builtin",
       required: false
     },
-    intent: {
-      profiles,
-      ...extraManifest
-    }
+    ...(profiles.length === 0 ? {} : { intent: { profiles, ...extraManifest } })
   });
   writeRepoFile(root, ".archcontext/manifest.yaml", manifestYaml);
   writeRepoFile(
@@ -611,10 +608,40 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
       reason: "yaml-syntax-error"
     });
     expect(parseErrPacket.light).toBe("red");
+    expect(parseErrPacket.measurement).toBe("unavailable");
     expect(parseErrPacket.autoExtinguishReady).toBe(false);
     expect(parseErrPacket.blockers[0]!.kind).toBe("model-parse-failure");
     expect(parseErrPacket.blockers[0]!.diffAttribution.addedLines).toEqual([7]);
     expect(publishedSchemaIssues("runtime/contract-drift-packet.schema.json", parseErrPacket)).toEqual([]);
+  });
+
+  test("empty profiles do not certify a repair or add an intent verdict to ordinary checks", async () => {
+    const root = setupIntentRepoFixture([]);
+    const path = "src/workers/index.ts";
+    writeRepoFile(root, path, 'import "node:fs";\n');
+    const inProcess = { runtimeClient: {} as any };
+    for (const [command, ...args] of [["debt", "--delta"], ["debt", "--delta", "--base", "HEAD"], ["checkpoint", "--verify-green"]]) {
+      const result = await runCli(command!, [...args, "--json"], root, inProcess);
+      expect(result).toMatchObject({
+        ok: true, data: {
+          measurement: "unconfigured", activeIntents: [], light: "yellow", autoExtinguishReady: false,
+          provenance: { filesEvaluated: 1, projectionFresh: true }
+        }
+      });
+    }
+    const changed = await runCli("check", ["--changed", path, "--json"], root);
+    expect(changed).toMatchObject({ ok: true, data: { status: "pass", exitCode: 0 } });
+    expect(changed.data).not.toHaveProperty("debt.contractDrift");
+    const verify = await runCli("verify", ["--base", "HEAD", "--json"], root);
+    expect(verify).toMatchObject({ ok: true, data: { checks: { debt: { ok: true } } } });
+    expect(verify.data).not.toHaveProperty("checks.debt.data.contractDrift");
+  });
+
+  test("a failed diff cannot turn a configured intent into a clean check", async () => {
+    const root = setupIntentRepoFixture(["cloudflare-serverless-low-cost"]);
+    git(root, "config", "diff.algorithm", "invalid");
+    const result = await runCli("debt", ["--delta", "--json"], root, { runtimeClient: {} as any });
+    expect(result).toMatchObject({ ok: false, error: { code: "AC_PRECONDITION_FAILED", reasonCode: "intent-evidence-unavailable" } });
   });
 
   test("verify-green propagates a failed projection check instead of certifying repairs", async () => {
@@ -633,7 +660,7 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
     // A project without a projection baseline may still verify its intent.
     rmSync(join(root, manifest));
     const recovered = await runCli("checkpoint", ["--verify-green", "--json"], root, { runtimeClient: {} as any });
-    expect(recovered.data).toMatchObject({ light: "green", autoExtinguishReady: true });
+    expect(recovered.data).toMatchObject({ measurement: "evaluated", light: "green", autoExtinguishReady: true });
   });
 
   test("fresh drift reads cannot inherit a previous caller's edits to its packet", () => {
@@ -790,6 +817,7 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
       const verifyGreenRed = await runCli("checkpoint", ["--verify-green", "--json"], root);
       expect(verifyGreenRed.ok, JSON.stringify(verifyGreenRed)).toBe(true);
       const verifyGreenRedPacket = verifyGreenRed.data as unknown as ContractDriftPacketV1;
+      expect(verifyGreenRedPacket.measurement).toBe("evaluated");
       expect(publishedSchemaIssues("runtime/contract-drift-packet.schema.json", verifyGreenRedPacket)).toEqual([]);
       expect(verifyGreenRedPacket.light).toBe("red");
       expect(verifyGreenRedPacket.blockers[0]?.diffAttribution.offendingSpecifier).toBe("node:fs");
@@ -985,6 +1013,7 @@ describe("IntentProfile compiler and ContractDriftPacketV1 engine", () => {
       const modelErrVerify = await runCli("checkpoint", ["--verify-green", "--json"], root);
       expect(modelErrVerify.ok).toBe(true);
       const modelErrPacket = modelErrVerify.data as unknown as ContractDriftPacketV1;
+      expect(modelErrPacket.measurement).toBe("unavailable");
       expect(modelErrPacket.light).toBe("red");
       expect(modelErrPacket.autoExtinguishReady).toBe(false);
       expect(modelErrPacket.blockers[0]?.kind).toBe("model-parse-failure");
