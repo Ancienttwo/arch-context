@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { FailureError, type WorkspaceRef } from "@archcontext/contracts";
@@ -578,6 +578,28 @@ describe("ADR-0059 Slice S3 builtin code-facts overlay, L2 graph & CodeFactsPort
       expect(fromPrimary.reader.declarationsNamed("betaOnlyInLinked")).toEqual([]);
       expect(fromLinked.reader.declarationsNamed("betaOnlyInLinked").map((d) => d.name)).toEqual(["betaOnlyInLinked"]);
       expect(fromLinked.reader.declarationsNamed("alphaOnlyInMain")).toEqual([]);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("a root reached through a symlink reads the last sync of the worktree, not its unsynced edits", async () => {
+    await preloadCodeFactsGrammars();
+    const scratch = mkdtempSync(join(realpathSync(tmpdir()), "builtin-symlink-root-"));
+    const repo = join(scratch, "repo");
+    const alias = join(scratch, "alias");
+    const dbPath = join(scratch, "code-facts.sqlite");
+    try {
+      mkdirSync(repo);
+      git(repo, "init", "-q", "-b", "main");
+      writeFiles(repo, { "src/a.ts": "export function synced(): number { return 1; }\n" });
+      symlinkSync(repo, alias, "junction");
+      await syncBuiltinTreeFacts(repo, { databasePath: dbPath });
+      writeFiles(repo, { "src/a.ts": "export function edited(): number { return 2; }\n" });
+
+      const opened = openBuiltinSymbolReader(alias, { databasePath: dbPath });
+      if (opened.availability !== "ready") throw new Error(`reader unavailable: ${opened.reasonCode}`);
+      expect(opened.reader.declarationsNamed("synced").map((d) => d.name)).toEqual(["synced"]);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }

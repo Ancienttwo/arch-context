@@ -79,7 +79,8 @@ export function stateMachineAnchors(root: string, machines: readonly StateMachin
       const { path, symbol } = anchor.source;
       if (!reader!.supportsPath(path)) { outcome.set(anchor, { status: "anchor-language-unsupported" }); continue; }
       const entries = indexedAt(path);
-      if (entries === undefined) { outcome.set(anchor, { status: "unchecked", reason: "index-stale" }); continue; }
+      // An incomplete index has no edge into the missing files, so any callee set may lack one.
+      if (entries === undefined || !reader!.complete) { outcome.set(anchor, { status: "unchecked", reason: "index-stale" }); continue; }
       const { name, container } = splitSymbol(symbol!);
       const matches = entries.filter((declaration) => declaration.name === name && matchingDeclarations([declaration], container).length > 0);
       if (matches.length !== 1) { outcome.set(anchor, { status: matches.length === 0 ? "anchor-missing-symbol" : "anchor-ambiguous-symbol" }); continue; }
@@ -114,7 +115,7 @@ export function stateMachineAnchors(root: string, machines: readonly StateMachin
       if (anchor.source.symbol === undefined) return false;
       if (pathGone) return true;
       if (!readableAnchors.has(anchor)) return false;
-      // Without the index, or with a stale anchor file, the callees are unknown: fail closed.
+      // Without the index, or with a stale one, the callees are unknown: fail closed.
       if (reader === undefined || outcome.get(anchor)?.reason === "index-stale") return true;
       return indexedCallees.get(anchor)?.some((callee) => scope.paths!.has(callee.path)) ?? false;
     };
