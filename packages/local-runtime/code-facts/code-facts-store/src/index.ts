@@ -398,10 +398,22 @@ export function tokenizeIdentifierForFts(value: string): string {
   return [...new Set([...identifierSegments(value), ...splitCamelAndSeparators(value)])].join(" ");
 }
 
-function buildFtsMatchExpression(query: string): string | undefined {
-  const terms = [...new Set(splitCamelAndSeparators(query))].slice(0, 12);
-  if (terms.length === 0) return undefined;
-  return `qualified_tokens : (${terms.map((term) => `"${term}"*`).join(" AND ")})`;
+function queryTerms(query: string): string[] {
+  return [...new Set(splitCamelAndSeparators(query))].slice(0, 12);
+}
+
+/** Equates what unicode61 equates: accents, and case variants such as σ and ς that only share a capital. */
+function foldLikeFts(value: string): string {
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+}
+
+/**
+ * FTS5 unicode61 ends a token at a combining mark outside the accent block, so it also matches names
+ * that differ in those marks. Check each match against the mark-preserving tokens.
+ */
+function matchesQueryTerms(qualifiedName: string, foldedTerms: readonly string[]): boolean {
+  const tokens = foldLikeFts(tokenizeIdentifierForFts(qualifiedName)).split(" ");
+  return foldedTerms.every((term) => tokens.some((token) => token.startsWith(term)));
 }
 
 function chunkArray<T>(items: readonly T[], size = SQL_IN_CHUNK_SIZE): T[][] {
@@ -966,20 +978,19 @@ export class CodeFactsBlobStore {
     }
   ): DeclarationSearchHitV1[] {
     const db = this.assertOpen();
-    const matchExpr = buildFtsMatchExpression(query);
-    if (!matchExpr) return [];
+    const terms = queryTerms(query);
+    if (terms.length === 0) return [];
+    const matchExpr = `qualified_tokens : (${terms.map((term) => `"${term}"*`).join(" AND ")})`;
+    const foldedTerms = terms.map(foldLikeFts);
     const limit = Math.max(1, Math.min(options.limit ?? 25, 500));
-    const candidateLimit = Math.max(limit * 8, 64);
     const uniqueKinds = options.kinds && options.kinds.length > 0 ? [...new Set(options.kinds)] : undefined;
-    const trimmedQuery = query.trim();
-    const loweredQuery = trimmedQuery.toLowerCase();
+    const loweredQuery = query.trim().toLowerCase();
 
     const kindClause = uniqueKinds
       ? ` AND d.kind IN (${uniqueKinds.map(() => "?").join(",")})`
       : "";
-    const baseSelect = `SELECT d.blob_sha256, d.language, d.decl_ord, d.parent_decl_ord,
-                d.name, d.qualified_name, d.kind,
-                d.start_line, d.end_line, d.start_col, d.end_col, d.is_exported,
+    // No SQL ORDER BY or LIMIT: SQLite lower() folds ASCII only, so it cannot rank Unicode names.
+    const baseSelect = `SELECT d.blob_sha256, d.language, d.decl_ord, d.name, d.qualified_name,
                 bm25(blob_decl_fts) AS rank_score
          FROM blob_decl_fts
          JOIN blob_declarations d
@@ -989,64 +1000,58 @@ export class CodeFactsBlobStore {
           AND d.decl_ord = CAST(blob_decl_fts.decl_ord AS INTEGER)
          WHERE blob_decl_fts MATCH ?
            AND d.extractor_version = ?${kindClause}`;
-    const orderAndLimit = `
-         ORDER BY CASE
-                    WHEN d.name = ? OR lower(d.name) = ? THEN 0
-                    WHEN instr(d.name, ?) = 1 OR instr(lower(d.name), ?) = 1 THEN 1
-                    ELSE 2
-                  END ASC,
-                  rank_score ASC, d.name ASC, d.blob_sha256 ASC, d.decl_ord ASC
-         LIMIT ?`;
-    // SQLite lower() only folds ASCII. Keep original-case Unicode matches ahead of the candidate limit.
-    const orderParams = [trimmedQuery, loweredQuery, trimmedQuery, loweredQuery];
+    const baseParams: unknown[] = [matchExpr, options.extractorVersion, ...(uniqueKinds ?? [])];
 
-    let rows: Record<string, unknown>[];
+    const matches: Array<{ blobSha256: string; language: string; declOrd: number; name: string; qualifiedName: string; score: number }> = [];
+    const collect = (rows: Record<string, unknown>[]): void => {
+      for (const row of rows) {
+        const name = String(row.name);
+        const lowerName = name.toLowerCase();
+        const exactBonus = lowerName === loweredQuery ? 100 : lowerName.startsWith(loweredQuery) ? 25 : 0;
+        matches.push({
+          blobSha256: String(row.blob_sha256),
+          language: String(row.language),
+          declOrd: Number(row.decl_ord),
+          name,
+          qualifiedName: String(row.qualified_name),
+          score: exactBonus + Math.max(0, -Number(row.rank_score ?? 0))
+        });
+      }
+    };
     if (options.allowedBlobs !== undefined) {
-      const allowedPairs = parseAllowedBlobPairs(options.allowedBlobs);
-      if (allowedPairs.length === 0) return [];
-      rows = [];
-      for (const chunk of chunkArray(allowedPairs)) {
+      for (const chunk of chunkArray(parseAllowedBlobPairs(options.allowedBlobs))) {
         const valueTuples = chunk.map(() => "(?, ?)").join(",");
-        const chunkParams: unknown[] = [matchExpr, options.extractorVersion];
-        if (uniqueKinds) chunkParams.push(...uniqueKinds);
-        for (const [blobSha256, language] of chunk) {
-          chunkParams.push(blobSha256, language);
-        }
-        chunkParams.push(...orderParams, candidateLimit);
-        rows.push(
-          ...db
-            .prepare(`${baseSelect} AND (d.blob_sha256, d.language) IN (VALUES ${valueTuples})${orderAndLimit}`)
-            .all(...chunkParams)
+        collect(
+          db
+            .prepare(`${baseSelect} AND (d.blob_sha256, d.language) IN (VALUES ${valueTuples})`)
+            .all(...baseParams, ...chunk.flat())
         );
       }
     } else {
-      const params: unknown[] = [matchExpr, options.extractorVersion];
-      if (uniqueKinds) params.push(...uniqueKinds);
-      params.push(...orderParams, candidateLimit);
-      rows = db.prepare(`${baseSelect}${orderAndLimit}`).all(...params);
+      collect(db.prepare(baseSelect).all(...baseParams));
     }
 
+    matches.sort(
+      (a, b) =>
+        b.score - a.score
+        || a.name.localeCompare(b.name)
+        || a.blobSha256.localeCompare(b.blobSha256)
+        || a.declOrd - b.declOrd
+    );
+
+    const selectDeclaration = db.prepare(
+      `SELECT decl_ord, parent_decl_ord, name, qualified_name, kind, start_line, end_line, start_col, end_col, is_exported
+       FROM blob_declarations
+       WHERE blob_sha256 = ? AND language = ? AND extractor_version = ? AND decl_ord = ?`
+    );
     const hits: DeclarationSearchHitV1[] = [];
-    for (const row of rows) {
-      const blobSha256 = String(row.blob_sha256);
-      const language = String(row.language) as CodeFactsLanguageV1;
-      const decl = mapDeclarationRow(row);
-      const lowerName = decl.name.toLowerCase();
-      const exactBonus = lowerName === loweredQuery ? 100 : lowerName.startsWith(loweredQuery) ? 25 : 0;
-      const bm25Raw = Number(row.rank_score ?? 0);
-      const score = exactBonus + Math.max(0, -bm25Raw);
-      hits.push({ ...decl, blobSha256, language, score });
+    for (const { blobSha256, language, declOrd, qualifiedName, score } of matches) {
+      if (hits.length === limit) break;
+      if (!matchesQueryTerms(qualifiedName, foldedTerms)) continue;
+      const row = selectDeclaration.get(blobSha256, language, options.extractorVersion, declOrd);
+      if (row) hits.push({ ...mapDeclarationRow(row), blobSha256, language: language as CodeFactsLanguageV1, score });
     }
-
-    return hits
-      .sort(
-        (a, b) =>
-          b.score - a.score
-          || a.name.localeCompare(b.name)
-          || a.blobSha256.localeCompare(b.blobSha256)
-          || a.declOrd - b.declOrd
-      )
-      .slice(0, limit);
+    return hits;
   }
 
   pruneExpiredBlobs(options: {
