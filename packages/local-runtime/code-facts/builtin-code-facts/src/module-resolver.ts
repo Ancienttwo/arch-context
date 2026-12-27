@@ -1350,6 +1350,7 @@ export function openBuiltinSymbolReader(
   }
 
   let graph: ResolvedL2GraphV1;
+  let complete = true;
   try {
     let manifest: BuiltinTreeManifestV1 | undefined;
     const rawSynced = store.readEngineMeta(lastSyncedManifestKey(workspaceRoot));
@@ -1399,6 +1400,7 @@ export function openBuiltinSymbolReader(
         extractorVersion: EXTRACTION_VERSION
       });
       if (facts) blobsByPath.set(entry.path, facts);
+      else complete = false;
     }
     graph = buildResolvedL2Graph(manifest, blobsByPath);
   } catch {
@@ -1453,6 +1455,7 @@ export function openBuiltinSymbolReader(
         }
         return (graph.declarationsByPath.get(path) ?? []).map(toIndexedDecl);
       },
+      complete,
       callees: (ids) => {
         const out = new Map<string, BuiltinCallee[]>();
         for (const id of ids) {

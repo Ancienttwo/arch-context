@@ -229,7 +229,8 @@ function resolveMaybeRelative(base: string, path: string): string {
   return isAbsolute(path) ? resolve(path) : resolve(base, path);
 }
 
-function canonicalPath(path: string): string {
+/** One spelling per existing path: symlinks and, on case-insensitive volumes, letter case are resolved. */
+export function canonicalPath(path: string): string {
   const resolved = resolve(path);
   try {
     return realpathSync.native(resolved);

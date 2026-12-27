@@ -84,10 +84,12 @@ references that the built-in extractor does not resolve are not covered. Both di
 
 The check reads symbols and callees only from the store and never syncs it. After an edit, a
 symbol anchor on the edited file, or with a callee in it, is `unchecked` with `index-stale` until
-the store is synced; `complete` syncs it first, a checkpoint does not. A deleted callee file
-also gives `index-stale` until a sync. A checkpoint whose changed paths include a deleted or
-renamed path evaluates every symbol anchor, because a synced store no longer records which anchors
-called into it.
+the store is synced; `complete` syncs it first, a checkpoint does not. When the store lacks the
+facts of any file of the tree, such as after an edit in a linked worktree that was never synced,
+every symbol anchor is `index-stale` until a sync, because its callees are unknown. A deleted
+callee file also gives `index-stale` until a sync. A checkpoint whose changed paths include a
+deleted or renamed path evaluates every symbol anchor, because a synced store no longer records
+which anchors called into it.
 
 The built-in extractor records a file over 1 MiB by its size instead of its content, so a symbol
 anchor in such a file, or with a callee in one, stays `index-stale` and a sync does not fix it.

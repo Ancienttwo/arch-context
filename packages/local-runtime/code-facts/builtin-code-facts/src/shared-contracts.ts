@@ -242,6 +242,8 @@ export interface BuiltinSymbolReader {
   declarationsInSource(path: string, content: string): BuiltinSymbolDeclaration[] | undefined;
   declarationsNamed(name: string): BuiltinSymbolDeclaration[];
   indexedDeclarations(path: string, bytes: Uint8Array): BuiltinIndexedDeclaration[] | undefined;
+  /** False when the store holds no facts for a file of the tree, so an edge into that file is absent from `callees`. */
+  readonly complete: boolean;
   callees(ids: readonly string[]): Map<string, BuiltinCallee[]>;
   contained(ids: readonly string[]): Map<string, Set<string>>;
   close(): void;
