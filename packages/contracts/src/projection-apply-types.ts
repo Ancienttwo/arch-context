@@ -45,8 +45,7 @@ export interface ProjectionResultV4 {
   applyReceipt?: ProjectionApplyIdentityV1;
   /**
    * Omitted, never `[]`, when no earlier attempt of this requestId committed. Never present on
-   * `check` results: a check runs in-process without the daemon journal, so read committed applies
-   * through `apply` or `readback`.
+   * `check` results: a check runs in-process and reads no receipt.
    */
   priorCommittedApplies?: ProjectionPriorCommittedApplyV1[];
   /**

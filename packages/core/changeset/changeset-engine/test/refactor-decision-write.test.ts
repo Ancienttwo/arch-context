@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { toEnvelope, digestJson, refactorDecisionPath, serializeRefactorDecision, type RefactorDecisionV1 } from "@archcontext/contracts";
 import { initializeArchContextModel, listModelFiles, planGeneratedProjection, YamlModelStore } from "../../../../local-runtime/storage/model-store-yaml/src/index";
-import { ChangeSetEngine, isRefactorDecisionOnly, type ChangeOperation, type ChangeSetJournalFile, type ChangeSetJournalPort } from "../src/index";
+import { ChangeSetEngine, isRefactorDecisionOnly, type ChangeOperation } from "../src/index";
 
 // The fixture is a committed file: a `core.autocrlf` checkout reads it with CRLF, so the body a
 // write carries is built from the canonical serializer, never taken from the checkout bytes.
@@ -19,19 +19,7 @@ function tempModelRoot(): string {
   return dir;
 }
 
-class RecordingJournal implements ChangeSetJournalPort {
-  files: ChangeSetJournalFile[] = [];
-  committed: string[] = [];
-  aborted: string[] = [];
-  async beginChangeSet(): Promise<string> { return "journal.decision"; }
-  async recordChangeSetFile(_journalId: string, file: ChangeSetJournalFile): Promise<void> { this.files.push(file); }
-  async commitChangeSet(journalId: string): Promise<void> { this.committed.push(journalId); }
-  async completeChangeSetCleanup(): Promise<void> {}
-  async abortChangeSet(journalId: string): Promise<void> { this.aborted.push(journalId); }
-  recoverPendingChangeSets(): number { return 0; }
-}
-
-function engineWith(journal: ChangeSetJournalPort, projected: string[] = []) {
+function engineWith(projected: string[] = []) {
   return new ChangeSetEngine({
     modelStore: new YamlModelStore(),
     projection: {
@@ -39,8 +27,7 @@ function engineWith(journal: ChangeSetJournalPort, projected: string[] = []) {
         projected.push(root);
         return planGeneratedProjection(root);
       }
-    },
-    journal
+    }
   });
 }
 
@@ -71,7 +58,7 @@ describe("write_refactor_decision (ADR-0046)", () => {
   test("only the refactor-decision scope reaches the decision directory; the default allowlist does not", () => {
     const root = tempModelRoot();
     try {
-      const engine = engineWith(new RecordingJournal());
+      const engine = engineWith();
       expect(plan(engine, [decisionOperation()]).postconditions).toEqual(["schema-valid-after", "refactor-decision-written"]);
       expect(engine.preview(root, plan(engine, [decisionOperation()]))).toMatchObject({ allowed: true, findings: [] });
       const generic = engine.preview(root, plan(engine, [{ op: "write_policy", path: PATH, expectedHash: "missing", body: BODY }]));
@@ -87,7 +74,7 @@ describe("write_refactor_decision (ADR-0046)", () => {
   test("a body that is not the canonical decision for its path, or a draft mixing other operations, is refused before any write", () => {
     const root = tempModelRoot();
     try {
-      const engine = engineWith(new RecordingJournal());
+      const engine = engineWith();
       const findings = (operations: ChangeOperation[]) => engine.preview(root, plan(engine, operations)).findings.join("\n");
       expect(findings([decisionOperation({ body: BODY.replace("\"rejected\"", "\"open\"") })])).toContain("refactor-decision-invalid");
       expect(findings([decisionOperation({ body: JSON.stringify(DECISION) })])).toContain("canonical serialization");
@@ -104,9 +91,8 @@ describe("write_refactor_decision (ADR-0046)", () => {
   test("a decision-only apply writes the file, plans no projection and leaves docs and modelDigest unchanged", async () => {
     const root = tempModelRoot();
     try {
-      const journal = new RecordingJournal();
       const projected: string[] = [];
-      const engine = engineWith(journal, projected);
+      const engine = engineWith(projected);
       const store = new YamlModelStore();
       const before = await store.validateModel({ root, repositoryId: "repo", headSha: "abc" });
       const docsBefore = treeSnapshot(root, "docs");
@@ -119,8 +105,6 @@ describe("write_refactor_decision (ADR-0046)", () => {
       expect(listModelFiles(root).map((file) => file.digest)).toEqual(modelFilesBefore);
       const after = await store.validateModel({ root, repositoryId: "repo", headSha: "abc" });
       expect(after.modelDigest).toBe(before.modelDigest);
-      expect(journal.files).toEqual([expect.objectContaining({ path: PATH, existed: false, operation: "write_refactor_decision", bodyHash: digestJson({ body: BODY }) })]);
-      expect(journal.committed).toEqual(["journal.decision"]);
 
       // A second decision on the same generation names the file it replaces.
       const deferred = BODY.replace("\"rejected\"", "\"deferred\"");
@@ -135,7 +119,7 @@ describe("write_refactor_decision (ADR-0046)", () => {
   test("writes stay LF canonical, and a CRLF checkout of the file it replaces is not refused", async () => {
     const root = tempModelRoot();
     try {
-      const engine = engineWith(new RecordingJournal());
+      const engine = engineWith();
       const crlf = BODY.replaceAll("\n", "\r\n");
       // A CRLF body is a checkout artefact, never something the daemon writes.
       expect(engine.preview(root, plan(engine, [decisionOperation({ body: crlf })])).findings.join("\n")).toContain("canonical serialization");
@@ -155,11 +139,10 @@ describe("write_refactor_decision (ADR-0046)", () => {
     }
   });
 
-  test("a failure in the commit hook rolls the decision file back and aborts the journal", async () => {
+  test("a failure in the commit hook rolls the decision file back", async () => {
     const root = tempModelRoot();
     try {
-      const journal = new RecordingJournal();
-      const engine = engineWith(journal);
+      const engine = engineWith();
       await expect(engine.apply(root, plan(engine, [decisionOperation()]), {
         approved: true,
         afterModelValidatedBeforeCommit: async () => {
@@ -167,8 +150,6 @@ describe("write_refactor_decision (ADR-0046)", () => {
         }
       })).rejects.toThrow("ledger append failed");
       expect(existsSync(join(root, PATH))).toBe(false);
-      expect(journal.committed).toEqual([]);
-      expect(journal.aborted).toEqual(["journal.decision"]);
 
       // An existing decision is restored byte for byte.
       mkdirSync(join(root, ".archcontext/refactor-decisions"), { recursive: true });
@@ -191,7 +172,7 @@ describe("write_refactor_decision (ADR-0046)", () => {
     const outside = mkdtempSync(join(tmpdir(), "archctx-refactor-decision-outside-"));
     try {
       symlinkSync(outside, join(root, ".archcontext/refactor-decisions"));
-      const engine = engineWith(new RecordingJournal());
+      const engine = engineWith();
       expect(engine.preview(root, plan(engine, [decisionOperation()])).allowed).toBe(false);
       await expect(engine.apply(root, plan(engine, [decisionOperation()]), { approved: true })).rejects.toThrow();
       expect(readdirSync(outside)).toEqual([]);
@@ -205,8 +186,7 @@ describe("write_refactor_decision (ADR-0046)", () => {
 
 test("decision stale preview retains its diagnostic while apply carries typed preimage metadata", async () => {
   const root = tempModelRoot();
-  const journal = new RecordingJournal();
-  const engine = engineWith(journal);
+  const engine = engineWith();
   try {
     mkdirSync(join(root, ".archcontext/refactor-decisions"), { recursive: true });
     writeFileSync(join(root, PATH), BODY);
@@ -218,6 +198,5 @@ test("decision stale preview retains its diagnostic while apply carries typed pr
   expect(publicFailure.error.message).toBe("Projection preimage changed before apply.");
   expect(JSON.stringify(publicFailure)).not.toContain(root);
     expect(readFileSync(join(root, PATH), "utf8")).toBe(BODY);
-    expect(journal.committed).toEqual([]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

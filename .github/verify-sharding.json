@@ -19,7 +19,6 @@
     }
   ],
   "fileWeightsMs": {
-    "packages/contracts/test/changeset-recovery.test.ts": 3,
     "packages/contracts/test/contracts.test.ts": 68,
     "packages/contracts/test/error-classification.test.ts": 1,
     "packages/contracts/test/failure-envelope.test.ts": 12,

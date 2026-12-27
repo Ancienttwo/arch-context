@@ -11,7 +11,6 @@ export * from "./native-context";
 export * from "./ref-impact";
 export * from "./refactor-v2";
 export * from "./runtime-verify";
-export * from "./changeset-receipt";
 export * from "./ownership-dependencies";
 export * from "./ports";
 export * from "./practices";
@@ -29,6 +28,5 @@ export * from "./state-machine";
 export * from "./failure";
 export * from "./validator";
 
-export * from "./changeset-recovery";
 export * from "./layers";
 export * from "./intent-drift";

@@ -51,9 +51,9 @@ export interface RefactorDecisionSetV1 {
 }
 
 /**
- * The ChangeSet engine's own transient names beside a decision file while a journal is open: the
- * preimage backup and the atomic-write temp file. They are never decisions and are recovered or
- * removed by the journal, so a reader passes over exactly these names and nothing else.
+ * The ChangeSet engine's own transient names beside a decision file: the preimage backup and the
+ * atomic-write temp file. They are never decisions, so a reader passes over exactly these names and
+ * nothing else. The next ChangeSet refuses while a backup is left over.
  */
 const REFACTOR_DECISION_FILE_NAME = /^recommendation\.[a-f0-9]{16}\.json$/;
 const CHANGESET_TRANSIENT_DECISION_NAME = /^recommendation\.[a-f0-9]{16}\.json\.(archctx-backup|archctx-tmp-[0-9]+-[0-9]+)$/;

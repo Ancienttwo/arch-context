@@ -4,7 +4,7 @@ kind: component
 name: "ChangeSet Engine"
 status: active
 parent: module.architecture-context.core
-summary: "Plans, previews, and applies journaled ChangeSets against model files with expected-hash preconditions and rollback."
+summary: "Plans, previews, and applies ChangeSets against model files with expected-hash preconditions and in-process rollback; refuses to write while an interrupted ChangeSet left backups."
 source:
   include:
     - "packages/core/changeset/changeset-engine/src/**"

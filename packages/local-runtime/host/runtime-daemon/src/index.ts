@@ -54,7 +54,7 @@ import { defaultJiebaSearchTokenizer } from "@archcontext/local-runtime/search-t
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { ArchitectureDebtReadError, readCompleteTaskArchitectureDebt, selectedProducerFailureEnvelope } from "./architecture-debt";
-import { ChangeSetAuthorityService } from "./changeset-authority";
+import { ChangeSetAuthorityService, refuseInterruptedChangeSet } from "./changeset-authority";
 import { localEgressStatus } from "./egress";
 import { ExplorerProjectionService } from "./explorer-projection-service";
 import { ExplorerServerService, type ExplorerServerOptions } from "./explorer-server";
@@ -392,7 +392,7 @@ export class ArchctxDaemon implements LocalRuntimeClient {
       const noSkills = modelOnly || options.noSkills === true;
       const noInstructions = modelOnly || options.noInstructions === true;
       return await this.withWriter(async () => {
-        listGitVisibleFiles(root);
+        refuseInterruptedChangeSet(root);
         let initResult: { inferredNodeIds: string[]; instructionsProjection: boolean };
         try {
           initResult = initializeArchContextModel(root, productName, {
@@ -444,6 +444,7 @@ export class ArchctxDaemon implements LocalRuntimeClient {
   private async syncUnchecked(root: string, options: RuntimeSyncOptions = {}): Promise<JsonEnvelope> {
     this.assertRunning();
     const prepared = await this.withWriter(async () => {
+      refuseInterruptedChangeSet(root);
       const session = await this.openSession(root);
       const validation = await this.modelStore.validateModel(session.workspace);
       session.modelDigest = validation.modelDigest;

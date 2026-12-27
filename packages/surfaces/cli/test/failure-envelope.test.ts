@@ -40,8 +40,8 @@ test("all registered producer reasons survive selected CLI adapters", async () =
   for (const [reason, policy] of Object.entries(FAILURE_POLICIES)) {
     const facts: Record<string, any> = {
       stage: "debt", checks: ["ownership", "anchors"], issueCount: 2, method: "completeTask", timeoutMs: 5, elapsedMs: 6, mutationOutcome: "unknown",
-      jobId: "job.fixture", runId: "audit_run.fixture", draftId: "draft.fixture", recommendationId: "recommendation."+"a".repeat(16), currentRecommendationId: "recommendation."+"b".repeat(16), currentRecorded: true,
-      consentReason: "not-granted", searched: "recorded", decisionStatus: "accepted", disposition: "resolved", changedFields: ["headSha", "worktreeDigest"],
+      runId: "audit_run.fixture", recommendationId: "recommendation."+"a".repeat(16), currentRecommendationId: "recommendation."+"b".repeat(16), currentRecorded: true,
+      searched: "recorded", decisionStatus: "accepted", disposition: "resolved", changedFields: ["headSha", "worktreeDigest"],
       evidenceDigest: "sha256:"+"a".repeat(64), assessmentDigest: "sha256:"+"b".repeat(64), expectedHeadSha: "a".repeat(40), actualHeadSha: "b".repeat(40),
       expectedBaseSha: "a".repeat(40), actualBaseSha: "b".repeat(40),
       expectedWorktreeDigest: "sha256:"+"c".repeat(64), actualWorktreeDigest: "sha256:"+"d".repeat(64), expectedNamespace: "product.fixture", actualNamespace: "product.next", measuredBytes: 10, limitBytes: 9, kind: "timeout", confirmationToken: "public:github.com/acme/widgets:"+"a".repeat(40)+":audit_run.fixture", recordCommand: null, verifyCommand: null, observation: "before-resolve-append", field: reason === "projection-snapshot-mismatch" ? "worktreeDigest" : reason === "jobs-input-invalid" ? "workerId" : "into", issue: "unknown-node", inputDomain: "observed", availability: "unavailable", cause: "unclassified"
@@ -52,18 +52,17 @@ test("all registered producer reasons survive selected CLI adapters", async () =
       rpcVersion: "archcontext.runtime-rpc/v2", upgradeAction: "upgrade-archctx-runtime", upgradeCommand: "archctx daemon stop",
       projectionInputField: "headSha", ownershipAction: "remove-whole-file-outputs-and-reapply",
       changedFields: ["headSha", "worktreeDigest"], publicConfirmationToken: facts.confirmationToken,
-      consentReason: "not-granted", searched: "recorded", decisionStatus: "accepted", disposition: "resolved",
+      searched: "recorded", decisionStatus: "accepted", disposition: "resolved",
       commandSuggestion: null, context7Kind: "timeout", repoPath: "packages/fixture/package.json", exportsSubpath: "./sub",
       modelValidationDiagnostics: [{ path: "docs/adr/ADR-0001-x.md", code: "schema-version-missing" }],
       stateMachineIssues: [".archcontext/model/state-machines/order.yaml: regions[0].initial: state-machine-initial-unknown"],
+      diagnosticPaths: [".archcontext/model/nodes/module.example.yaml.archctx-backup"],
       localPath: "/state/repositories/r/workspaces/w/local-cache-v2.sqlite.writer.lockdb",
       localPaths: ["/state/daemon/archctxd.json", "/state/repositories/r/workspaces/w/local-cache-v2.sqlite-wal"]
     };
     // Dedicated recovery shapes are authorities, not ordinary summary facts.
     const recoveryIds = { requestId: "request.fixture", lookupKey: "sha256:" + "a".repeat(64), applyId: "sha256:" + "b".repeat(64), written: false };
-    const details = policy.journalRecovery
-      ? { unresolvedJournals: [{ journalId: "journal.fixture", changeSetId: "changeset.fixture", root: "/fixture", reason: "rollback-conflict" }] }
-      : policy.recovery
+    const details = policy.recovery
         ? reason === "projection-apply-committed-manual-only" ? { ...recoveryIds, manualRecoveryRequired: true, readbackUnavailable: "details-budget-exceeded" } : recoveryIds
         : policy.native ? {}
           : policy.facts

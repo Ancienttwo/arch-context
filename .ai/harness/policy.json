@@ -19,5 +19,9 @@
   "publication": {
     "acceptance_merge": "on"
   },
-  "minimum_harness_version": "0.45.0"
+  "minimum_harness_version": "0.45.0",
+  "project_profile": {
+    "users": "seed",
+    "confirmed_on": "2026-12-27"
+  }
 }

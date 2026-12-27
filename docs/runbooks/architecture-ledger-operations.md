@@ -39,8 +39,8 @@ Human decisions on refactor recommendations live in Git, in
 `runtime.sqlite`.
 
 - Decide with `archctx recommendations <verb> --id <id> --reason <text>`. The
-  daemon writes the decision file and the ledger audit events in one ChangeSet
-  journal boundary. Never hand-edit or create these files; the reader refuses
+  daemon writes the decision file and the ledger audit events in one ChangeSet;
+  if the events are not appended, the file is rolled back. Never hand-edit or create these files; the reader refuses
   unknown fields, conflict markers, a basename that does not match the id and
   any byte that is not the canonical serialization. CRLF line endings from a
   `core.autocrlf` checkout are accepted; the daemon rewrites the file as LF on

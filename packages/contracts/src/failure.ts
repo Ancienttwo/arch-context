@@ -1,5 +1,4 @@
 import { ARCHITECTURE_HISTORY_READ_REASONS } from "./architecture-history";
-import { changeSetRecoveryDetailsSnapshot } from "./changeset-recovery";
 import { isAbsolute } from "node:path";
 import { isNativeError } from "node:util/types";
 import { MODEL_VALIDATION_DIAGNOSTIC_CODES } from "./ports";
@@ -32,7 +31,7 @@ export interface FailureEnvelope<C extends FailureCode = FailureCode> {
   data?: never;
   error: StrictFailure<C>;
 }
-type Policy = { code: FailureCode; message: string; fields?: readonly string[]; action?: string; facts?: Readonly<Record<string, string>>; native?: boolean; recovery?: boolean; journalRecovery?: boolean; retryable?: boolean };
+type Policy = { code: FailureCode; message: string; fields?: readonly string[]; action?: string; facts?: Readonly<Record<string, string>>; native?: boolean; recovery?: boolean; retryable?: boolean };
 /** Closed repository diagnostics. Messages contain no process output or filesystem paths. */
 export const CODE_FACTS_ISSUE_MESSAGES = Object.freeze({
   "version-mismatch": "Code facts store engine version mismatch",
@@ -47,11 +46,6 @@ const policies: Record<string, Policy> = {
   "debt-measurement-interrupted": { code: "AC_RUNTIME_UNAVAILABLE", message: "Architecture debt measurement was interrupted.", retryable: true },
   "history-shallow-repository": { code: "AC_PRECONDITION_FAILED", message: "Architecture history requires a complete Git repository.", action: "unshallow-repository", facts: { historyReadReason: "optional:historyReadReason" } },
   "code-facts-read-not-ready": { code: "AC_CODE_FACTS_UNAVAILABLE", message: "The existing code facts index does not attest to the current source population.", facts: { issues: "codeFactsIssues" }, action: "sync-code-facts", retryable: false },
-  "daemon-root-missing": { code: "AC_RUNTIME_UNAVAILABLE", message: "The daemon start worktree no longer exists. Stop this daemon using its workspace state directory.", action: "stop-targeted-daemon", retryable: false, facts: {} },
-  "changeset-receipt-journal-unavailable": { code: "AC_PRECONDITION_FAILED", message: "No committed ChangeSet journal exists for this repository and journal id.", action: "select-committed-journal" },
-  "changeset-receipt-transition-unavailable": { code: "AC_PRECONDITION_FAILED", message: "This journal has no recorded model transition; a complete receipt cannot be exported.", action: "inspect-journal-evidence" },
-  "changeset-receipt-files-invalid": { code: "AC_PRECONDITION_FAILED", message: "Journal file evidence cannot form a portable receipt.", action: "inspect-journal-evidence" },
-  "changeset-receipt-limit-exceeded": { code: "AC_PRECONDITION_FAILED", message: "Journal evidence exceeds the portable receipt size limit.", action: "inspect-journal-evidence" },
   "git-worktree-required": { code: "AC_REPO_NOT_FOUND", message: "This operation requires a Git worktree.", fields: ["checks"] },
   "model-missing": { code: "AC_MODEL_ADOPTION_REQUIRED", message: "Architecture debt requires an adopted model.", fields: ["checks"] },
   "changed-path-invalid": { code: "AC_SCHEMA_INVALID", message: "Changed paths must be an array of repository-relative POSIX paths.", fields: ["checks"] },
@@ -65,7 +59,6 @@ const policies: Record<string, Policy> = {
   "architecture-model-ignored": { code: "AC_PRECONDITION_FAILED", action: "commit-architecture-model", message: "Git ignore rules exclude architecture model paths, so the model cannot be committed and a manifest digest cannot rebuild it. Remove or narrow the rule, commit the model, then retry adoption. The diagnostic command prints each deciding rule.", facts: { pathCount: "uint", paths: "optional:diagnosticPaths", commands: "optional:diagnosticCommands", omittedPathCount: "uint" } },
   "projection-footprint-uncovered": { code: "AC_PRECONDITION_FAILED", message: "Declared source footprints lack a projection target." },
   "index-missing": { code: "AC_CODE_FACTS_UNAVAILABLE", message: "Required code facts have no available index. Run archctx sync or archctx index seed to populate the builtin code facts store." },
-  "index-base-building": { code: "AC_CODE_FACTS_UNAVAILABLE", message: "This worktree has no index and the primary checkout is publishing its first base index. Retry after it finishes.", retryable: true },
   "index-open-failed": { code: "AC_CODE_FACTS_UNAVAILABLE", message: "The code facts index exists but could not be opened and read read-only. Run archctx doctor --json.", action: "inspect-diagnostics", retryable: false },
   "code-facts-not-ready": { code: "AC_CODE_FACTS_NOT_READY", message: "Repository code facts are not ready. Run archctx doctor --json and follow the reported action.", facts: { issues: "codeFactsIssues" } },
   "checkpoint-input-invalid": { code: "AC_SCHEMA_INVALID", message: "Checkpoint arguments violate the declared input schema.", fields: ["issueCount"], action: "correct-command-arguments" },
@@ -85,61 +78,16 @@ Object.assign(policies, {
   "init-would-overwrite-existing-model": {"code": "AC_PRECONDITION_FAILED", "message": "init-would-overwrite-existing-model: an existing architecture model must not be overwritten.", "facts": {}},
   "waiver-list-unreadable": {"code": "AC_SCHEMA_INVALID", "message": "Practice waiver list or owner registry could not be read.", "facts": {}},
 
-  "ledger-worktree-claim-required": {code:"AC_PRECONDITION_FAILED", message:"Ledger write requires expectedWorktreeDigest.", facts:{}},
-  "ledger-worktree-claim-changed": {code:"AC_PRECONDITION_FAILED", message:"Worktree digest changed before ledger write.", facts:{expectedWorktreeDigest:"sha256",actualWorktreeDigest:"sha256"}},
   "rpc-version-mismatch": {code:"AC_RUNTIME_VERSION_UNSUPPORTED", message:"Runtime RPC version mismatch; run archctx daemon stop, then rerun the command to start the installed version.",action:"upgrade-archctx-runtime",facts:{expected:"rpcVersion",received:"rpcVersion",action:"upgradeAction",upgradeCommand:"upgradeCommand"}},
-  "semantic-model-directory-invalid": {"code": "AC_PRECONDITION_FAILED", "message": "semantic-model-directory-invalid.", "facts": {}},
-  "semantic-model-entry-not-regular": {"code": "AC_PRECONDITION_FAILED", "message": "semantic-model-entry-not-regular.", "facts": {}},
-  "accepted-committed-change-not-utf8": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-not-utf8.", "facts": {}},
-  "accepted-committed-change-journal-lookup-mismatch": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-journal-lookup-mismatch", "facts": {}},
-  "accepted-committed-change-journal-not-committed": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-journal-not-committed.", "facts": {}},
-  "accepted-committed-change-journal-id-mismatch": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-journal-id-mismatch.", "facts": {}},
-  "accepted-committed-change-journal-without-semantic-write": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-journal-without-semantic-write.", "facts": {}},
-  "accepted-committed-change-journal-without-transition": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-journal-without-transition.", "facts": {}},
-  "accepted-committed-change-journal-out-of-order": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-journal-out-of-order.", "facts": {}},
-  "accepted-committed-change-chain-empty": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-chain-empty", "facts": {}},
-  "accepted-committed-change-chain-baseline-mismatch": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-chain-baseline-mismatch.", "facts": {}},
-  "accepted-committed-change-chain-gap": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-chain-gap.", "facts": {"previousJournalId":"id","journalId":"id"}},
-  "accepted-committed-change-chain-current-mismatch": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-chain-current-mismatch.", "facts": {}},
-  "accepted-committed-change-node-path-nonstandard": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-node-path-nonstandard.", "facts": {}},
-  "accepted-committed-change-deleted-node-unbound": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-deleted-node-unbound.", "facts": {}},
-  "accepted-committed-change-proof-change-unexplained": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-proof-change-unexplained.", "facts": {"capabilityId":"id"}},
-  "accepted-committed-change-model-snapshot-mismatch": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-model-snapshot-mismatch: the model changed during acceptance", "facts": {}},
-  "accepted-committed-change-projection-model-mismatch": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-projection-model-mismatch", "facts": {}},
-  "accepted-committed-change-projection-rejected": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-projection-rejected: resolve adoption or ownership conflicts first", "facts": {}},
-  "accepted-committed-change-proof-unprovable": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-proof-unprovable.", "facts": {}},
-  "accepted-committed-change-no-unresolved-major-change": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-no-unresolved-major-change.", "facts": {}},
-  "accepted-committed-change-observed-delta-mismatch": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-observed-delta-mismatch", "facts": {}},
-  "accepted-committed-change-reference-not-resolvable": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-reference-not-resolvable", "facts": {}},
-  "accepted-committed-change-head-unreadable": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-head-unreadable", "facts": {}},
-  "accepted-committed-change-baseline-missing": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-baseline-missing: no projection manifest", "facts": {}},
-  "accepted-committed-change-baseline-changed": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-baseline-changed: projection manifest moved during acceptance", "facts": {}},
-  "accepted-committed-change-baseline-unanchored": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-baseline-unanchored.", "facts": {}},
-  "accepted-committed-change-file-mismatch": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-file-mismatch.", "facts": {}},
-  "accepted-committed-change-node-id-missing": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-node-id-missing.", "facts": {}},
-  "accepted-committed-change-path-unprovable": {"code": "AC_PRECONDITION_FAILED", "message": "accepted-committed-change-path-unprovable: symlink or semantic path authority cannot be proven.", "facts": {}},
   "projection-inputs-changed-during-run": {"code": "AC_PRECONDITION_FAILED", "message": "architecture-docs-projection-inputs-changed-during-run", "facts": {"field": "projectionInputField"}},
 
-  "daemon-stop-identity-mismatch": {code:"AC_RUNTIME_VERSION_UNSUPPORTED",message:"Expected daemon identity does not match this live instance; no shutdown performed.",facts:{}},
   "daemon-stop-timeout": {code:"AC_RUNTIME_UNAVAILABLE",message:"A process still held the daemon lock of this state root at the stop deadline. archctxd may still be draining in-flight requests; run archctx daemon stop again.",retryable:true,facts:{pid:"optional:uint"}},
   "daemon-stop-unclean": {code:"AC_PRECONDITION_FAILED",message:"archctxd did not confirm a clean shutdown: its shutdown reply was lost, or it left the files named in leftovers. archctx removed none of them. The next writer of each store recovers its write-ahead log; inspect the files before you remove any of them.",action:"inspect-diagnostics",retryable:false,facts:{pid:"optional:uint",leftovers:"localPaths",leftoverCount:"uint"}},
   "daemon-foreign-running": {code:"AC_PRECONDITION_FAILED",message:"Another archctx daemon still answers on this state root's socket without the daemon lock of this archctx version, for example a running archctx 0.21.0 daemon. archctx starts no second daemon beside it. Stop that daemon process, then rerun the command.",action:"inspect-diagnostics",retryable:true,facts:{}},
   "daemon-version-newer": {code:"AC_RUNTIME_VERSION_UNSUPPORTED",message:"A newer archctx daemon serves this state root; upgrade this archctx to the daemon version or newer. The daemon keeps running.",action:"upgrade-archctx-runtime",retryable:false,facts:{}},
-  "projection-apply-first-delivery-unavailable": {"code": "AC_PRECONDITION_FAILED", "message": "Projection apply first delivery unavailable.", "facts": {"lookupKey": "sha256", "applyId": "sha256"}},
-  "projection-apply-readback-proof-unavailable": {"code": "AC_PRECONDITION_FAILED", "message": "Projection apply readback proof unavailable.", "facts": {"lookupKey": "sha256", "applyId": "sha256"}},
-  "projection-apply-restored-proof-unavailable": {"code": "AC_PRECONDITION_FAILED", "message": "Projection apply restored proof unavailable.", "facts": {"lookupKey": "sha256", "applyId": "sha256"}},
-  "projection-recovery-delivery-unavailable": {"code": "AC_PRECONDITION_FAILED", "message": "Projection recovery delivery unavailable.", "facts": {"lookupKey": "sha256", "applyId": "sha256"}},
-  "projection-recovery-receipt-missing": {"code": "AC_PRECONDITION_FAILED", "message": "Projection recovery receipt missing.", "facts": {"lookupKey": "sha256", "applyId": "sha256"}},
-  "projection-recovery-proof-missing": {"code": "AC_PRECONDITION_FAILED", "message": "Projection recovery proof missing.", "facts": {"lookupKey": "sha256", "applyId": "sha256"}},
-  "projection-recovery-authority-changed": {"code": "AC_PRECONDITION_FAILED", "message": "Projection recovery authority changed.", "facts": {"lookupKey": "sha256", "applyId": "sha256"}},
-  "projection-apply-restore-unproven": {"code": "AC_PRECONDITION_FAILED", "message": "Projection apply restore unproven.", "facts": {"lookupKey": "sha256", "applyId": "sha256", "issueCount": "uint"}},
-  "projection-readback-proof-failed": {"code": "AC_PRECONDITION_FAILED", "message": "Projection readback proof failed.", "facts": {"lookupKey": "sha256", "applyId": "sha256", "issueCount": "uint"}},
-  "projection-readback-authority-changed": {"code": "AC_PRECONDITION_FAILED", "message": "Projection readback authority changed.", "facts": {"lookupKey": "sha256", "applyId": "sha256", "issueCount": "uint"}},
-  "projection-recovery-proof-failed": {"code": "AC_PRECONDITION_FAILED", "message": "Projection recovery proof failed.", "facts": {"lookupKey": "sha256", "applyId": "sha256", "issueCount": "uint"}},
   "projection-ownership-repair-required": {"code": "AC_PRECONDITION_FAILED", "message": "Projection ownership repair required.", "facts": {"issueCount": "uint"}},
   "projection-orphan-review-required": {"code": "AC_PRECONDITION_FAILED", "message": "Projection orphan review required.", "facts": {"issueCount": "uint"}},
   "projection-adoption-refused": {"code": "AC_PRECONDITION_FAILED", "message": "Projection adoption refused.", "facts": {"issueCount": "uint"}},
-  "projection-readback-absence-invalid": {"code": "AC_PRECONDITION_FAILED", "message": "Projection readback absence invalid.", "facts": {"issueCount": "uint"}},
   "projection-adoption-preimage-missing": {"code": "AC_PRECONDITION_FAILED", "message": "Projection adoption preimage missing.", "facts": {}},
   "projection-adoption-preview-mismatch": {"code": "AC_PRECONDITION_FAILED", "message": "Projection adoption preview mismatch.", "facts": {}},
   "projection-accepted-fixed-point-unproven": {"code": "AC_PRECONDITION_FAILED", "message": "Projection accepted fixed point unproven.", "facts": {}},
@@ -148,14 +96,8 @@ Object.assign(policies, {
   "projection-adoption-approval-input-invalid": {"code": "AC_SCHEMA_INVALID", "message": "Projection adoption approval input invalid.", "facts": {}},
   "agent-context-input-invalid": {"code": "AC_SCHEMA_INVALID", "message": "Agent context input invalid.", "facts": {}},
   "agent-context-owned-by-projection": {"code": "AC_PRECONDITION_FAILED", "message": "The committed projection manifest owns the agent-context contract files; run archctx docs apply or projection run instead.", "facts": {}},
-  "projection-readback-input-invalid": {"code": "AC_SCHEMA_INVALID", "message": "Projection readback input invalid.", "facts": {}},
-  "projection-recovery-input-invalid": {"code": "AC_SCHEMA_INVALID", "message": "Projection recovery input invalid.", "facts": {}},
-  "projection-readback-result-invalid": {"code": "AC_SCHEMA_INVALID", "message": "Projection readback result invalid.", "facts": {"issueCount": "uint"}},
-  "projection-recovery-result-invalid": {"code": "AC_SCHEMA_INVALID", "message": "Projection recovery result invalid.", "facts": {"issueCount": "uint"}},
-  "projection-prior-applies-invalid": {"code": "AC_SCHEMA_INVALID", "message": "Projection prior applies invalid.", "facts": {"issueCount": "uint"}},
   "projection-ambiguous-ownership": {"code": "AC_PRECONDITION_FAILED", "message": "Projection ownership is ambiguous. Review the listed paths; remove unvouched whole-file outputs from Git and reapply explicitly. Use docs drift to inspect the complete output list when diagnostics are omitted.", "facts": {"pathCount": "uint", "paths": "optional:diagnosticPaths", "action": "ownershipAction", "commands": "optional:diagnosticCommands", "omittedPathCount": "uint", "omittedCommandCount": "uint"}},
 
-  "changeset-recovery-unresolved": {"code": "AC_PRECONDITION_FAILED", "message": "changeset-recovery-unresolved: startup journals require repair; inspect the complete recovery authority and restart archctxd to retry recovery.", "journalRecovery": true},
   "apply-input-invalid": {"code": "AC_SCHEMA_INVALID", "message": "Apply input invalid.", "facts": {}},
   "apply-approval-required": {"code": "AC_USER_CONFIRMATION_REQUIRED", "message": "Review the ChangeSet preview, then apply explicitly with approved: true (CLI: --approved).", "facts": {}},
   "apply-repository-mismatch": {"code": "AC_PRECONDITION_FAILED", "message": "ChangeSet was planned for a different repository.", "facts": {}},
@@ -174,11 +116,6 @@ Object.assign(policies, {
   "waiver-input-invalid": {"code": "AC_SCHEMA_INVALID", "message": "Practice waiver input invalid.", "facts": {}},
   "worktree-claim-required": {"code": "AC_REFACTOR_STALE", "message": "This operation requires expectedWorktreeDigest.", "facts": {}},
   "worktree-claim-changed": {"code": "AC_REFACTOR_STALE", "message": "Worktree digest changed before this operation.", "facts": {"expectedWorktreeDigest": "sha256", "actualWorktreeDigest": "sha256"}},
-  "accept-committed-worktree-changed": {"code": "AC_PRECONDITION_FAILED", "message": "Accepted ChangeSet expected worktree digest mismatch.", "facts": {"expectedWorktreeDigest": "sha256", "actualWorktreeDigest": "sha256"}},
-  "accept-committed-plan-changed": {"code": "AC_PRECONDITION_FAILED", "message": "Accepted ChangeSet acceptance plan changed since preview.", "facts": {"expectedPlanDigest": "sha256", "actualPlanDigest": "sha256"}},
-  "accept-committed-readback-failed": {"code": "AC_PRECONDITION_FAILED", "message": "Committed ChangeSet acceptance readback failed.", "facts": {}},
-  "accept-committed-event-conflict": {"code": "AC_PRECONDITION_FAILED", "message": "Committed ChangeSet already has a different acceptance event at this snapshot.", "facts": {}},
-  "accept-committed-append-failed": {"code": "AC_PRECONDITION_FAILED", "message": "Committed ChangeSet acceptance event was not appended.", "facts": {}},
   "runtime-not-running": {"code": "AC_PRECONDITION_FAILED", "message": "archctxd is not running.", "facts": {}},
   "runtime-policy-env-mismatch": {"code": "AC_PRECONDITION_FAILED", "message": "archctxd runs with different ARCHCONTEXT_EGRESS_MODE, Context7 settings or CONTEXT7_API_KEY than this command. Retry after archctxd exits (idle timeout or process end), with the environment the next archctxd must use.", "facts": {}, "action": "restart-runtime-with-caller-policy", "retryable": false},
   "runtime-writer-locked": {"code": "AC_PRECONDITION_FAILED", "message": "Runtime writer is locked.", "facts": {}},
@@ -188,7 +125,8 @@ Object.assign(policies, {
   "local-store-unproven-file": {"code": "AC_PRECONDITION_FAILED", "message": "Local store target is not an ArchContext SQLite cache; refusing to modify or delete it.", "facts": {}},
   "rpc-input-invalid": {"code": "AC_SCHEMA_INVALID", "message": "Runtime RPC input invalid.", "facts": {}},
   "rpc-method-invalid": {"code": "AC_SCHEMA_INVALID", "message": "Unknown runtime RPC method. Upgrade the client.", "facts": {}, "action":"upgrade-client"},
-  "changeset-rollback-conflict": {code: "AC_PRECONDITION_FAILED", message: "ChangeSet rollback is incomplete because the projection manifest changed externally. Preserve the pending journal and backup for manual recovery.", facts: {journalId: "optional:id", changeSetId: "id", manualRecoveryRequired: "boolean"}},
+  "changeset-rollback-conflict": {code: "AC_PRECONDITION_FAILED", message: "ChangeSet rollback is incomplete because the projection manifest changed externally. Preserve the changed manifest and its .archctx-backup file for manual recovery.", facts: {changeSetId: "id", manualRecoveryRequired: "boolean"}},
+  "changeset-interrupted": {code: "AC_PRECONDITION_FAILED", message: "An earlier ChangeSet left backups of files it replaced, so archctx starts no other ChangeSet. If another archctx write is running, retry after it finishes. Otherwise compare each listed .archctx-backup file with the file at the same path without that suffix, keep the correct content at that path, and remove the backup. See docs/runbooks/crash-recovery.md.", action: "resolve-changeset-backups", retryable: false, facts: {pathCount: "uint", paths: "diagnosticPaths", omittedPathCount: "uint"}},
   "deps-input-invalid": {"code": "AC_SCHEMA_INVALID","message": "Deps input invalid.","facts": {"field":"optional:depsField","issue":"optional:depsIssue"}},
   "deps-workspace-invalid": {"code": "AC_SCHEMA_INVALID","message": "Deps workspace invalid.","facts": {}},
   "workspace-exports-unsupported": {"code": "AC_SCHEMA_INVALID","message": "A workspace package.json exports value has an unsupported shape.","facts": {"manifestPath":"repoPath","subpath":"exportsSubpath"}},
@@ -222,10 +160,6 @@ Object.assign(policies, {
   "production-injections-refused": {"code": "AC_SCHEMA_INVALID","message": "Production injections refused.","facts": {"issueCount": "uint"}},
   "plan-input-invalid": {"code": "AC_SCHEMA_INVALID","message": "Plan input invalid.","facts": {}},
   "plan-worktree-changed": {"code": "AC_PRECONDITION_FAILED","message": "Plan worktree changed.","facts": {"expectedWorktreeDigest": "sha256","actualWorktreeDigest": "sha256"}},
-  "accept-committed-input-invalid": {"code": "AC_SCHEMA_INVALID","message": "Accept committed input invalid.","facts": {}},
-  "accept-committed-authority-required": {"code": "AC_PRECONDITION_FAILED","message": "Accept committed authority required.","facts": {}},
-  "ledger-input-invalid": {"code": "AC_SCHEMA_INVALID","message": "Ledger input invalid.","facts": {}},
-  "book-input-invalid": {"code": "AC_SCHEMA_INVALID","message": "Book input invalid.","facts": {}},
   "recommendations-input-invalid": {"code": "AC_SCHEMA_INVALID","message": "Recommendations input invalid.","facts": {}},
   "recommendation-snapshot-changed": {"code": "AC_REFACTOR_STALE","message": "Recommendation snapshot changed.","facts": {"recommendationId": "id","changedFields": "changedFields"}},
   "recommendation-decision-invalid": {"code": "AC_PRECONDITION_FAILED","message": "Recommendation decision invalid.","facts": {}},
@@ -241,23 +175,7 @@ Object.assign(policies, {
   "refactor-verify-snapshot-changed": {"code": "AC_REFACTOR_STALE","message": "Refactor verify snapshot changed.","facts": {"recommendationId": "id","changedFields": "changedFields"}},
   "refactor-decision-approval-required": {"code": "AC_USER_CONFIRMATION_REQUIRED","message": "Refactor decision approval required.","facts": {"recommendationId": "id"}},
   "jobs-input-invalid": {"code": "AC_SCHEMA_INVALID","message": "Jobs input invalid.","facts": {"field":"optional:jobsField"}},
-  "job-running-required": {"code": "AC_PRECONDITION_FAILED","message": "Job running required.","facts": {"jobId": "id"}},
-  "job-transition-invalid": {"code": "AC_PRECONDITION_FAILED","message": "Job transition invalid.","facts": {"jobId": "id"}},
-  "job-context-stale": {"code": "AC_CONTEXT_STALE","message": "Job context stale.","facts": {"jobId": "id","expectedHeadSha": "head","actualHeadSha": "head","expectedWorktreeDigest": "sha256","actualWorktreeDigest": "sha256"}},
-  "audit-disabled": {"code": "AC_CAPABILITY_UNSUPPORTED","message": "Audit disabled.","facts": {}},
-  "audit-active": {"code": "AC_PRECONDITION_FAILED","message": "Audit active.","facts": {}},
-  "audit-claim-failed": {"code": "AC_PRECONDITION_FAILED","message": "Audit claim failed.","facts": {"jobId": "id"}},
-  "audit-run-missing": {"code": "AC_REPO_NOT_FOUND","message": "Audit run missing.","facts": {"runId": "id"}},
-  "audit-run-failed": {"code": "AC_PRECONDITION_FAILED","message": "Audit run failed.","facts": {"runId": "id"}},
-  "audit-already-issuing": {"code": "AC_PRECONDITION_FAILED","message": "Audit already issuing.","facts": {"runId": "id"}},
-  "audit-proposal-invalid": {"code": "AC_SCHEMA_INVALID","message": "Audit proposal invalid.","facts": {"runId": "id"}},
-  "audit-drafts-required": {"code": "AC_PRECONDITION_FAILED","message": "Audit drafts required.","facts": {"runId": "id"}},
   "audit-confirmation-required": {"code": "AC_USER_CONFIRMATION_REQUIRED","message": "Review the public repository target, then use archctx audit approve with --confirm-public-repo and the complete confirmationToken.","facts": {"runId": "id", "confirmationToken": "publicConfirmationToken"}},
-  "audit-preflight-refused": {"code": "AC_PRECONDITION_FAILED","message": "Audit preflight refused.","facts": {"runId": "id"}},
-  "audit-github-refused": {"code": "AC_PRECONDITION_FAILED","message": "Audit github refused.","facts": {"runId": "id"}},
-  "hook-input-invalid": {"code": "AC_SCHEMA_INVALID","message": "Hook input invalid.","facts": {}},
-  "runtime-agent-job-out-of-scope": {"code": "AC_PRECONDITION_FAILED","message": "Runtime agent job out of scope.","facts": {"jobId": "id"}},
-  "audit-user-consent-required": {"code": "AC_USER_CONFIRMATION_REQUIRED","message": "Audit user consent required.","facts": {"consentReason": "consentReason"}},
   "recommendation-not-found": {"code": "AC_REFACTOR_STALE","message": "Recommendation not found.","facts": {"recommendationId": "id","searched": "searched"}},
   "git-decision-subject-not-observed": {"code": "AC_REFACTOR_STALE","message": "Git decision subject not observed.","facts": {"recommendationId": "id"}},
   "scan-candidate-not-recorded": {"code": "AC_REFACTOR_STALE","message": "Scan candidate not recorded.","facts": {"recommendationId": "id"}},
@@ -302,17 +220,13 @@ Object.assign(policies, {
   "refactor-request-worktree-changed": {code: "AC_REFACTOR_STALE", message: "The requested worktree differs from the measured worktree.", facts: {expectedWorktreeDigest: "sha256", actualWorktreeDigest: "sha256"}},
   "refactor-measurement-changed": {"code": "AC_REFACTOR_STALE","facts": {"changedFields": "changedFields"},"message": "Refactor measurement changed."},
   "refactor-decision-sparse-write-refused": {"code": "AC_PRECONDITION_FAILED","facts": {"path": "repoPath"},"message": "Refactor decision path is hidden by sparse checkout."},
-  "refactor-baseline-metadata-missing": {"code": "AC_REFACTOR_STALE","facts": {"recommendationId": "id"},"message": "Refactor decision lacks baseline outcome or kill-list metadata for clean verification."},
-  "refactor-simulate-input-invalid": {"code": "AC_SCHEMA_INVALID","facts": {},"message": "Refactor simulation request is invalid."},
-  "audit-issue-list-inconclusive": {"code": "AC_PRECONDITION_FAILED","facts": {"runId": "id"},"message": "Audit issue list inconclusive."},
-  "audit-issue-create-inconclusive": {"code": "AC_PRECONDITION_FAILED","facts": {"runId": "id","draftId": "id"},"message": "Audit issue create inconclusive."}
+  "refactor-simulate-input-invalid": {"code": "AC_SCHEMA_INVALID","facts": {},"message": "Refactor simulation request is invalid."}
 } as Record<string, Policy>);
 Object.assign(policies, {
   "projection-accepted-change-committed": {code: "AC_PROJECTION_APPLY_COMMITTED", recovery: true, message: "This accepted change is already committed. When available, send error.details.readbackRequest unchanged to projection readback; use the original identities for explicit recovery."},
   "projection-apply-request-differs": {code: "AC_PROJECTION_APPLY_COMMITTED", recovery: true, message: "This requestId already committed a different request. Use a new requestId for new work; read back the committed result with error.details.readbackRequest when available."},
   "projection-apply-request-digest-unrecorded": {code: "AC_PROJECTION_APPLY_COMMITTED", recovery: true, message: "This requestId committed before request digests were recorded and cannot be reused. Use a new requestId for new work. Use error.details.readbackRequest when available; otherwise inspect the original receipt manually."},
   "projection-apply-committed-manual-only": {code: "AC_PROJECTION_APPLY_COMMITTED", recovery: true, message: "This apply is committed. Its complete readback metadata exceeds the details budget. Automatic restore and replay are refused; inspect the original receipt using the complete lookupKey and verify applyId for manual maintenance."},
-  "projection-apply-recovery-metadata-too-large": {code: "AC_PRECONDITION_FAILED", facts: {measuredBytes: "uint", limitBytes: "uint"}, message: "The final projection recovery metadata exceeds its byte budget. Reduce the accepted change or changed paths before applying; no business write was started."},
   "UNKNOWN_INTENT_PROFILE": {code: "AC_SCHEMA_INVALID", facts: {profileId: "id", validProfiles: "optional:diagnosticPaths"}, action: "repair-intent-profile", message: "Manifest references an unknown intent profile."},
   "intent-profile-invalid": {code: "AC_SCHEMA_INVALID", facts: {path: "optional:repoPath"}, action: "repair-intent-profile", message: "Intent profile declaration violates its schema or security policy."},
   "intent-override-forbidden": {code: "AC_POLICY_VIOLATION", facts: {profileId: "id"}, action: "revise-intent-override", message: "Intent profile override attempts to relax a protected security or pure-core boundary."}
@@ -431,13 +345,6 @@ const localEnums: Readonly<Record<string, readonly string[]>> = {
     "regressed",
     "resolved",
     "stale"
-  ],
-  "consentReason": [
-    "not-granted",
-    "unreadable",
-    "repository-mismatch",
-    "origin-mismatch",
-    "egress-policy-changed"
   ],
   "context7Kind": [
     "http-error",
@@ -793,10 +700,6 @@ export function knownFailure<C extends FailureCode>(code: C, reasonCode: string,
   if (!actions.has(action) || !["notice", "warning", "error", "critical"].includes(severity) || typeof retryable !== "boolean") throw new Error("Invalid failure attributes");
   if ((code === "RPC_TIMEOUT" || code === "RPC_ABORTED") && retryable) throw new Error("Transport failures cannot request automatic retry");
   if (code === "AC_UNCLASSIFIED_FAILURE" && (action !== "inspect-diagnostics" || severity !== "error" || retryable)) throw new Error("Unclassified failure attributes are fixed");
-  if (policy.journalRecovery) {
-    if (action !== catalog.action || severity !== catalog.severity || retryable !== catalog.retryable) throw new Error("Recovery attributes are fixed");
-    return {code, message:policy.message, severity, retryable, action, reasonCode, details:changeSetRecoveryDetailsSnapshot(details)};
-  }
   if (policy.recovery) {
     if (action !== catalog.action || severity !== catalog.severity || retryable !== catalog.retryable) throw new Error("Committed recovery attributes are fixed");
     return { code, message: policy.message, severity, retryable, action, reasonCode, details: projectionRecoveryDetailsSnapshot(reasonCode, details) };
@@ -835,7 +738,7 @@ export function failureEnvelope<C extends FailureCode>(requestId: string, failur
   // Revalidate/copy even typed metadata so caller mutation cannot bypass the closed contract.
   if (typeof requestId !== "string" || bytes(requestId) > 256) throw new Error("Failure surface identity exceeds budget");
   const result: FailureEnvelope<C> = { schemaVersion: "archcontext.envelope/v1", ok: false, requestId, error: failureFromData<C>(failure) };
-  if (!FAILURE_POLICIES[result.error.reasonCode]?.recovery && !FAILURE_POLICIES[result.error.reasonCode]?.journalRecovery && (bytes(JSON.stringify(result)) > 8192 || bytes(JSON.stringify(result, null, 2) + "\n") > 8192)) throw new Error("Failure envelope exceeds budget");
+  if (!FAILURE_POLICIES[result.error.reasonCode]?.recovery && (bytes(JSON.stringify(result)) > 8192 || bytes(JSON.stringify(result, null, 2) + "\n") > 8192)) throw new Error("Failure envelope exceeds budget");
   return result;
 }
 /** Public value readers retain their success signature and throw this typed failure. */
@@ -904,8 +807,8 @@ export function failureIssues(value: unknown): string[] {
     const data = Object.fromEntries(fields.map(key => [key, ownData(value, key)]));
     const policy = typeof data.reasonCode === "string" ? policies[data.reasonCode] : undefined;
     const extendedFacts = policy !== undefined && policy.code === data.code && hasExtendedFacts(policy);
-    data.details = policy?.journalRecovery && policy.code === data.code ? changeSetRecoveryDetailsSnapshot(data.details) : policy?.recovery && policy.code === data.code ? projectionRecoveryDetailsSnapshot(data.reasonCode as string, data.details) : jsonDataSnapshot(data.details, 0, extendedFacts ? 1024 : 256);
-    if (typeof data.message !== "string" || bytes(data.message) > 1024 || bytes(JSON.stringify(data.details)) > (policy?.recovery || policy?.journalRecovery ? PROJECTION_RECOVERY_DETAILS_LIMIT_BYTES : 8192)) return ["failure exceeds byte/shape budget"];
+    data.details = policy?.recovery && policy.code === data.code ? projectionRecoveryDetailsSnapshot(data.reasonCode as string, data.details) : jsonDataSnapshot(data.details, 0, extendedFacts ? 1024 : 256);
+    if (typeof data.message !== "string" || bytes(data.message) > 1024 || bytes(JSON.stringify(data.details)) > (policy?.recovery ? PROJECTION_RECOVERY_DETAILS_LIMIT_BYTES : 8192)) return ["failure exceeds byte/shape budget"];
     const expected = failureFromData(data);
     return canonicalize(data as Json) === canonicalize(expected as unknown as Json) ? [] : ["failure must match its closed registered contract"];
   } catch { return ["failure violates its registered contract or budget"]; }

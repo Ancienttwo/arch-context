@@ -4,45 +4,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { toEnvelope, digestJson, validateJsonSchema, type Json } from "@archcontext/contracts";
 import { initializeArchContextModel, YamlModelStore } from "../../../../local-runtime/storage/model-store-yaml/src/index";
-import { ChangeSetEngine, MANIFEST_UPDATE_OPERATION_SCHEMA, MANIFEST_UPDATE_PATH, PLAN_OPERATIONS_SCHEMA, planManifestFieldsOperation, type ChangeOperation, type ChangeSetJournalFile, type ChangeSetJournalPort } from "../src/index";
+import { ChangeSetEngine, MANIFEST_UPDATE_OPERATION_SCHEMA, MANIFEST_UPDATE_PATH, PLAN_OPERATIONS_SCHEMA, planManifestFieldsOperation, type ChangeOperation } from "../src/index";
 import { renderManifestFieldsUpdate } from "../src/manifest-update";
-
-class RecordingJournal implements ChangeSetJournalPort {
-  committed = new Map<string, { root: string; files: { path: string; operation: "delete" | "write"; hash: string }[] }>();
-  pending = new Set<string>();
-  private draftFiles = new Map<string, { root: string; files: ChangeSetJournalFile[] }>();
-  private nextId = 0;
-
-  async beginChangeSet(root: string): Promise<string> {
-    const id = `journal.${++this.nextId}`;
-    this.pending.add(id);
-    this.draftFiles.set(id, { root, files: [] });
-    return id;
-  }
-
-  async recordChangeSetFile(journalId: string, file: ChangeSetJournalFile): Promise<void> {
-    this.draftFiles.get(journalId)?.files.push(file);
-  }
-
-  async commitChangeSet(journalId: string): Promise<void> {
-    this.pending.delete(journalId);
-    const entry = this.draftFiles.get(journalId);
-    if (!entry) return;
-    this.committed.set(journalId, {
-      root: entry.root,
-      files: entry.files.map((file) => ({ path: file.path, operation: "write", hash: file.bodyHash }))
-    });
-  }
-
-  async completeChangeSetCleanup(): Promise<void> {}
-
-  async abortChangeSet(journalId: string): Promise<void> {
-    this.pending.delete(journalId);
-    this.draftFiles.delete(journalId);
-  }
-
-  recoverPendingChangeSets(): number { return 0; }
-}
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -53,15 +16,14 @@ async function fixture() {
   const path = join(root, MANIFEST_UPDATE_PATH);
   const before = readFileSync(path, "utf8").replace('decisions: "docs/adr"', 'decisions: ".archcontext/decisions"');
   writeFileSync(path, before);
-  const journal = new RecordingJournal();
-  const engine = new ChangeSetEngine({ modelStore: new YamlModelStore(), journal, projection: { planGeneratedProjection() { throw new Error("manifest update must not rebuild projections"); } } });
+  const engine = new ChangeSetEngine({ modelStore: new YamlModelStore(), projection: { planGeneratedProjection() { throw new Error("manifest update must not rebuild projections"); } } });
   const operation = planManifestFieldsOperation(root, { "content.decisions": "docs/adr" });
   const plan = (operations = [operation]) => engine.plan({ id: "changeset.manifest", base: { headSha: "test", worktreeDigest: digestJson({}), modelDigest: digestJson({}) }, reason: { taskSessionId: "task.manifest" }, operations });
-  return { root, path, before, journal, engine, operation, plan };
+  return { root, path, before, engine, operation, plan };
 }
 
-test("manifest ChangeSet preserves unrelated settings and projections, with durable committed readback", async () => {
-  const { root, path, before, journal, engine, plan } = await fixture();
+test("manifest ChangeSet preserves unrelated settings and projections", async () => {
+  const { root, path, before, engine, plan } = await fixture();
   const marker = join(root, ".archcontext/generated/keep.txt"); writeFileSync(marker, "untouched\n");
   const draft = plan();
   expect(engine.preview(root, draft)).toMatchObject({ allowed: true, paths: [MANIFEST_UPDATE_PATH] });
@@ -71,16 +33,13 @@ test("manifest ChangeSet preserves unrelated settings and projections, with dura
   const after = before.replace('decisions: ".archcontext/decisions"', 'decisions: "docs/adr"');
   expect(readFileSync(path, "utf8")).toBe(after);
   expect(readFileSync(marker, "utf8")).toBe("untouched\n");
-  expect([...journal.committed.values()][0]?.files).toEqual([{ path: MANIFEST_UPDATE_PATH, operation: "write", hash: digestJson({ body: after }) }]);
   expect(existsSync(`${path}.archctx-backup`)).toBe(false);
 });
 
-test("manifest write failure rolls back exact bytes and creates no committed claim", async () => {
-  const { root, path, before, journal, engine, plan } = await fixture();
+test("manifest write failure rolls back exact bytes and leaves no backup", async () => {
+  const { root, path, before, engine, plan } = await fixture();
   await expect(engine.apply(root, plan(), { approved: true, faultAfterOperations: 1 })).rejects.toThrow("fault-injection");
   expect(readFileSync(path, "utf8")).toBe(before);
-  expect(journal.committed.size).toBe(0);
-  expect(journal.pending.size).toBe(0);
   expect(existsSync(`${path}.archctx-backup`)).toBe(false);
 });
 
@@ -92,12 +51,11 @@ const invalid: Record<string, unknown>[] = [
   { fields: { "content.decisions": "docs/adr", "privacy.cloudContentUpload": "allow" } }
 ];
 for (const patch of invalid) test(`manifest rejects unsupported operation ${JSON.stringify(patch)}`, async () => {
-  const { root, path, before, engine, operation, plan, journal } = await fixture();
+  const { root, path, before, engine, operation, plan } = await fixture();
   const draft = plan([{ ...operation, ...patch } as ChangeOperation]);
   expect(engine.preview(root, draft).allowed).toBe(false);
   await expect(engine.apply(root, draft, { approved: true })).rejects.toThrow();
   expect(readFileSync(path, "utf8")).toBe(before);
-  expect(journal.pending.size).toBe(0);
 });
 
 test("manifest scope cannot widen a mixed draft or generic operations", async () => {

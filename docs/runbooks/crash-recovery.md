@@ -7,11 +7,12 @@ ArchContext local state is rebuildable. Git `.archcontext/` files remain the sou
 ## Drill
 
 1. Stop `archctxd`.
-2. Run `archctx paths` and move the reported `runtime.sqlite*` files aside, or move the reported workspace runtime state directory aside if daemon connection, lock, log, or review-run state is suspect.
-3. Run `archctx init` if `.archcontext/manifest.yaml` is absent.
-4. Run `archctx sync`.
-5. Run `archctx validate`.
-6. Run `archctx context --task "recovery smoke"`.
+2. Resolve any [interrupted ChangeSet](#interrupted-changesets) first. A missing model file can be one that a killed ChangeSet moved to its backup.
+3. Run `archctx paths` and move the reported `runtime.sqlite*` files aside, or move the reported workspace runtime state directory aside if daemon connection, lock, log, or review-run state is suspect.
+4. Run `archctx init` if `.archcontext/manifest.yaml` is absent.
+5. Run `archctx sync`.
+6. Run `archctx validate`.
+7. Run `archctx context --task "recovery smoke"`.
 
 Expected result: model digest is restored from Git files and built-in code facts state is regenerated.
 
@@ -27,41 +28,52 @@ not fit the bounded failure, not that it was deleted from the receipt.
 Preserve the checkout and complete receipt identities. Use the original compatible
 producer with operator review. The 0.21 CLI cannot read back or recover historical
 projection receipts. A current snapshot or a fresh render cannot prove delivery.
-Do not reconstruct or truncate the request, replay a write, or clear the journal.
+Do not reconstruct or truncate the request, or replay a write.
 See [lost apply responses](architecture-documentation-projections.md#lost-apply-responses).
 
-## Unresolved journals and a manifest rollback conflict
+## Interrupted ChangeSets
 
-`changeset-recovery-unresolved` keeps each original journalId, changeSetId, root and reason.
-If `authorityReadbackRequired` is true, read the complete list through the existing authenticated
-`runtimeStatus` RPC or `/health` and compare its count and `digestJson(unresolvedJournals)` with
-`journalCount` and `authorityDigest`. The failure is not a partial list or an authorization to
-reconstruct/truncate recovery bindings. Repair the original cause before restarting to retry.
+A ChangeSet moves each file that it replaces or deletes to `<path>.archctx-backup`, writes the new
+content to `<path>.archctx-tmp-<pid>-<n>` and renames that into place. It removes the backups after
+the last write. A failure inside the process rolls the files back. A killed process does not: its
+backups stay in the worktree, and archctx does not recover them automatically.
 
-`changeset-rollback-conflict` means another writer replaced a projection manifest after this
-ChangeSet published it, and rollback could not safely restore all files. Existing conflicting bytes,
-including raised engine floors, are preserved; the original backup and pending journal are kept.
-Other safely reversible files are restored. Do not report this outcome as a complete rollback or
-retry the write as if it were uncommitted and harmless. Inspect the original journal and backup.
-Before the failed writer releases its lock, the daemon publishes the complete pending-journal
-list to status/health and refuses later writes with `changeset-recovery-unresolved`, including
-writes in another repository served by the same daemon. It does not automatically recover while
-an operation is active. If the journal snapshot cannot be read, status and later writes require
-a successful read before proceeding; the original failure or committed result is retained.
-Startup recovery refuses the same conflicting existing bytes, including a first-created manifest.
-Historical journals may record a manifest destination more than once. Recovery checks that
-normalized destination against its final journal postimage, then uses the existing reverse
-rollback to unwind the entries. If a later existing-file entry has no backup, its earlier
-rollback-relevant postimage remains eligible for an unpublished intent or interrupted unwind;
-arbitrary external bytes still require manual recovery.
+While a backup is present, `archctx init`, `archctx sync` and every ChangeSet plan and apply refuse
+with `changeset-interrupted`. `details.paths` names up to eight backups and
+`details.omittedPathCount` counts the rest. The files cannot show whether the ChangeSet stopped
+before its last write or during cleanup, so an operator decides which content to keep:
 
-A missing destination has no external bytes to protect, so existing recovery may restore its
-complete backup. The current journal cannot distinguish a crash before publication from an
-external deletion after publication; absence follows that existing recovery rule. No new persistent
-publication state or automatic reconstruction is introduced. A non-regular/unreadable replacement
-or non-UTF8 bytes cannot be mistaken for a missing or matching manifest.
+1. Make sure that no other archctx write is running. If one was, retry after it finishes. Stop the
+   daemon with `archctx daemon stop`.
+2. List everything that the ChangeSet left, files that Git ignores included:
 
-Manifest conflict checks protect the bytes observed at rollback/recovery boundaries under the
-existing cooperative single-writer ownership contract. The lstat/read/hash/remove/rename sequence
-is not an atomic filesystem transaction against arbitrary external processes racing those checks.
-Quiesce other writers during manual repair; no unconditional cross-process isolation is promised.
+   ```sh
+   find . -name node_modules -prune -o \( -name '*.archctx-backup' -o -name '*.archctx-tmp-*' \) -print
+   git status --short
+   ```
+
+3. Choose one direction for the whole ChangeSet. Compare each `<path>.archctx-backup` with `<path>`:
+   - **Go back to the content before the ChangeSet.** Run `mv <path>.archctx-backup <path>` for each
+     backup. A file that the ChangeSet created has no backup, so remove each such untracked file that
+     `git status` shows.
+   - **Keep the new content.** Use this only when every `<path>` has the content that you want. Remove
+     each `<path>.archctx-backup`.
+4. Remove the `*.archctx-tmp-*` files.
+5. Run `archctx validate`, review `git diff`, then plan the ChangeSet again if you went back.
+
+A killed ChangeSet that only created files leaves no backup, so archctx cannot refuse the next write.
+`git status` shows those files.
+
+### Manifest rollback conflict
+
+`changeset-rollback-conflict` means that another writer replaced the projection manifest after this
+ChangeSet published it. The rollback restored the other files, kept the external manifest and kept the
+original manifest as `docs/architecture/.projection-manifest.json.archctx-backup`. The next ChangeSet
+refuses with `changeset-interrupted` until you resolve that backup.
+
+Do not move this backup over the manifest without a comparison: the external manifest can carry a
+raised `minimumRendererVersion` or `minimumProtocolVersion` that must stay. Keep the correct manifest,
+remove the backup, then run `archctx docs drift`.
+
+The conflict check reads the manifest and then replaces it. It is not an atomic transaction against
+other processes, so stop other writers during a manual repair.

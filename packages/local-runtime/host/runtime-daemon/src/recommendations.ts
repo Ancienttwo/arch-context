@@ -491,8 +491,8 @@ export class RecommendationsService {
 
   /**
    * The Git half of one refactor decision: builds the decision file for `next` and hands it, with
-   * the ledger `events`, to the daemon's ChangeSet authority as one journal boundary. Called inside
-   * the decision verb's writer lock.
+   * the ledger `events`, to the daemon's ChangeSet authority. A failed append rolls the file
+   * back. Called inside the decision verb's writer lock.
    */
   private async writeRefactorDecision(
     repositoryRoot: string,
