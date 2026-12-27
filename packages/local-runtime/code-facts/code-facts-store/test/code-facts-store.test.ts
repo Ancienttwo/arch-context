@@ -445,15 +445,15 @@ describe("ADR-0059 Slice S1 contracts & content-addressed SQLite store", () => {
     }
   });
 
-  test("searchDeclarations orders by bm25 and filters allowedBlobs in SQL before LIMIT", () => {
+  test("searchDeclarations orders by bm25 and filters allowedBlobs in SQL before the limit", () => {
     const scratch = mkdtempSync(join(tmpdir(), "archctx-cf-search-"));
     const dbPath = join(scratch, "code-facts.sqlite");
     try {
       const store = CodeFactsBlobStore.openWritable(dbPath);
       try {
         const batch: ExtractedBlobFactsV1[] = [];
-        // Insert 90 exact-match declarations (> candidateLimit=64 for limit=5) outside allowedBlobs so they
-        // outrank the allowed declaration on bm25 and would exhaust candidateLimit unless filtered in SQL.
+        // Insert 90 exact-match declarations outside allowedBlobs so they outrank the
+        // allowed declaration on bm25 and would fill the limit unless filtered in SQL.
         for (let i = 0; i < 90; i += 1) {
           const sha = i.toString(16).padStart(64, "0");
           batch.push(
@@ -525,8 +525,8 @@ describe("ADR-0059 Slice S1 contracts & content-addressed SQLite store", () => {
           })
         );
 
-        // Also insert 90 noisy declarations for a separate query BEFORE a concise exact match so SQL ORDER BY bm25
-        // is required before LIMIT candidateLimit even without allowedBlobs.
+        // Also insert 90 noisy declarations for a separate query BEFORE a concise exact match, so bm25 must
+        // order the matches before the limit even without allowedBlobs.
         for (let i = 0; i < 90; i += 1) {
           const sha = (0x2000 + i).toString(16).padStart(64, "0");
           batch.push(
@@ -613,7 +613,7 @@ describe("ADR-0059 Slice S1 contracts & content-addressed SQLite store", () => {
           })
         ).toEqual([]);
 
-        // 4. Unrestricted search orders by bm25 before LIMIT candidateLimit so the concise match inserted last wins.
+        // 4. Unrestricted search orders by bm25 before the limit so the concise match inserted last wins.
         const ranked = store.searchDeclarations("RankNeedle", {
           extractorVersion: 1,
           limit: 5
@@ -650,7 +650,7 @@ describe("ADR-0059 Slice S1 contracts & content-addressed SQLite store", () => {
     const store = CodeFactsBlobStore.openWritable(":memory:");
     try {
       const blob = makeSampleBlob({ imports: [], occurrences: [] });
-      const names = ["計算總額", "parseÜbersicht", "cafe\u0301Prix", "गणित२", "गणित३", "HTTPÜberblick"];
+      const names = ["計算總額", "parseÜbersicht", "cafe\u0301Prix", "गणित२", "गणित३", "HTTPÜberblick", "οδος"];
       store.upsertBlobFactsBatch([{
         ...blob,
         declarations: names.map((name, declOrd) => ({ ...blob.declarations[0]!, declOrd, name, qualifiedName: name }))
@@ -663,8 +663,32 @@ describe("ADR-0059 Slice S1 contracts & content-addressed SQLite store", () => {
       expect(search("überblick")).toEqual(["HTTPÜberblick"]);
       expect(search("prix")).toEqual(["cafe\u0301Prix"]);
       expect(search("bersicht")).toEqual([]);
+      expect(search("ubersicht")).toEqual(["parseÜbersicht"]);
+      expect(search("οδοσ")).toEqual(["οδος"]);
       expect(tokenizeIdentifierForFts("गणित२")).toBe("गणित२");
       expect(tokenizeIdentifierForFts("cafe\u0301Prix")).toContain("cafe\u0301prix");
+    } finally {
+      store.close();
+    }
+  });
+
+  test("searchDeclarations tells apart Unicode names that differ only in combining marks", () => {
+    const store = CodeFactsBlobStore.openWritable(":memory:");
+    try {
+      const blob = makeSampleBlob({ imports: [], occurrences: [] });
+      // More mark-only variants than the limit: they must not take the place of the real match.
+      const names = [...Array.from({ length: 80 }, () => "गणात"), "मेरा.गणित"];
+      store.upsertBlobFactsBatch([{
+        ...blob,
+        declarations: names.map((qualifiedName, declOrd) => ({
+          ...blob.declarations[0]!, declOrd, name: qualifiedName.split(".").at(-1)!, qualifiedName
+        }))
+      }]);
+      const search = (query: string) =>
+        store.searchDeclarations(query, { extractorVersion: blob.extractorVersion, limit: 5 }).map((hit) => hit.name);
+      expect(search("गणित")).toEqual(["गणित"]);
+      expect(search("गणि")).toEqual(["गणित"]);
+      expect(search("गणात")).toEqual(Array(5).fill("गणात"));
     } finally {
       store.close();
     }
@@ -681,8 +705,10 @@ describe("ADR-0059 Slice S1 contracts & content-addressed SQLite store", () => {
         return { ...blob.declarations[0]!, declOrd, name, qualifiedName };
       });
       store.upsertBlobFactsBatch([{ ...blob, declarations }]);
-      const hits = store.searchDeclarations(target, { extractorVersion: blob.extractorVersion, limit: 5 });
-      expect(hits[0]?.name).toBe(target);
+      for (const query of [target, "étatcompte", "ÉTATCOMPTE"]) {
+        const hits = store.searchDeclarations(query, { extractorVersion: blob.extractorVersion, limit: 5 });
+        expect(hits[0]?.name).toBe(target);
+      }
     } finally {
       store.close();
     }
