@@ -124,9 +124,18 @@ The topology summary page covers them.
 
 > Amended by [#549](https://github.com/Ancienttwo/arch-context/issues/549) on 2026-11-12. ADR-0056 §7 removed the topology stamps this section first defined.
 
+> Amended by [#727](https://github.com/Ancienttwo/arch-context/issues/727) on 2026-12-27. `init --infer` may read declared entry points once.
+
 The topology is model-authored. An agent reads compose, Kubernetes or other configuration and
 writes the topology into the model through a normal ChangeSet; archctx validates and renders it.
-archctx never parses that configuration and never infers topology from it.
+
+`archctx init --infer` is the only command that reads such files, and it runs only while the
+repository has no model. It writes one `process` node for each npm `bin` command, Cargo `[[bin]]`,
+Dockerfile whose last stage declares `ENTRYPOINT` or `CMD`, and service of the root compose file.
+A service that builds a Dockerfile is one process. The nodes are a starting point: from then on the
+model is the authority, and no command reads the files again or reports a difference. `init` infers
+no `namespace`, `mount` or relation, and no process from an implicit target or an inherited command.
+A file that it cannot parse stops `init` with `workspace-manifest-invalid` before it writes anything.
 
 A topology node may list the configuration files it describes in `source.include` (for example
 `compose.yaml` or `k8s/*.yaml`). The list tells a reader which files to read when they check the
@@ -134,6 +143,8 @@ topology.
 
 - The summary page lists every topology node's `source.include` patterns. A node without them is
   shown as model-authored with no source anchor.
+- The node does not own the listed files. Path ownership skips topology nodes, so several processes
+  can list one compose file, and a manifest stays with the capability around it.
 - No command reports a change to a listed file. Topology rows carry no stamps (ADR-0056 §7), a
   topology node has no confirmed digest, and no architecture debt kind covers it. The change that
   edits a listed file is the one that keeps the topology in step with it.
@@ -184,8 +195,8 @@ mermaid-cli.
 
 - No explicit layer stack order. Layers sort by name.
 - No live process discovery (`ps`, `/proc`, container runtime APIs).
-- No configuration parser. archctx does not read compose or Kubernetes manifests in any phase. A
-  configuration file is only a path that the model lists.
+- No continuous configuration reader. Outside `init --infer` (section 6), a configuration file is
+  only a path that the model lists. No command reads Kubernetes, systemd or launchd configuration.
 - No cross-repository landscape views.
 
 ## Consequences

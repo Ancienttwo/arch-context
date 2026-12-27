@@ -7,7 +7,7 @@ import {
   type OwnershipDeltaCategoryV1,
   type OwnershipDeltaFileV1
 } from "@archcontext/contracts";
-import { ancestorChain, deepestOnOneParentChain, globLiteralPrefixLength, matchesGlob, nativeNodeSource, type NativeNode } from "@archcontext/core/architecture-domain";
+import { ancestorChain, deepestOnOneParentChain, globLiteralPrefixLength, matchesGlob, ownershipSource, type NativeNode } from "@archcontext/core/architecture-domain";
 
 export { ancestorChain };
 
@@ -48,10 +48,10 @@ export interface OwnershipIndex {
  * silently win.
  */
 export function resolveOwnership(nodes: NativeNode[], paths: string[]): OwnershipIndex {
-  const declaring = nodes.filter((node) => (nativeNodeSource(node)?.include ?? []).length > 0);
+  const declaring = nodes.filter((node) => (ownershipSource(node)?.include ?? []).length > 0);
   const parents = new Map<string, string | undefined>(nodes.map((node) => [node.id, node.parent]));
   const roots = declaredSourceRoots(declaring);
-  const excludes = declaring.flatMap((node) => nativeNodeSource(node)?.exclude ?? []);
+  const excludes = declaring.flatMap((node) => ownershipSource(node)?.exclude ?? []);
   const byPath = new Map<string, OwnershipResolution>();
   const filesByNode = new Map<string, string[]>();
   let ownedFileCount = 0;
@@ -106,7 +106,7 @@ function declaredSourceRoots(declaring: NativeNode[]): string[] | null {
   if (declaring.length === 0) return null;
   const roots = new Set<string>();
   for (const node of declaring) {
-    for (const pattern of nativeNodeSource(node)?.include ?? []) {
+    for (const pattern of ownershipSource(node)?.include ?? []) {
       const literal = pattern.slice(0, globLiteralPrefixLength(pattern));
       const slash = literal.indexOf("/");
       if (slash !== -1) roots.add(literal.slice(0, slash + 1));
@@ -118,7 +118,7 @@ function declaredSourceRoots(declaring: NativeNode[]): string[] | null {
 
 /** `source.exclude` is applied before `source.include`: an excluded path is never a candidate. */
 function claims(node: NativeNode, path: string): boolean {
-  const source = nativeNodeSource(node);
+  const source = ownershipSource(node);
   const include = source?.include ?? [];
   if (include.length === 0) return false;
   if ((source?.exclude ?? []).some((pattern) => matchesGlob(path, pattern))) return false;
@@ -194,7 +194,7 @@ export function ownershipDelta(
 function ownershipRelevantChanges(before: NativeNode[], after: NativeNode[]): string[] {
   const key = (node: NativeNode | undefined): string => {
     if (node === undefined) return "absent";
-    const source = nativeNodeSource(node);
+    const source = ownershipSource(node);
     return digestJson({
       include: source?.include ?? [],
       exclude: source?.exclude ?? [],

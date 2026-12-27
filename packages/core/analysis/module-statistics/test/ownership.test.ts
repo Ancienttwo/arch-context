@@ -140,6 +140,22 @@ describe("ownership index and archctx resolve agree on one parent chain (issue #
     expect(resolved.status === "matched" && resolved.node.id).toBe("component.app.api");
   });
 
+  test("a runtime topology node owns none of the files its source lists (ADR-0049)", () => {
+    const process = (id: string, path: string) => ({ id, kind: "process", name: id, source: { include: [path] } });
+    const nodes: NativeModel["nodes"] = [
+      { id: "capability.app", kind: "capability", name: "App", source: { include: ["packages/app/**"] } },
+      process("process.app.cli", "packages/app/package.json"),
+      process("process.compose.api", "compose.yaml"),
+      process("process.compose.db", "compose.yaml")
+    ];
+    const paths = ["compose.yaml", "packages/app/package.json"];
+    const ownership = resolveOwnership(nodes, paths);
+    expect(paths.map((path) => ownership.byPath.get(path)!.owners)).toEqual([[], ["capability.app"]]);
+    expect(ownership.unownedPaths).toEqual([]);
+    expect(paths.map((path) => resolveArchitectureOwnerForPath(nodes, path)).map((result) => result.status === "matched" ? result.node.id : result.status))
+      .toEqual(["no-match", "capability.app"]);
+  });
+
   test("every uncontested owner in the fixture model is the node archctx resolve matches", () => {
     const ownership = resolveOwnership(MODEL.nodes, PATHS);
     for (const path of PATHS) {

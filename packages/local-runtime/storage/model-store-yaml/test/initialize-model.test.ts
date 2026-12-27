@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ArchContextInitRefusedError, initializeArchContextModel, rebuildGeneratedProjection } from "../src/index";
+import { ArchContextInitRefusedError, initializeArchContextModel, rebuildGeneratedProjection, validateRepositoryModel } from "../src/index";
 
 const INIT_FILES = [
   ".archcontext/manifest.yaml",
@@ -80,11 +80,56 @@ describe("workspace inference", () => {
     }
   });
 
+  test("writes one process per declared command, Dockerfile command and compose service", async () => {
+    const { base, root } = tempRoots();
+    try {
+      const files: Record<string, string> = {
+        "package.json": JSON.stringify({ name: "@acme/tool", bin: "./cli.js", workspaces: ["packages/*"] }),
+        "compose.yaml": [
+          "x-build: &build { build: { context: ./packages/api } }",
+          "services:",
+          "  api: { <<: *build }",
+          "  db: { image: postgres }",
+          "  inline: { build: { context: ./packages/worker, dockerfile_inline: FROM scratch } }"
+        ].join("\n"),
+        // Compose reads only the first file name that exists.
+        "docker-compose.yml": "services: { ignored: { image: redis } }\n",
+        "packages/api/Dockerfile": 'FROM node\nCMD ["node"]\n',
+        "packages/worker/Dockerfile": 'FROM node AS build\r\nCMD ["build"]\r\nFROM node\r\nHEALTHCHECK --interval=5s \\\r\n  CMD true\r\nentrypoint ["worker"]\r\n',
+        "packages/base/Dockerfile": 'FROM node AS build\nCMD ["build"]\nFROM scratch\nHEALTHCHECK \\\n  CMD true\n',
+        "packages/cli/package.json": JSON.stringify({ name: "cli", bin: { "acme-run": "a.js", "acme.run": "b.js" } }),
+        "packages/rs/Cargo.toml": '[package]\nname = "rs"\n[[bin]]\nname = "serve_all"\npath = "src/serve.rs"\n',
+        "packages/lib/package.json": JSON.stringify({ name: "lib" })
+      };
+      for (const [path, body] of Object.entries(files)) {
+        mkdirSync(join(root, path, ".."), { recursive: true });
+        writeFileSync(join(root, path), body);
+      }
+      const { inferredNodeIds } = initializeArchContextModel(root, "Processes", { infer: true, modelOnly: true });
+      expect(inferredNodeIds.filter((id) => id.startsWith("process."))).toEqual([
+        "process.compose.api", "process.compose.db", "process.compose.inline",
+        "process.workspace.tool",
+        "process.packages-cli.acme-run", "process.packages-cli.acme-run-2",
+        "process.packages-rs.serve-all",
+        "process.packages-worker.container"
+      ]);
+      expect(Bun.YAML.parse(readFileSync(join(root, ".archcontext/model/nodes/process.packages-rs.serve-all.yaml"), "utf8"))).toMatchObject({
+        kind: "process", name: "serve_all", source: { include: ["packages/rs/Cargo.toml"] }
+      });
+      expect(validateRepositoryModel(root)).toMatchObject({ valid: true, errors: [] });
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
   test.each([
     ["Cargo.toml", "[workspace]\nmembers = ["],
     ["pyproject.toml", "[tool.uv.workspace]\nexclude = 'bad'"],
     ["go.work", "use (\n  ./unfinished\n"],
-    ["package.json", '{"workspaces": [42]}']
+    ["package.json", '{"workspaces": [42]}'],
+    ["package.json", '{"bin": [42]}'],
+    ["compose.yaml", "services: [web]"],
+    ["packages/fallback/Cargo.toml", "[[bin]]\npath = 'src/main.rs'"]
   ])("rejects an invalid %s before writing even when a conventional folder exists", (manifestPath, body) => {
     const { base, root } = tempRoots();
     try {

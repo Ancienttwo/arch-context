@@ -1,7 +1,9 @@
+import { isRuntimeTopologyNodeKind } from "@archcontext/contracts";
 import { nativeNodeSource, type NativeNode } from "./native-model";
 import { globLiteralPrefixLength, globToRegExp } from "./source-globs";
 
 // Path ownership rules (ADR-0043):
+// 0. A runtime topology node owns nothing: its `source.include` lists files it describes (ADR-0049 §6).
 // 1. A node is in play iff one of its `source.include` globs matches and none of its `exclude`
 //    globs match. The winning match sets its literal-prefix length.
 // 2. If all matching nodes lie on one `parent` chain, the deepest on that chain owns the path.
@@ -20,6 +22,11 @@ export function resolveArchitectureOwnerForPath(nodes: NativeNode[], path: strin
   return resolveArchitectureOwnersForPaths(nodes, [path])[0];
 }
 
+/** The source declaration that can own files. Every path-ownership rule reads a node through this. */
+export function ownershipSource(node: NativeNode): ReturnType<typeof nativeNodeSource> {
+  return isRuntimeTopologyNodeKind(node.kind) ? undefined : nativeNodeSource(node);
+}
+
 /**
  * Resolves many paths against one node set, in input order. The globs are compiled once, so a
  * batch costs one model load instead of one process per path.
@@ -30,7 +37,7 @@ export function resolveArchitectureOwnerForPath(nodes: NativeNode[], path: strin
  */
 export function resolveArchitectureOwnersForPaths(nodes: NativeNode[], paths: readonly string[]): ResolveArchitectureOwnerResult[] {
   const declaring = nodes.flatMap((node) => {
-    const source = nativeNodeSource(node);
+    const source = ownershipSource(node);
     const include = source?.include ?? [];
     if (include.length === 0) return [];
     return [{
