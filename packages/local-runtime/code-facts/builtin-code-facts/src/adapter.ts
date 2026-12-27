@@ -213,7 +213,6 @@ export class BuiltinCodeFactsAdapter implements CodeFactsPort {
     this.#verified.delete(resolvedRoot);
     this.#latestRoot = undefined;
 
-    await preloadCodeFactsGrammars();
     const synced = await syncBuiltinTreeFacts(resolvedRoot, {
       ...(this.#databasePathOverride ? { databasePath: this.#databasePathOverride } : {})
     });

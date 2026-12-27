@@ -1357,9 +1357,7 @@ export function openBuiltinSymbolReader(
     if (rawSynced) {
       try {
         const parsed = JSON.parse(rawSynced) as {
-          source: "ref" | "worktree";
           commitSha: string;
-          treeOid: string | null;
           visiblePaths: string[];
           entries: BuiltinTreeManifestV1["entries"];
           unindexedSupportedPaths: string[];
@@ -1368,10 +1366,8 @@ export function openBuiltinSymbolReader(
         if (parsed && Array.isArray(parsed.entries) && Array.isArray(parsed.visiblePaths)) {
           const manifestVisiblePaths = new Set(parsed.visiblePaths);
           manifest = {
-            source: parsed.source,
             root: workspaceRoot,
             commitSha: parsed.commitSha,
-            treeOid: parsed.treeOid,
             visiblePaths: manifestVisiblePaths,
             entries: parsed.entries,
             unindexedSupportedPaths: new Set(parsed.unindexedSupportedPaths ?? []),

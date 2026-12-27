@@ -24,8 +24,7 @@ import {
   type NativeModel
 } from "@archcontext/core/projection-engine";
 import {
-  EXTRACTION_VERSION,
-  preloadCodeFactsGrammars
+  EXTRACTION_VERSION
 } from "../../code-facts-extractor/src/index";
 import {
   CodeFactsBlobStore,
@@ -393,7 +392,6 @@ export async function runBuiltinIndexSeed(
     };
   }
 
-  await preloadCodeFactsGrammars();
   const synced = await syncBuiltinTreeFacts(repositoryRoot, {
     ...(options.databasePath ? { databasePath: options.databasePath } : {})
   });
