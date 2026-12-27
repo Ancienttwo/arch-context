@@ -3,9 +3,9 @@ import { computeWorktreeDigest } from "@archcontext/core/architecture-domain";
 import { diffArchitectureLedgerBookStates, emptyArchitectureLedgerState, planYamlToArchitectureLedgerImport, queryArchitectureLedgerBookNeighbors, replayArchitectureLedgerEvidenceState, type ArchitectureLedgerGraphState, type ArchitectureLedgerScope } from "@archcontext/core/architecture-ledger";
 import { compileArchitectureFactChanges, compileEvidenceStateChanges } from "@archcontext/core/architecture-delta";
 import { detectArchitecturePressure } from "@archcontext/core/pressure-engine";
-import { listGitVisibleFiles, readHeadSha } from "@archcontext/local-runtime/git-adapter";
+import { decodeUtf8, listGitVisibleFiles, readGitBlobTree, readGitBlobs, readHeadSha, resolveNativeGitSnapshot } from "@archcontext/local-runtime/git-adapter";
 import type { RuntimeLocalStore } from "@archcontext/local-runtime/local-store-sqlite";
-import { listModelFiles } from "@archcontext/local-runtime/model-store-yaml";
+import { extractSchemaVersion, listModelFiles, type ModelFile } from "@archcontext/local-runtime/model-store-yaml";
 import {
   ExplorerProjectionCompileError,
   compileExplorerProjection,
@@ -118,9 +118,10 @@ export class ExplorerProjectionService {
 
   private async buildExplorerProjectionV2(root: string, query: ExplorerProjectionQueryV2): Promise<ExplorerProjectionV2> {
     const scope = this.context.architectureLedgerProjectionGitScope(root);
+    const worktreeFiles = listModelFiles(root);
     const yamlPlan = planYamlToArchitectureLedgerImport({
       ...scope,
-      files: listModelFiles(root),
+      files: worktreeFiles,
       previousEvidenceState: replayArchitectureLedgerEvidenceState([]),
       createdAt: this.context.clock(),
       command: "archctx explorer projection"
@@ -212,11 +213,19 @@ export class ExplorerProjectionService {
     }, [...activeState.entities.reduce((counts, entity) => counts.set(entity.kind, (counts.get(entity.kind) ?? 0) + 1), new Map<string, number>()).entries()]
       .map(([kind, count]) => ({ kind, count })).sort((a, b) => a.kind.localeCompare(b.kind)), bindingRows.length > readPlan.limits.maxBindings);
     const gitComparisonGraph = selectProjectionGraphFromAuthority(readPlan, yamlPlan.state);
+    const headComparisonGraph = readCommittedHeadComparisonGraph(
+      root,
+      scope,
+      readPlan,
+      worktreeFiles,
+      gitComparisonGraph,
+      this.context.clock()
+    );
     const boundedDrift = diffArchitectureLedgerBookStates({
-      previousState: emptyArchitectureLedgerState(),
+      previousState: headComparisonGraph,
       nextState: gitComparisonGraph,
-      fromRef: "git-empty",
-      toRef: "git-authority",
+      fromRef: "git-head",
+      toRef: "worktree",
       maxItems: readPlan.limits.maxGraphRows,
       maxBytes: 10_000_000
     });
@@ -274,4 +283,70 @@ function validateExplorerDeltaQueryV2(query: unknown): string | undefined {
 
 function uniqueStrings(values: string[]): string[] {
   return [...new Set(values)].sort();
+}
+
+const MODEL_DIR_PREFIXES = [
+  ".archcontext/model/",
+  ".archcontext/decisions/",
+  ".archcontext/policies/",
+  ".archcontext/practices/",
+  ".archcontext/projections/",
+  ".archcontext/generated/"
+] as const;
+
+function isCommittedModelPath(path: string): boolean {
+  if (path === ".archcontext/manifest.yaml" || path === ".archcontext/product.yaml") return true;
+  if (path.startsWith("docs/adr/")) return /^docs\/adr\/ADR-\d{4}-.+\.md$/.test(path);
+  return MODEL_DIR_PREFIXES.some((prefix) => path.startsWith(prefix)) && /\.(ya?ml|md)$/.test(path);
+}
+
+function readCommittedHeadComparisonGraph(
+  root: string,
+  scope: ArchitectureLedgerScope,
+  readPlan: ReturnType<typeof planProjectionRead>,
+  worktreeFiles: readonly ModelFile[],
+  worktreeGraph: ArchitectureLedgerGraphState,
+  createdAt: string
+): ArchitectureLedgerGraphState {
+  let treeOid: string;
+  try {
+    treeOid = resolveNativeGitSnapshot(root, "HEAD").treeOid;
+  } catch {
+    return emptyArchitectureLedgerState();
+  }
+  const matched = readGitBlobTree(root, treeOid, { sizes: false })
+    .filter((entry) => entry.type === "blob" && entry.utf8Valid && ["100644", "100755"].includes(entry.mode) && isCommittedModelPath(entry.path))
+    .sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
+  if (matched.length === 0) return emptyArchitectureLedgerState();
+  const blobs = readGitBlobs(root, matched.map((entry) => ({ objectId: entry.objectId, byteLength: entry.byteLength })));
+  const headFiles: ModelFile[] = matched.map((entry, index) => {
+    const body = decodeUtf8(blobs[index]!);
+    return {
+      path: entry.path,
+      body,
+      schemaVersion: extractSchemaVersion(body, entry.path),
+      digest: digestJson({ path: entry.path, body })
+    };
+  });
+  if (
+    headFiles.length === worktreeFiles.length
+    && headFiles.every((file, index) => file.path === worktreeFiles[index]!.path && file.digest === worktreeFiles[index]!.digest)
+  ) {
+    return worktreeGraph;
+  }
+  if (!headFiles.some((file) => file.path === ".archcontext/manifest.yaml" || file.path.startsWith(".archcontext/model/"))) {
+    return emptyArchitectureLedgerState();
+  }
+  try {
+    const headPlan = planYamlToArchitectureLedgerImport({
+      ...scope,
+      files: headFiles,
+      previousEvidenceState: replayArchitectureLedgerEvidenceState([]),
+      createdAt,
+      command: "archctx explorer projection"
+    });
+    return selectProjectionGraphFromAuthority(readPlan, headPlan.state);
+  } catch {
+    return emptyArchitectureLedgerState();
+  }
 }

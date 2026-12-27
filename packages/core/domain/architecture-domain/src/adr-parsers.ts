@@ -19,7 +19,9 @@ export interface AdrAppliesToValidation {
  * never fails this check. No ADR files, or ADRs without `appliesTo`, produce no errors.
  */
 export function validateAdrAppliesTo(files: readonly { path: string; body: string }[]): AdrAppliesToValidation {
-  const nodeIds = modelNodeIds(readModelNodeRecords(files));
+  const records = readModelNodeRecords(files);
+  const nodeIds = modelNodeIds(records);
+  const removedNodeIds = new Set(records.flatMap(({ node }) => typeof node.id === "string" && node.status === "removed" ? [node.id] : []));
   const errors: string[] = [];
   const referenceErrors: string[] = [];
   for (const file of files) {
@@ -31,10 +33,15 @@ export function validateAdrAppliesTo(files: readonly { path: string; body: strin
       continue;
     }
     for (const id of appliesTo.ids) {
-      if (nodeIds.has(id)) continue;
-      const error = `${file.path}: ADR appliesTo references unknown node ${id}`;
-      errors.push(error);
-      referenceErrors.push(error);
+      if (!nodeIds.has(id)) {
+        const error = `${file.path}: ADR appliesTo references unknown node ${id}`;
+        errors.push(error);
+        referenceErrors.push(error);
+      } else if (removedNodeIds.has(id)) {
+        const error = `${file.path}: ADR appliesTo references removed node ${id}`;
+        errors.push(error);
+        referenceErrors.push(error);
+      }
     }
   }
   return { errors, referenceErrors };

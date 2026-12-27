@@ -1,4 +1,4 @@
-import { rmSync, tempRepo, removeTempRepo, createStartedTestDaemon } from "./runtime-test-fixtures";
+import { createInitializedGitRepo, rmSync, tempRepo, removeTempRepo, createStartedTestDaemon } from "./runtime-test-fixtures";
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -277,6 +277,42 @@ summary: Add an Explorer module
       await daemon.stopExplorer();
     } finally {
       clearTimeout(expiryTimer);
+      await daemon?.stop();
+      removeTempRepo(root);
+    }
+  });
+
+  test("Explorer reports zero DRIFT on a clean committed HEAD and flags only uncommitted changes", async () => {
+    const root = createInitializedGitRepo();
+    let daemon: ArchctxDaemon | undefined;
+    try {
+      daemon = await createStartedTestDaemon();
+      const started = await daemon.startExplorer(root, { port: 0, tokenTtlSeconds: 60 });
+      expect(started.ok).toBe(true);
+      const { url, token } = started.data as { url: string; token: string };
+      const headers = { Authorization: `Bearer ${token}` };
+      const readProjection = async () => {
+        const response = await fetch(`${url}projection/v2?maxNodes=20&maxRelations=20`, { headers });
+        expect(response.status).toBe(200);
+        return (await response.json() as { data: ExplorerProjectionV2 }).data;
+      };
+
+      const clean = await readProjection();
+      expect(clean.occurrences.length).toBeGreaterThan(0);
+      expect(clean.occurrences.filter((item) => item.verificationStatus === "DRIFT")).toEqual([]);
+
+      const entityId = "module.uncommitted-only";
+      writeFileSync(
+        join(root, ".archcontext", "model", "nodes", `${entityId}.yaml`),
+        `schemaVersion: archcontext.node/v2\nid: ${entityId}\nkind: module\nname: Uncommitted\nstatus: active\nsummary: Uncommitted node\n`,
+        "utf8"
+      );
+      const dirty = await readProjection();
+      const driftIds = dirty.occurrences
+        .filter((item) => item.verificationStatus === "DRIFT")
+        .flatMap((item) => item.provenance.declaredEntityIds);
+      expect(driftIds).toEqual([entityId]);
+    } finally {
       await daemon?.stop();
       removeTempRepo(root);
     }

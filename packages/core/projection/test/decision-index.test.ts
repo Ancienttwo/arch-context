@@ -2,7 +2,15 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { loadArchitectureDecisionRecords } from "../src/index";
+import {
+  ARCHITECTURE_DOCS_LAYOUT_VERSION,
+  ARCHITECTURE_DOCS_RENDERER_VERSION,
+  REPO_HARNESS_PROJECTION_PROFILE,
+  architectureDocumentationProjectionProvenance,
+  loadArchitectureDecisionRecords,
+  renderArchitectureDocumentationProjection
+} from "../src/index";
+import { fixtureArchitectureHistory } from "./fixture-source-files";
 
 function withAdr(body: string, check: (root: string) => void) {
   const root = mkdtempSync(join(tmpdir(), "archctx-adr-index-"));
@@ -45,5 +53,70 @@ describe("ADR index source metadata", () => {
     expect(records.length).toBeGreaterThan(0);
     expect(records.every((record) => record.title !== "Context")).toBe(true);
     expect(records.find((record) => record.id.startsWith("ADR-0001-"))?.title).toBe("Agentic Architecture Control Loop");
+  });
+
+  test("projects capability-scoped ADRs (including descendants) into repo-harness/v1 module docs only where bound", () => {
+    const sourceDigest = `sha256:${"1".repeat(64)}`;
+    const provenance = architectureDocumentationProjectionProvenance({
+      sourceTreeDigest: sourceDigest,
+      modelDigest: sourceDigest,
+      rendererVersion: ARCHITECTURE_DOCS_RENDERER_VERSION,
+      layoutVersion: ARCHITECTURE_DOCS_LAYOUT_VERSION,
+      generatedFrom: { codeFactsProvider: "builtin", codeFactsVersion: "builtin-v3" }
+    });
+    const plan = renderArchitectureDocumentationProjection({
+      profile: REPO_HARNESS_PROJECTION_PROFILE,
+      sourceDigest,
+      provenance,
+      sourceScaleSignals: [],
+      importGraphs: [],
+      selectorEvidence: [],
+      architectureHistory: fixtureArchitectureHistory,
+      model: {
+        nodes: [
+          {
+            id: "capability.core.billing",
+            kind: "capability",
+            name: "Billing",
+            status: "active",
+            summary: "Handles invoices.",
+            extensions: { contractFiles: { agents: "AGENTS.md", claude: "CLAUDE.md" } }
+          },
+          {
+            id: "component.billing.ledger",
+            kind: "component",
+            name: "Ledger",
+            status: "active",
+            parent: "capability.core.billing",
+            summary: "Records ledger lines."
+          },
+          {
+            id: "capability.core.search",
+            kind: "capability",
+            name: "Search",
+            status: "active",
+            summary: "Indexes docs.",
+            extensions: { contractFiles: { agents: "AGENTS.md", claude: "CLAUDE.md" } }
+          }
+        ],
+        relations: [],
+        flows: []
+      },
+      decisions: [
+        {
+          id: "ADR-0001-ledger-rounding",
+          title: "Round ledger totals half-even",
+          path: "docs/adr/ADR-0001-ledger-rounding.md",
+          status: "accepted",
+          appliesTo: ["component.billing.ledger"]
+        }
+      ],
+      existingFiles: []
+    });
+    const billing = plan.files.find((file) => file.path === "docs/architecture/modules/core/billing.md");
+    const search = plan.files.find((file) => file.path === "docs/architecture/modules/core/search.md");
+    expect(billing?.body).toContain("### 1.6 架構決策 (ADR)");
+    expect(billing?.body).toContain("[Round ledger totals half-even](../../../adr/ADR-0001-ledger-rounding.md) (`ADR-0001-ledger-rounding`) — accepted");
+    expect(search?.body).not.toContain("### 1.6 架構決策 (ADR)");
   });
 });

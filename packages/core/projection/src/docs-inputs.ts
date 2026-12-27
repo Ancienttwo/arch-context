@@ -66,7 +66,8 @@ export function architectureDocumentationSourceDigest(input: {
       id: decision.id,
       path: decision.path,
       title: decision.title,
-      status: decision.status
+      status: decision.status,
+      ...(decision.appliesTo && decision.appliesTo.length > 0 ? { appliesTo: decision.appliesTo } : {})
     }))
   } as unknown as Json);
 }
@@ -154,7 +155,13 @@ export function loadArchitectureDecisionRecords(root: string): ArchitectureDecis
     .map((file) => {
       const path = `docs/adr/${file}`;
       const metadata = parseArchitectureDecisionRecord(path, readFileSync(resolve(root, path), "utf8"));
-      return { id: basename(file, ".md"), title: metadata.title, path, ...(metadata.status ? { status: metadata.status } : {}) };
+      return {
+        id: basename(file, ".md"),
+        title: metadata.title,
+        path,
+        ...(metadata.status ? { status: metadata.status } : {}),
+        ...(metadata.appliesTo.length > 0 ? { appliesTo: metadata.appliesTo } : {})
+      };
     });
 }
 

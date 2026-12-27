@@ -21,6 +21,7 @@ import {
   renderComponentOutboundRelations,
   renderComponentTable,
   renderDecisionIndex,
+  renderEntityDecisionsSection,
   renderProjectionEntrypoints,
   renderRelationSummary,
   renderSemanticP1Section,
@@ -107,7 +108,9 @@ export function renderTargetGeneratedBody(
       scale: input.scaleByNodeId.get(node.id),
       scaleByNodeId: input.scaleByNodeId,
       semanticCompilation: input.semanticCompilationsByNodeId.get(node.id)!,
-      stateMachines: input.stateMachines.filter((machine) => machine.capabilityId === node.id)
+      stateMachines: input.stateMachines.filter((machine) => machine.capabilityId === node.id),
+      decisions: input.decisions,
+      targetPath: target.path
     });
   }
   if (target.type === "relation-summary") return renderRelationSummary(model.relations.find((relation) => relation.id === target.scope.id)!, model);
@@ -182,6 +185,8 @@ function renderEntitySummary(
     scaleByNodeId: ReadonlyMap<string, ArchitectureCapabilityScaleV1>;
     semanticCompilation: SemanticCapabilityDiagramCompilation;
     stateMachines: readonly StateMachineV1[];
+    decisions: readonly ArchitectureDecisionRecord[];
+    targetPath: string;
   }
 ): string {
   const source = nativeNodeSource(node);
@@ -236,6 +241,7 @@ function renderEntitySummary(
     ...(incoming.length === 0 ? ["- 無。"] : incoming.map((relation) => `- \`${relation.kind}\` ← \`${relation.source}\` — ${relation.intent}`)),
     ...renderComponentOutboundRelations(components, model.relations),
     ...renderComponentTable(components, input.scaleByNodeId),
+    ...renderEntityDecisionsSection(node, model.nodes, input.decisions, input.targetPath),
     "",
     "## 2. P2:端到端數據流",
     "",
