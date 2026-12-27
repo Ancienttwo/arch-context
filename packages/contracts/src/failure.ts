@@ -108,6 +108,9 @@ Object.assign(policies, {
   "apply-model-changed": {"code": "AC_PRECONDITION_FAILED", "message": "ChangeSet model digest changed before apply.", "facts": {"expectedModelDigest": "sha256", "actualModelDigest": "sha256"}},
   "apply-preimage-changed": {"code": "AC_PRECONDITION_FAILED", "message": "Projection preimage changed before apply.", "facts": {"issueCount": "uint"}},
   "projection-input-invalid": {"code": "AC_SCHEMA_INVALID", "message": "Projection input invalid.", "facts": {}},
+  "projection-layout-path-invalid": { code: "AC_SCHEMA_INVALID", message: "Supply a repository-relative POSIX file path.", facts: { nodeId: "id", field: "projectionLayoutField" } },
+  "repo-harness-profile-node-identity-invalid": { code: "AC_SCHEMA_INVALID", message: "Expected a capability with id capability.<domain>.<name>.", facts: { nodeId: "id", field: "projectionIdentityField" } },
+  "repo-harness-profile-contract-file-invalid": { code: "AC_SCHEMA_INVALID", message: "Contract files must be named AGENTS.md for agents and CLAUDE.md for claude.", facts: { nodeId: "id", field: "projectionContractField" } },
   "projection-approval-required": {"code": "AC_USER_CONFIRMATION_REQUIRED", "message": "Review the projection request, then call again with approved: true.", "facts": {}},
   "waiver-owner-registry-invalid": {"code": "AC_SCHEMA_INVALID", "message": "Practice waiver owner registry invalid.", "facts": {}},
   "waiver-input-invalid": {"code": "AC_SCHEMA_INVALID", "message": "Practice waiver input invalid.", "facts": {}},
@@ -304,6 +307,9 @@ function dataRecord(value: unknown): Record<string, PropertyDescriptor> {
   return fields;
 }
 const localEnums: Readonly<Record<string, readonly string[]>> = {
+  projectionIdentityField: ["id", "kind"],
+  projectionContractField: ["extensions.contractFiles.agents", "extensions.contractFiles.claude"],
+  projectionLayoutField: ["extensions.contractFiles.agents", "extensions.contractFiles.claude", "modulePath"],
   projectionInputField: ["headSha","worktreeDigest","sourceFiles"],
   ownershipAction: ["remove-whole-file-outputs-and-reapply"],
   historyReadReason: ARCHITECTURE_HISTORY_READ_REASONS,
