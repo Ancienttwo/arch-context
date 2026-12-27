@@ -3,9 +3,7 @@ schemaVersion: archcontext.adr/v1
 id: adr.0028.per-seat-billing-v1
 title: Per-seat Billing v1
 decidedAt: 2026-06-19
-appliesTo:
-  - component.architecture-context.cloud.control-plane
-  - module.architecture-context.cloud
+appliesTo: []
 supersedes: []
 ---
 

@@ -5,7 +5,6 @@ title: CLI and MCP as Thin Adapters
 decidedAt: 2026-06-19
 appliesTo:
   - component.architecture-context.surfaces.cli
-  - component.architecture-context.surfaces.mcp-local
 supersedes: []
 ---
 
