@@ -1,6 +1,6 @@
 # Local projection verification environment
 
-Use the repository-pinned Bun 1.4.5. On the diagnosed macOS machine, starting Bun from system temporary fixture directories incurred substantial directory-enumeration work before user code; even `bun -e` exceeded five seconds once. Repeated starts also exhausted a projection integration test's outer budget. This was reproduced without CodeGraph.
+Use the repository-pinned Bun 1.5.0. On the diagnosed macOS machine, starting Bun from system temporary fixture directories incurred substantial directory-enumeration work before user code; even `bun -e` exceeded five seconds once. Repeated starts also exhausted a projection integration test's outer budget. This was reproduced without CodeGraph.
 
 For local projection verification, give this invocation an isolated temporary base in the worktree's ignored operations directory:
 
