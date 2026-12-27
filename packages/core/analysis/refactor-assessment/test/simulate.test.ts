@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import type { RefactorSimulationMoveV1 } from "@archcontext/contracts";
+import type { NativeModel } from "@archcontext/core/architecture-domain";
 import { simulateRefactorPlan } from "../src/index";
 import { CYCLE_EDGES, MODEL, WORKTREE_DIGEST, makeSnapshot, makeSnapshotInput, structureOf } from "./factories";
 
@@ -83,5 +85,76 @@ describe("simulateRefactorPlan (#638, P2 Invariant #3)", () => {
     expect(symbolSubset.unmeasuredReasons).toContain("symbol-subset-rewrite-unmodeled");
     expect(symbolSubset.metricsDelta.after).toBeNull();
     expect(symbolSubset.metricsDelta.delta).toBeNull();
+  });
+});
+
+describe("virtual moves must transfer ownership (#716)", () => {
+  const PAIR_FILES = [{ path: "src/a/x.ts", lineCount: 3 }, { path: "src/b/y.ts", lineCount: 3 }];
+  const PAIR_EDGES = [
+    { from: "src/a/x.ts", specifier: "../b/y", to: "src/b/y.ts" },
+    { from: "src/b/y.ts", specifier: "../a/x", to: "src/a/x.ts" }
+  ];
+  const simulate = (excludeOfB: string[], moves: RefactorSimulationMoveV1[]) => {
+    const model: NativeModel = {
+      nodes: [
+        { id: "module.a", kind: "module", name: "A", source: { include: ["src/a/**"] } },
+        { id: "module.b", kind: "module", name: "B", source: { include: ["src/b/**"], exclude: excludeOfB } }
+      ],
+      relations: []
+    };
+    const input = makeSnapshotInput({ model, trackedFiles: PAIR_FILES, importEdges: PAIR_EDGES });
+    const snapshot = makeSnapshot(input);
+    return simulateRefactorPlan({
+      ...input,
+      snapshot,
+      structure: structureOf(snapshot),
+      moves,
+      targetSubject: "pair:module.a|module.b"
+    });
+  };
+  const UNMEASURED = {
+    measurementStatus: "unmeasured",
+    metricsDelta: { after: null, delta: null },
+    resolvedCycles: [],
+    newlyIntroducedCycles: []
+  };
+  const MOVE_TO_B = { path: "src/a/x.ts", toNodeId: "module.b" };
+
+  test("a destination glob that excludes the moved file leaves the move and its cut candidate unmeasured", () => {
+    const result = simulate(["src/a/**"], [MOVE_TO_B]);
+    expect(result.metricsDelta.before.crossModuleCycleCount).toBeGreaterThan(0);
+    expect(result).toMatchObject({ ...UNMEASURED, unmeasuredReasons: ["destination-does-not-own-moved-path"] });
+
+    const byDestination = (nodeId: string) => result.cutCandidates.find((candidate) => candidate.moves[0]?.toNodeId === nodeId);
+    expect(byDestination("module.b")).toMatchObject({
+      measured: false,
+      measurementStatus: "unmeasured",
+      thinDirectionEdgeDelta: null,
+      crossModuleCycleDelta: null,
+      directionViolationDelta: null,
+      newlyIntroducedViolationCount: null,
+      breaksPair: null
+    });
+    // The reverse move really transfers ownership, so it keeps its measurement.
+    expect(byDestination("module.a")).toMatchObject({ measured: true, breaksPair: true });
+  });
+
+  test("a literal exclusion of the moved file is lifted and the cut is measured", () => {
+    const result = simulate(["src/a/x.ts"], [MOVE_TO_B]);
+    expect(result).toMatchObject({ measurementStatus: "measured", unmeasuredReasons: [], resolvedCycles: ["module.a<->module.b"] });
+    expect(result.metricsDelta.after?.crossModuleCycleCount).toBe(0);
+    expect(result.cutCandidates.find((candidate) => candidate.moves[0]?.toNodeId === "module.b")).toMatchObject({ measured: true, breaksPair: true });
+  });
+
+  test("a path outside the tracked files is not a measured transfer, alone or beside a valid move", () => {
+    const missing = { path: "src/a/missing.ts", toNodeId: "module.b" };
+    for (const moves of [[missing], [MOVE_TO_B, missing]]) {
+      expect(simulate([], moves)).toMatchObject({ ...UNMEASURED, unmeasuredReasons: ["moved-path-untracked"] });
+    }
+  });
+
+  test("one file moved to two destinations is unmeasured", () => {
+    const result = simulate([], [MOVE_TO_B, { path: "src/a/x.ts", toNodeId: "module.a" }]);
+    expect(result).toMatchObject({ ...UNMEASURED, unmeasuredReasons: ["destination-does-not-own-moved-path"] });
   });
 });
