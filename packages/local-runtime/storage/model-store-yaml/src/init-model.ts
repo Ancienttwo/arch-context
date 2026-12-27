@@ -163,6 +163,7 @@ export function initializeArchContextModel(
   options: InitializeArchContextOptions = {}
 ): { inferredNodeIds: string[]; instructionsProjection: boolean; warnings?: string[] } {
   const productId = `product.${productName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "app"}`;
+  const instructionsProjection = !(options.modelOnly === true || options.noInstructions === true);
   const files: Array<{ path: string; body: string }> = [];
   const addYaml = (path: string, value: Json) => files.push({ path, body: stableYaml(value) });
   const inferred = options.infer === true ? inferInitialCapabilities(root) : [];
@@ -204,7 +205,9 @@ export function initializeArchContextModel(
       kind: "capability",
       name: "Architecture Context",
       status: "active",
-      summary: "Keeps product and architecture intent available to coding agents."
+      summary: "Keeps product and architecture intent available to coding agents.",
+      // With instruction projection on, archctx would try to write these root files.
+      ...(instructionsProjection ? {} : { extensions: { contractFiles: { agents: "AGENTS.md", claude: "CLAUDE.md" } } })
     });
   }
   addYaml(".archcontext/policies/review.yaml", {
@@ -237,7 +240,7 @@ export function initializeArchContextModel(
       ...(options.infer && inferred.length === 0
         ? { warnings: ["Inference found no candidate directories. Wrote the placeholder capability.architecture.context."] }
         : {}),
-      instructionsProjection: !(options.modelOnly === true || options.noInstructions === true)
+      instructionsProjection
     };
   } catch (error) {
     for (const path of created.reverse()) rmSync(resolve(root, path), { force: true });
@@ -260,8 +263,8 @@ function inferInitialCapabilities(root: string): InferredCapabilityEntry[] {
     const segments = dir
       .split("/")
       .map((segment) => {
-        const clean = segment.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
-        return clean && /^[a-z0-9]/.test(clean) ? clean : clean ? `x${clean}` : "module";
+        const clean = segment.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+        return clean || "module";
       });
     const domain = segments.length === 1 ? "workspace" : segments[0]!;
     const baseName = segments.length === 1

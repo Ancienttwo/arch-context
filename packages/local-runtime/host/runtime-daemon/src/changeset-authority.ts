@@ -5,7 +5,7 @@ import { loadPracticeWaiverOwnerRegistry, validatePracticeWaiver } from "@archco
 import { architectureDocumentationProjectionWorktreeDigest, loadNativeModelFromArchContext } from "@archcontext/core/projection-engine";
 import { listGitVisibleFiles, listGitWorktreeFiles } from "@archcontext/local-runtime/git-adapter";
 import type { RuntimeLocalStore } from "@archcontext/local-runtime/local-store-sqlite";
-import { listModelFiles, validateModelFiles } from "@archcontext/local-runtime/model-store-yaml";
+import { listModelFiles, validateRepositoryModel } from "@archcontext/local-runtime/model-store-yaml";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { planOwnershipDelta } from "./ownership-delta-preview";
@@ -183,7 +183,7 @@ export class ChangeSetAuthorityService {
     });
     const baseErrors = changeSetBaseModelBlockingErrors(model, draft);
     if (baseErrors.length > 0) throw new FailureError("AC_PRECONDITION_FAILED", "plan-model-invalid", modelValidationFailureDetails(model, baseErrors));
-    const preview = this.context.changeSetEngine.preview(root, draft, changes => validateModelFiles(listModelFiles(root, changes)));
+    const preview = this.context.changeSetEngine.preview(root, draft, changes => validateRepositoryModel(root, listModelFiles(root, changes)));
     this.changesets.set(draft.id, draft);
     this.changeSetRoots.set(draft.id, canonicalRepositoryRoot(root));
     this.changeSetWorktreeDigestProfiles.set(draft.id, worktreeDigestProfile);

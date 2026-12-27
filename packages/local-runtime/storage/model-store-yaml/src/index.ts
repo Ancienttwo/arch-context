@@ -1,7 +1,8 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { digestJson, runtimeTopologyModelIssues, validateJsonSchema, type Json, type ModelStorePort, type ModelValidationResult, type WorkspaceRef } from "@archcontext/contracts";
+import { ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH, digestJson, FailureError, runtimeTopologyModelIssues, validateJsonSchema, type Json, type ModelStorePort, type ModelValidationResult, type WorkspaceRef } from "@archcontext/contracts";
 import { manifestDecisionDiagnostics, parseJsonOrStableYaml, readDependencyConstraints, readReviewPolicy, validateAdrAppliesTo } from "@archcontext/core/architecture-domain";
+import { entitySummaryTargetNodes, loadArchitectureDocumentationProfile, parseRepoHarnessNodeProfile, REPO_HARNESS_PROJECTION_PROFILE, type ArchitectureProjectionProfile, type ProjectionLayoutNode } from "@archcontext/core/projection-engine";
 import { isStateMachineModelPath, STATE_MACHINES_MODEL_DIRECTORY, stateMachinesFromModelFiles } from "@archcontext/core/state-machine-engine";
 import nodeSchema from "../../../../../schemas/repo/architecture-node.schema.json";
 
@@ -29,11 +30,26 @@ export class YamlModelStore implements ModelStorePort {
   }
 
   async validateModel(workspace: WorkspaceRef): Promise<ModelValidationResult> {
-    return validateModelFiles(listModelFiles(workspace.root));
+    return validateRepositoryModel(workspace.root);
   }
 
   async writeChangeSetPreview(changeSet: unknown): Promise<{ digest: string; summary: string }> {
     return { digest: digestJson(changeSet as Json), summary: "ChangeSet preview generated" };
+  }
+}
+
+/** Validates a repository's model, including what its committed projection profile requires of each node. */
+export function validateRepositoryModel(root: string, files = listModelFiles(root)): ModelValidationResult {
+  return validateModelFiles(files, committedProjectionProfile(root));
+}
+
+function committedProjectionProfile(root: string): ArchitectureProjectionProfile {
+  if (!existsSync(resolve(root, ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH))) return "default";
+  try {
+    return loadArchitectureDocumentationProfile(root);
+  } catch {
+    // A superseded or malformed manifest names no profile. The docs commands report that manifest.
+    return "default";
   }
 }
 
@@ -43,7 +59,7 @@ export class YamlModelStore implements ModelStorePort {
  * with the files the ledger does not own. Both read modes therefore apply the same checks. It
  * orders its input itself, so the error order and the model digest never depend on the caller.
  */
-export function validateModelFiles(input: ModelFile[]): ModelValidationResult {
+export function validateModelFiles(input: ModelFile[], profile: ArchitectureProjectionProfile = "default"): ModelValidationResult {
   const files = orderModelFiles(input);
   const errors: string[] = [];
   const diagnostics: NonNullable<ModelValidationResult["diagnostics"]> = [];
@@ -71,6 +87,12 @@ export function validateModelFiles(input: ModelFile[]): ModelValidationResult {
           const { issues } = validateJsonSchema(nodeSchema, value);
           for (const issue of issues) {
             const error = `${file.path}: ${issue.path}: ${issue.message}`;
+            errors.push(error);
+            nodeSchemaErrors.push({ path: file.path, error });
+          }
+          if (issues.length > 0) continue;
+          const error = profileNodeError(value as unknown as ProjectionLayoutNode, profile, file.path);
+          if (error) {
             errors.push(error);
             nodeSchemaErrors.push({ path: file.path, error });
           }
@@ -119,6 +141,18 @@ export function validateModelFiles(input: ModelFile[]): ModelValidationResult {
     ...(warnings.length > 0 ? { warnings } : {}),
     modelDigest
   };
+}
+
+/** The projection parses the same node with the same function, so both name the same field. */
+function profileNodeError(node: ProjectionLayoutNode, profile: ArchitectureProjectionProfile, path: string): string | undefined {
+  if (profile !== REPO_HARNESS_PROJECTION_PROFILE || entitySummaryTargetNodes([node], profile).length === 0) return undefined;
+  try {
+    parseRepoHarnessNodeProfile(node);
+    return undefined;
+  } catch (error) {
+    if (!(error instanceof FailureError)) throw error;
+    return `${path}: ${String(error.details?.field)}: ${error.reasonCode}: required by projection profile ${profile}`;
+  }
 }
 
 /**

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { REVIEW_FAIL_ON_CATEGORIES, digestJson, stableYaml, type Json } from "@archcontext/contracts";
-import { ChangeSetEngine } from "@archcontext/core/changeset-engine";
+import { ChangeSetEngine, changeSetBaseModelBlockingErrors, type ChangeSetDraft } from "@archcontext/core/changeset-engine";
 import { CONSTRAINT_RULE_TYPES, readDependencyConstraints, readReviewPolicy } from "@archcontext/core/architecture-domain";
 import { loadStateMachinesFromArchContext } from "@archcontext/core/state-machine-engine";
 import { initializeArchContextModel, listModelFiles, planGeneratedProjection, validateModelFiles, YamlModelStore } from "../src/index";
@@ -68,6 +68,51 @@ describe("validateModelFiles required files and file order (#576)", () => {
       expect(validateModelFiles([...files].sort((left, right) => right.path.localeCompare(left.path)))).toEqual(result);
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("validateModel applies the committed projection profile (#726)", () => {
+  const PLACEHOLDER = ".archcontext/model/nodes/capability.architecture.context.yaml";
+  const commitProfile = (root: string, body: string) => {
+    mkdirSync(join(root, "docs/architecture"), { recursive: true });
+    writeFileSync(join(root, "docs/architecture/.projection-manifest.json"), body, "utf8");
+  };
+
+  test("a capability without contractFiles is invalid under repo-harness/v1 only, and its own update can repair it", async () => {
+    const root = modelRoot();
+    try {
+      const { modelDigest } = await validate(root);
+      for (const body of ['{"profile":"default"}', "not json"]) {
+        commitProfile(root, body);
+        expect(await validate(root)).toEqual({ valid: true, errors: [], modelDigest });
+      }
+
+      commitProfile(root, '{"profile":"repo-harness/v1"}');
+      const result = await validate(root);
+      const error = `${PLACEHOLDER}: extensions.contractFiles.agents: projection-layout-path-invalid: required by projection profile repo-harness/v1`;
+      expect(result).toEqual({ valid: false, errors: [error], nodeSchemaErrors: [{ path: PLACEHOLDER, error }], modelDigest });
+      const draft = (path: string) => ({ operations: [{ op: "update_entity_fields", path }] }) as unknown as ChangeSetDraft;
+      expect(changeSetBaseModelBlockingErrors(result, draft(PLACEHOLDER))).toEqual([]);
+      expect(changeSetBaseModelBlockingErrors(result, draft(NODE_PATH))).toEqual([error]);
+
+      writeFileSync(join(root, PLACEHOLDER), `${readFileSync(join(root, PLACEHOLDER), "utf8")}extensions:\n  contractFiles:\n    agents: "AGENTS.md"\n    claude: "CLAUDE.md"\n`, "utf8");
+      expect((await validate(root)).valid).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a model-only init satisfies repo-harness/v1; with instruction projection the placeholder claims no root file", async () => {
+    for (const modelOnly of [true, false]) {
+      const root = mkdtempSync(join(tmpdir(), "archctx-validate-"));
+      try {
+        initializeArchContextModel(root, "Profile Test", { infer: true, modelOnly });
+        commitProfile(root, '{"profile":"repo-harness/v1"}');
+        expect((await validate(root)).valid).toBe(modelOnly);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
     }
   });
 });
