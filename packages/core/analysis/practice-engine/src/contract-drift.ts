@@ -4,11 +4,11 @@ import {
   CONTRACT_DRIFT_PACKET_SCHEMA_VERSION,
   contractDriftFindingId,
   contractDriftPacketDigest,
+  contractDriftVerdict,
   type ContractDriftFindingV1,
   type ContractDriftPacketV1,
   type DriftComparisonScope,
   type DriftFindingKind,
-  type DriftLight,
   type DriftVisualLensKind,
   type IntentProfileV1,
   type IntentSeverity
@@ -168,6 +168,17 @@ export function parseUnifiedDiffHunks(diffText: string): FileDiffAttribution[] {
     .map(([path, hunks]) => ({ path, hunks }));
 }
 
+function bindDriftPacket(
+  evidence: Omit<ContractDriftPacketV1, "schemaVersion" | "measurement" | "light" | "autoExtinguishReady" | "packetDigest">
+): ContractDriftPacketV1 {
+  const body = {
+    schemaVersion: CONTRACT_DRIFT_PACKET_SCHEMA_VERSION,
+    ...evidence,
+    ...contractDriftVerdict(evidence)
+  };
+  return { ...body, packetDigest: contractDriftPacketDigest(body) };
+}
+
 export function createModelParseFailureDriftPacket(input: {
   repositoryId: string;
   worktreePath: string;
@@ -210,14 +221,11 @@ export function createModelParseFailureDriftPacket(input: {
     severity: "error"
   };
 
-  const withoutDigest: Omit<ContractDriftPacketV1, "packetDigest"> = {
-    schemaVersion: CONTRACT_DRIFT_PACKET_SCHEMA_VERSION,
+  return bindDriftPacket({
     repositoryId: input.repositoryId,
     worktreePath: input.worktreePath,
     baseSha: input.baseSha,
     headSha: input.headSha,
-    light: "red",
-    autoExtinguishReady: false,
     activeIntents: [...(input.activeIntents ?? [])].sort((a, b) => a.id.localeCompare(b.id)),
     blockers: [finding],
     advisories: [],
@@ -227,11 +235,7 @@ export function createModelParseFailureDriftPacket(input: {
       filesEvaluated: 0,
       hunksEvaluated: 0
     }
-  };
-  return {
-    ...withoutDigest,
-    packetDigest: contractDriftPacketDigest(withoutDigest)
-  };
+  });
 }
 
 export function evaluateContractDrift(input: ContractDriftEvaluationInput): ContractDriftPacketV1 {
@@ -706,17 +710,12 @@ export function evaluateContractDrift(input: ContractDriftEvaluationInput): Cont
   const allFindings = [...findingsById.values()].sort((a, b) => a.id.localeCompare(b.id));
   const blockers = allFindings.filter((item) => item.severity === "error" || item.severity === "critical");
   const advisories = allFindings.filter((item) => item.severity !== "error" && item.severity !== "critical");
-  const autoExtinguishReady = blockers.length === 0 && projectionFresh;
-  const light: DriftLight = blockers.length > 0 ? "red" : advisories.length > 0 || !projectionFresh ? "yellow" : "green";
 
-  const withoutDigest: Omit<ContractDriftPacketV1, "packetDigest"> = {
-    schemaVersion: CONTRACT_DRIFT_PACKET_SCHEMA_VERSION,
+  return bindDriftPacket({
     repositoryId: input.repositoryId,
     worktreePath: input.worktreePath,
     baseSha: input.baseSha,
     headSha: input.headSha,
-    light,
-    autoExtinguishReady,
     activeIntents: [...input.compiledIntents.activeProfiles]
       .sort((a, b) => a.id.localeCompare(b.id))
       .map((profile) => ({ id: profile.id, title: profile.title })),
@@ -728,12 +727,7 @@ export function evaluateContractDrift(input: ContractDriftEvaluationInput): Cont
       filesEvaluated: input.changedFiles.length,
       hunksEvaluated: totalHunks
     }
-  };
-
-  return {
-    ...withoutDigest,
-    packetDigest: contractDriftPacketDigest(withoutDigest)
-  };
+  });
 }
 
 function canReach(adj: ReadonlyMap<string, ReadonlySet<string>>, from: string, target: string): boolean {

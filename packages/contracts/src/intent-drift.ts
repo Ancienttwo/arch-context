@@ -166,6 +166,7 @@ export const ContractDriftPacketV1Schema = SchemaDocument({
     worktreePath: NonEmptyStringSchema,
     baseSha: NonEmptyStringSchema,
     headSha: NonEmptyStringSchema,
+    measurement: StringEnum(["evaluated", "unconfigured", "unavailable"] as const),
     light: StringEnum(DRIFT_LIGHTS),
     autoExtinguishReady: Type.Boolean(),
     activeIntents: Type.Array(ActiveIntentSummarySchema),
@@ -198,6 +199,18 @@ export function contractDriftPacketDigest(packet: Omit<ContractDriftPacketV1, "p
   return digestJson(packet as unknown as Json);
 }
 
+export function contractDriftVerdict(
+  evidence: Pick<ContractDriftPacketV1, "activeIntents" | "blockers" | "advisories" | "provenance">
+): Pick<ContractDriftPacketV1, "measurement" | "light" | "autoExtinguishReady"> {
+  const { activeIntents, blockers, advisories, provenance } = evidence;
+  const measurement = blockers.some(item => item.kind === "model-parse-failure")
+    ? "unavailable"
+    : activeIntents.length === 0 ? "unconfigured" : "evaluated";
+  const autoExtinguishReady = measurement === "evaluated" && blockers.length === 0 && provenance.projectionFresh;
+  const light = blockers.length > 0 ? "red" : !autoExtinguishReady || advisories.length > 0 ? "yellow" : "green";
+  return { measurement, light, autoExtinguishReady };
+}
+
 export function contractDriftPacketIssues(packet: ContractDriftPacketV1): string[] {
   const issues: string[] = [];
   if (packet.schemaVersion !== CONTRACT_DRIFT_PACKET_SCHEMA_VERSION) {
@@ -207,14 +220,15 @@ export function contractDriftPacketIssues(packet: ContractDriftPacketV1): string
   if (packetDigest !== contractDriftPacketDigest(body)) {
     issues.push("packetDigest must bind ContractDriftPacketV1 body");
   }
-  const expectedLight: DriftLight =
-    packet.blockers.length > 0 ? "red" : packet.advisories.length > 0 || !packet.provenance.projectionFresh ? "yellow" : "green";
-  if (packet.light !== expectedLight) {
-    issues.push(`light must equal ${expectedLight}, received ${packet.light}`);
+  const expected = contractDriftVerdict(packet);
+  if (packet.measurement !== expected.measurement) {
+    issues.push(`measurement must equal ${expected.measurement}, received ${packet.measurement}`);
   }
-  const expectedAutoExtinguish = packet.blockers.length === 0 && packet.provenance.projectionFresh;
-  if (packet.autoExtinguishReady !== expectedAutoExtinguish) {
-    issues.push(`autoExtinguishReady must equal ${String(expectedAutoExtinguish)}`);
+  if (packet.light !== expected.light) {
+    issues.push(`light must equal ${expected.light}, received ${packet.light}`);
+  }
+  if (packet.autoExtinguishReady !== expected.autoExtinguishReady) {
+    issues.push(`autoExtinguishReady must equal ${String(expected.autoExtinguishReady)}`);
   }
   const checkSortedUnique = (label: string, values: readonly string[]) => {
     for (let index = 1; index < values.length; index += 1) {

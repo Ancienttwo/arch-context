@@ -52,6 +52,7 @@ test("archctx plan --operations-file applies a coordinated change that neither s
       // Each single-operation ChangeSet would leave a dangling reference, so the engine blocks it.
       for (const [id, alone] of [["changeset.delete-only", deleteB], ["changeset.retarget-only", retarget]] as const) {
         const planned = await planWith(id, [alone]);
+        expect((planned.data as any).preview.allowed).toBe(false);
         const applied = await cli("apply", ["--id", id, "--approved", "--expected-worktree-digest", (planned.data as any).draft.base.worktreeDigest]).catch((error) => ({ ok: false, error }));
         expect(applied.ok, `${id} must not apply alone: ${JSON.stringify(planned)}`).toBe(false);
       }
@@ -59,12 +60,24 @@ test("archctx plan --operations-file applies a coordinated change that neither s
 
       const planned = await planWith("changeset.coordinated", [deleteB, retarget, createB2]);
       expect(planned.ok, JSON.stringify(planned)).toBe(true);
+      expect((planned.data as any).preview.allowed).toBe(true);
       expect((planned.data as any).draft.operations).toHaveLength(3);
       const applied = await cli("apply", ["--id", "changeset.coordinated", "--approved", "--expected-worktree-digest", (planned.data as any).draft.base.worktreeDigest]);
       expect(applied.ok, JSON.stringify(applied)).toBe(true);
       expect(readFileSync(join(root, constraintPath), "utf8")).toContain("module.example.b2");
       expect(existsSync(join(root, nodePath("module.example.b")))).toBe(false);
       expect(existsSync(join(root, nodePath("module.example.b2")))).toBe(true);
+
+      // A projection-only draft retains this invalid file. A mixed draft rebuilds it away.
+      const extra = { path: ".archcontext/generated/extra.md", expectedHash: "missing", body: "No schema version\n" };
+      const render = { op: "render_projection", expectedHash: "missing", projectionFiles: [extra] };
+      const explicit = await planWith("changeset.explicit", [render]);
+      expect((explicit.data as any).preview.allowed).toBe(false);
+      const mixed = await planWith("changeset.mixed", [render, { ...retarget, expectedHash: await hashOf(constraintPath) }]);
+      expect((mixed.data as any).preview.allowed).toBe(true);
+      const result = await cli("apply", ["--id", "changeset.mixed", "--approved", "--expected-worktree-digest", (mixed.data as any).draft.base.worktreeDigest]);
+      expect(result.ok, JSON.stringify(result)).toBe(true);
+      expect(existsSync(join(root, extra.path))).toBe(false);
     } finally {
       await daemon.stop();
     }
