@@ -339,7 +339,7 @@ describe("ADR-0059 Slice S1 contracts & content-addressed SQLite store", () => {
     }
   });
 
-  test.each(["sqliteCache", "blob_decl_ftsCache", "blobXdecl_fts_data", "blob_declXfts_data"])(
+  test.each(["sqliteCache", "blob_decl_ftsCache", "blobXdecl_fts_data", "blob_declXfts_data", "blob_decl_fts_custom"])(
     "refuses a code-facts schema with an extra table named %s without changing its bytes",
     (name) => {
       const dir = mkdtempSync(join(tmpdir(), "archctx-cf-schema-"));

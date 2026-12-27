@@ -343,7 +343,7 @@ function classifyDatabase(db: SqliteDatabase): "empty" | "proven" | "unproven" {
     const userVersion = Number(db.prepare("PRAGMA user_version").get()?.user_version ?? 0);
     const objects = db
       .prepare(
-        `${SELECT_USER_SCHEMA_OBJECTS} AND type IN ('table', 'view', 'trigger') AND name NOT GLOB 'blob_decl_fts_*'`
+        `${SELECT_USER_SCHEMA_OBJECTS} AND type IN ('table', 'view', 'trigger') AND name NOT IN (SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'shadow')`
       )
       .all();
 
