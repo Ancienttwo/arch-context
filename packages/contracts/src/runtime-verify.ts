@@ -20,11 +20,11 @@ import {
   Type
 } from "./schema-kit";
 
-export const RUNTIME_VERIFY_SCHEMA_VERSION = "archcontext.runtime-verify/v1" as const;
+export const RUNTIME_VERIFY_SCHEMA_VERSION = "archcontext.runtime-verify/v2" as const;
 
 export type RuntimeVerifyCheck<T> = { ok: true; data: T } | { ok: false; error: ArchContextError };
 
-export interface RuntimeVerifyV1 {
+export interface RuntimeVerifyV2 {
   schemaVersion: typeof RUNTIME_VERIFY_SCHEMA_VERSION;
   base: string;
   baseSha: string;
@@ -103,7 +103,7 @@ export const RuntimeVerifyBodySchema = StrictObject({
 
 export const RuntimeVerifySchema = SchemaDocument({
   $id: "https://archcontext.dev/schemas/runtime/runtime-verify.schema.json",
-  title: "RuntimeVerifyV1",
+  title: "RuntimeVerifyV2",
   schema: RuntimeVerifyBodySchema,
   $defs: {
     oid: GitOidSchema,

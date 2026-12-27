@@ -132,7 +132,7 @@ test("verify matches the seven standalone CLI checks on one certified snapshot",
       debt: checkPayload(await runCli("debt", ["--json"], root))
     };
     // Compare the standalone payloads byte for byte, including serialization order.
-    expect(JSON.stringify(cli.data)).toBe(JSON.stringify({ schemaVersion: "archcontext.runtime-verify/v1", base, baseSha: base, headSha: head, checks }));
+    expect(JSON.stringify(cli.data)).toBe(JSON.stringify({ schemaVersion: "archcontext.runtime-verify/v2", base, baseSha: base, headSha: head, checks }));
     expect(checks.projection).toMatchObject({ ok: true, data: { generatedOnly: true } });
     expect(checks.flows).toMatchObject({ ok: true, data: { selectors: [{ status: "proven" }] } });
     expect(checks["state-machines"]).toMatchObject({ ok: true, data: { machines: [{ anchors: [{ status: "anchor-unconfirmed" }] }] } });
