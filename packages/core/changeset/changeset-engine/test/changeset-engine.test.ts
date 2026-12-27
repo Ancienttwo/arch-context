@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,12 +10,7 @@ import {
   validateJsonSchema
 } from "@archcontext/contracts";
 import { initializeArchContextModel, planGeneratedProjection, YamlModelStore } from "../../../../local-runtime/storage/model-store-yaml/src/index";
-import {
-  ChangeSetEngine,
-  type ChangeSetDraft,
-  type ChangeSetJournalFile,
-  type ChangeSetJournalPort
-} from "../src/index";
+import { ChangeSetEngine } from "../src/index";
 
 const root = fileURLToPath(new URL("../../../../../", import.meta.url));
 const digest = `sha256:${"a".repeat(64)}`;
@@ -30,11 +25,10 @@ function tempModelRoot(): string {
   return dir;
 }
 
-function yamlChangeSetEngine(journal?: ChangeSetJournalPort): ChangeSetEngine {
+function yamlChangeSetEngine(): ChangeSetEngine {
   return new ChangeSetEngine({
     modelStore: new YamlModelStore(),
-    projection: { planGeneratedProjection },
-    journal
+    projection: { planGeneratedProjection }
   });
 }
 
@@ -61,6 +55,26 @@ describe("@archcontext/core/changeset-engine", () => {
       operations: [{ op: "write_policy", path: "src/app.ts", expectedHash: "missing", body: "" }]
     });
     expect(engine.preview("/tmp/repo", denied).allowed).toBe(false);
+  });
+
+  test("a ChangeSet that replaces one file twice is not reported as an interrupted ChangeSet", async () => {
+    const modelRoot = tempModelRoot();
+    try {
+      const path = ".archcontext/policies/twice.yaml";
+      const body = "schemaVersion: archcontext.policy/v1\nid: policy.twice\n";
+      mkdirSync(join(modelRoot, ".archcontext/policies"), { recursive: true });
+      writeFileSync(join(modelRoot, path), body, "utf8");
+      const engine = yamlChangeSetEngine();
+      const next = `${body}# next\n`;
+      const draft = engine.plan({
+        id: "changeset.twice", base: { headSha: "abc", worktreeDigest: digest, modelDigest: digest }, reason: { taskSessionId: "task.twice" },
+        operations: [{ op: "write_policy", path, expectedHash: digestJson({ body }), body: next }, { op: "write_policy", path, expectedHash: digestJson({ body: next }), body }]
+      });
+      await expect(engine.apply(modelRoot, draft, { approved: true })).rejects.toThrow(`ChangeSet replaces a file more than once: ${path}`);
+      expect(readFileSync(join(modelRoot, path), "utf8")).toBe(body);
+    } finally {
+      rmSync(modelRoot, { recursive: true, force: true });
+    }
   });
 
   test("previews the per-entity preimage that apply enforces for create, update and delete", () => {
@@ -92,11 +106,10 @@ describe("@archcontext/core/changeset-engine", () => {
   describe("render_agent_context write scope", () => {
     const agentContextPath = "packages/core/projection/CLAUDE.md";
 
-    function scopedEngine(journal?: ChangeSetJournalPort): ChangeSetEngine {
+    function scopedEngine(): ChangeSetEngine {
       return new ChangeSetEngine({
         modelStore: new YamlModelStore(),
         projection: { planGeneratedProjection },
-        journal,
         agentContextScope: { derive: () => new Set([agentContextPath]) }
       });
     }
@@ -151,8 +164,7 @@ describe("@archcontext/core/changeset-engine", () => {
     test("apply writes the scoped path and refuses any other operation aimed at it", async () => {
       const modelRoot = tempModelRoot();
       try {
-        const journal = new RecordingChangeSetJournal();
-        const engine = scopedEngine(journal);
+        const engine = scopedEngine();
         const base = { headSha: "abc", worktreeDigest: digest, modelDigest: digest };
         const reason = { taskSessionId: "task.agent-context" };
 
@@ -167,7 +179,6 @@ describe("@archcontext/core/changeset-engine", () => {
           }]
         })));
         expect(readFileSync(join(modelRoot, agentContextPath), "utf8")).toBe("# Agent Context\n");
-        expect(journal.records[0].files[0]).toMatchObject({ path: agentContextPath, operation: "render_agent_context" });
 
         // A delete aimed at the same file is a different operation kind, so the scope does not
         // cover it: the file survives.
@@ -192,8 +203,7 @@ describe("@archcontext/core/changeset-engine", () => {
   test("applies approved changes and rebuilds generated projection", async () => {
     const modelRoot = tempModelRoot();
     try {
-      const journal = new RecordingChangeSetJournal();
-      const engine = yamlChangeSetEngine(journal);
+      const engine = yamlChangeSetEngine();
       const draft = engine.approve(
         engine.plan({
           id: "changeset.apply",
@@ -220,28 +230,15 @@ describe("@archcontext/core/changeset-engine", () => {
       expect(readFileSync(join(modelRoot, ".archcontext/policies/compatibility.yaml"), "utf8")).toContain("policy.compatibility");
       expect(readFileSync(join(modelRoot, ".archcontext/waivers/cycle-waiver.json"), "utf8")).toContain("archcontext.practice-waiver/v1");
       expect(readFileSync(join(modelRoot, ".archcontext/generated/ARCHITECTURE.md"), "utf8")).toContain("Generated by ArchContext");
-      expect(journal.records[0]).toMatchObject({ status: "committed" });
-      expect(journal.records[0].files[0]).toMatchObject({
-        path: ".archcontext/policies/compatibility.yaml",
-        existed: false,
-        operation: "write_policy"
-      });
-      expect(journal.records[0].files[1]).toMatchObject({
-        path: ".archcontext/waivers/cycle-waiver.json",
-        existed: false,
-        operation: "write_waiver"
-      });
-      expect(journal.records[0].files[0].tempPath).toContain(".archctx-tmp-");
     } finally {
       rmSync(modelRoot, { recursive: true, force: true });
     }
   });
 
-  test("applies multi-file render_projection operations through ChangeSet journal", async () => {
+  test("applies multi-file render_projection operations", async () => {
     const modelRoot = tempModelRoot();
     try {
-      const journal = new RecordingChangeSetJournal();
-      const engine = yamlChangeSetEngine(journal);
+      const engine = yamlChangeSetEngine();
       const draft = engine.approve(
         engine.plan({
           id: "changeset.docs-projection",
@@ -275,11 +272,6 @@ describe("@archcontext/core/changeset-engine", () => {
       await expect(engine.apply(modelRoot, draft)).resolves.toMatchObject({ status: "applied" });
       expect(readFileSync(join(modelRoot, "docs/architecture/index.md"), "utf8")).toContain("Architecture");
       expect(readFileSync(join(modelRoot, "docs/architecture/diagrams/architecture.mmd"), "utf8")).toContain("flowchart");
-      expect(journal.records[0].files.map((file) => file.path)).toEqual([
-        "docs/architecture/index.md",
-        "docs/architecture/diagrams/architecture.mmd"
-      ]);
-      expect(journal.records[0].files.every((file) => file.operation === "render_projection")).toBe(true);
     } finally {
       rmSync(modelRoot, { recursive: true, force: true });
     }
@@ -292,8 +284,7 @@ describe("@archcontext/core/changeset-engine", () => {
       const orphanBody = "<!-- BEGIN ARCHCONTEXT:generated target=\"projection_target.entity.orphan\" -->\n# Orphan\n<!-- END ARCHCONTEXT:generated target=\"projection_target.entity.orphan\" -->\n";
       mkdirSync(join(modelRoot, "docs/architecture/modules"), { recursive: true });
       writeFileSync(join(modelRoot, orphanPath), orphanBody, "utf8");
-      const journal = new RecordingChangeSetJournal();
-      const engine = yamlChangeSetEngine(journal);
+      const engine = yamlChangeSetEngine();
       const plan = (id: string, op: "render_projection" | "render_agent_context", expectedHash: string) => engine.approve(engine.plan({
         id,
         base: { headSha: "abc", worktreeDigest: digest, modelDigest: digest },
@@ -320,11 +311,7 @@ describe("@archcontext/core/changeset-engine", () => {
       await expect(engine.apply(modelRoot, plan("changeset.orphan", "render_projection", digestJson({ body: orphanBody }))))
         .resolves.toMatchObject({ status: "applied" });
       expect(existsSync(join(modelRoot, orphanPath))).toBe(false);
-      const committed = journal.records.find((record) => record.status === "committed")!;
-      expect(committed.files.map((file) => [file.path, file.operation, file.bodyHash])).toEqual([
-        ["docs/architecture/index.md", "render_projection", digestJson({ body: "# Architecture\n" })],
-        [orphanPath, "delete_entity", "missing"]
-      ]);
+      expect(readFileSync(join(modelRoot, "docs/architecture/index.md"), "utf8")).toBe("# Architecture\n");
     } finally {
       rmSync(modelRoot, { recursive: true, force: true });
     }
@@ -337,8 +324,7 @@ describe("@archcontext/core/changeset-engine", () => {
       const carriedBody = "# Carried\r\nkept as rendered\r\n";
       mkdirSync(join(modelRoot, "docs/architecture/modules"), { recursive: true });
       writeFileSync(join(modelRoot, carriedPath), carriedBody, "utf8");
-      const journal = new RecordingChangeSetJournal();
-      const engine = yamlChangeSetEngine(journal);
+      const engine = yamlChangeSetEngine();
       const carriedHash = digestJson({ body: carriedBody });
       const plan = (id: string, op: "render_projection" | "render_agent_context", guardPath = carriedPath, expectedHash = carriedHash) => engine.approve(engine.plan({
         id,
@@ -370,11 +356,12 @@ describe("@archcontext/core/changeset-engine", () => {
       expect(existsSync(join(modelRoot, "docs/architecture/index.md"))).toBe(false);
       writeFileSync(join(modelRoot, carriedPath), carriedBody, "utf8");
 
+      // A write renames a new file into place, so an unchanged inode proves that none happened.
+      const carriedInode = statSync(join(modelRoot, carriedPath), { bigint: true }).ino;
       await expect(engine.apply(modelRoot, plan("changeset.carried", "render_projection"))).resolves.toMatchObject({ status: "applied" });
+      expect(statSync(join(modelRoot, carriedPath), { bigint: true }).ino).toBe(carriedInode);
       expect(readFileSync(join(modelRoot, carriedPath), "utf8")).toBe(carriedBody);
       expect(readFileSync(join(modelRoot, "docs/architecture/index.md"), "utf8")).toBe("# Architecture\n");
-      const committed = journal.records.find((record) => record.status === "committed")!;
-      expect(committed.files.map((file) => file.path)).toEqual(["docs/architecture/index.md"]);
     } finally {
       rmSync(modelRoot, { recursive: true, force: true });
     }
@@ -391,8 +378,7 @@ describe("@archcontext/core/changeset-engine", () => {
       if (state === "missing") rmSync(generatedPath);
       else writeFileSync(generatedPath, "<!-- Generated by ArchContext -->\nexisting generated state\n");
       writeFileSync(unrelatedPath, "<!-- Generated by ArchContext -->\nunrelated generated artifact\n");
-      const journal = new RecordingChangeSetJournal();
-      const engine = yamlChangeSetEngine(journal);
+      const engine = yamlChangeSetEngine();
       const draft = engine.approve(engine.plan({
         id: "changeset.explicit-projection",
         base: { headSha: "abc", worktreeDigest: digest, modelDigest: digest },
@@ -404,7 +390,6 @@ describe("@archcontext/core/changeset-engine", () => {
       }));
       await engine.apply(modelRoot, draft);
       expect(readFileSync(join(modelRoot, "docs/architecture/index.md"), "utf8")).toBe("# Architecture\n");
-      expect(journal.records[0].files.map(file => file.path)).toEqual(["docs/architecture/index.md"]);
       expect(readFileSync(unrelatedPath, "utf8")).toBe("<!-- Generated by ArchContext -->\nunrelated generated artifact\n");
       if (state === "missing") expect(existsSync(generatedPath)).toBe(false);
       else expect(readFileSync(generatedPath, "utf8")).toBe("<!-- Generated by ArchContext -->\nexisting generated state\n");
@@ -436,7 +421,7 @@ describe("@archcontext/core/changeset-engine", () => {
     }
   });
 
-  test("generated projection replacement is journaled and rolls back on interruption", async () => {
+  test("generated projection replacement rolls back on interruption", async () => {
     const modelRoot = tempModelRoot();
     const generatedPath = join(modelRoot, ".archcontext/generated/ARCHITECTURE.md");
     const staleGeneratedPath = join(modelRoot, ".archcontext/generated/obsolete.json");
@@ -444,8 +429,7 @@ describe("@archcontext/core/changeset-engine", () => {
       const original = `${readFileSync(generatedPath, "utf8")}Manual drift\n`;
       writeFileSync(generatedPath, original, "utf8");
       writeFileSync(staleGeneratedPath, "{}\n", "utf8");
-      const journal = new RecordingChangeSetJournal();
-      const engine = yamlChangeSetEngine(journal);
+      const engine = yamlChangeSetEngine();
       const draft = engine.approve(engine.plan({
         id: "changeset.generated-projection-rollback",
         base: { headSha: "abc", worktreeDigest: digest, modelDigest: digest },
@@ -460,24 +444,15 @@ describe("@archcontext/core/changeset-engine", () => {
 
       await expect(engine.apply(modelRoot, draft, { faultAfterOperations: 2 })).rejects.toThrow("fault-injection");
       expect(readFileSync(generatedPath, "utf8")).toBe(original);
-      expect(journal.records[0].files).toContainEqual(expect.objectContaining({
-        path: ".archcontext/generated/ARCHITECTURE.md",
-        operation: "render_projection"
-      }));
-      expect(journal.records[0].status).toBe("aborted");
       expect(existsSync(staleGeneratedPath)).toBe(true);
 
-      const retryJournal = new RecordingChangeSetJournal();
-      const retryEngine = yamlChangeSetEngine(retryJournal);
+      const retryEngine = yamlChangeSetEngine();
       await retryEngine.apply(modelRoot, retryEngine.approve(retryEngine.plan({
         ...draft,
         id: "changeset.generated-projection-retry"
       })));
       expect(existsSync(staleGeneratedPath)).toBe(false);
-      expect(retryJournal.records[0].files).toContainEqual(expect.objectContaining({
-        path: ".archcontext/generated/obsolete.json",
-        operation: "delete_entity"
-      }));
+      expect(readFileSync(generatedPath, "utf8")).not.toContain("Manual drift");
     } finally {
       rmSync(modelRoot, { recursive: true, force: true });
     }
@@ -487,8 +462,7 @@ describe("@archcontext/core/changeset-engine", () => {
     const modelRoot = tempModelRoot();
     try {
       const original = readFileSync(join(modelRoot, ".archcontext/policies/review.yaml"), "utf8");
-      const journal = new RecordingChangeSetJournal();
-      const engine = yamlChangeSetEngine(journal);
+      const engine = yamlChangeSetEngine();
       const draft = engine.approve(
         engine.plan({
           id: "changeset.rollback",
@@ -507,7 +481,6 @@ describe("@archcontext/core/changeset-engine", () => {
 
       await expect(engine.apply(modelRoot, draft, { faultAfterOperations: 1 })).rejects.toThrow("fault-injection");
       expect(readFileSync(join(modelRoot, ".archcontext/policies/review.yaml"), "utf8")).toBe(original);
-      expect(journal.records[0]).toMatchObject({ status: "aborted", reason: "fault-injection" });
     } finally {
       rmSync(modelRoot, { recursive: true, force: true });
     }
@@ -518,8 +491,7 @@ describe("@archcontext/core/changeset-engine", () => {
     try {
       const path = ".archcontext/policies/review.yaml";
       const original = readFileSync(join(modelRoot, path), "utf8");
-      const journal = new RecordingChangeSetJournal();
-      const engine = yamlChangeSetEngine(journal);
+      const engine = yamlChangeSetEngine();
       const draft = engine.approve(
         engine.plan({
           id: "changeset.invalid-postcondition",
@@ -538,7 +510,6 @@ describe("@archcontext/core/changeset-engine", () => {
       await expect(applied).rejects.toThrow("ChangeSet model validation failed after apply");
       await expect(applied).rejects.toMatchObject({ failure: { code: "AC_SCHEMA_INVALID", reasonCode: "native-context-model-invalid", action: "repair-native-input", retryable: false, details: { path } } });
       expect(readFileSync(join(modelRoot, path), "utf8")).toBe(original);
-      expect(journal.records[0]).toMatchObject({ status: "aborted" });
     } finally {
       rmSync(modelRoot, { recursive: true, force: true });
     }
@@ -551,8 +522,7 @@ describe("@archcontext/core/changeset-engine", () => {
     const invalid = original.replace(/^summary:.*\n/m, "");
     writeFileSync(join(modelRoot, path), invalid, "utf8");
     try {
-      const journal = new RecordingChangeSetJournal();
-      const engine = yamlChangeSetEngine(journal);
+      const engine = yamlChangeSetEngine();
       const draft = (id: string, target: string, body: string) => engine.approve(engine.plan({
         id,
         base: { headSha: "abc", worktreeDigest: digest, modelDigest: digest },
@@ -562,11 +532,9 @@ describe("@archcontext/core/changeset-engine", () => {
       const policy = ".archcontext/policies/review.yaml";
       await expect(engine.apply(modelRoot, draft("changeset.unrelated", policy, readFileSync(join(modelRoot, policy), "utf8"))))
         .rejects.toThrow("ChangeSet model validation failed before apply");
-      expect(journal.records).toHaveLength(0);
       await expect(engine.apply(modelRoot, draft("changeset.incomplete-repair", path, invalid)))
         .rejects.toThrow("ChangeSet model validation failed after apply");
       expect(readFileSync(join(modelRoot, path), "utf8")).toBe(invalid);
-      expect(journal.records[0]).toMatchObject({ status: "aborted" });
       await expect(engine.apply(modelRoot, draft("changeset.repair-node", path, original)))
         .resolves.toMatchObject({ status: "applied" });
       expect(readFileSync(join(modelRoot, path), "utf8")).toBe(original);
@@ -594,38 +562,3 @@ describe("@archcontext/core/changeset-engine", () => {
   });
 });
 
-class RecordingChangeSetJournal implements ChangeSetJournalPort {
-  readonly records: { id: string; root: string; draft: ChangeSetDraft; files: ChangeSetJournalFile[]; status: "pending" | "committed" | "aborted"; reason?: string }[] = [];
-
-  async beginChangeSet(root: string, draft: ChangeSetDraft): Promise<string> {
-    const id = `journal_${this.records.length + 1}`;
-    this.records.push({ id, root, draft, files: [], status: "pending" });
-    return id;
-  }
-
-  async recordChangeSetFile(journalId: string, file: ChangeSetJournalFile): Promise<void> {
-    this.record(journalId).files.push(file);
-  }
-
-  async commitChangeSet(journalId: string): Promise<void> {
-    this.record(journalId).status = "committed";
-  }
-
-  async completeChangeSetCleanup(): Promise<void> {}
-
-  async abortChangeSet(journalId: string, reason: string): Promise<void> {
-    const record = this.record(journalId);
-    record.status = "aborted";
-    record.reason = reason;
-  }
-
-  recoverPendingChangeSets(): number {
-    return this.records.filter((record) => record.status === "pending").length;
-  }
-
-  private record(journalId: string) {
-    const record = this.records.find((candidate) => candidate.id === journalId);
-    if (!record) throw new Error(`Journal not found: ${journalId}`);
-    return record;
-  }
-}

@@ -261,7 +261,7 @@ table.matrix { border-collapse: separate; border-spacing: 4px; font-size: 13px; 
       local IPC — admission · per-repository pool<br>
       projection-service — render entrypoints<br>
       explorer-server — HTTP · SSE · token revocation<br>
-      SQLite local store — journals · ledger events<br>
+      SQLite local store — ledger events · caches<br>
       state-machine-check — rules · anchors · stateless<br>
       repository daemon — per-workspace operations
     </p>
@@ -368,12 +368,11 @@ table.matrix { border-collapse: separate; border-spacing: 4px; font-size: 13px; 
   <div class="dark" style="left:848px;top:520px;width:768px;height:260px">
     <h3>SQLite local store · runtime state</h3>
     <p class="tree">schema migrations
-ChangeSet journals + recovery
 architecture ledger events
 evidence bindings · recommendation runs
 projection receipts · freshness</p>
   </div>
-  <div class="foot" style="left:64px;top:820px">Git tracks the declarative model in .archcontext/. The local runtime owns transactional writes, journals and evidence.</div>
+  <div class="foot" style="left:64px;top:820px">Git tracks the declarative model in .archcontext/. The local runtime owns ChangeSet writes and evidence.</div>
 </div>
 </section>
 

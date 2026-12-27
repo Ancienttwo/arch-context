@@ -499,7 +499,7 @@ describe("refactor decision write boundary", () => {
       expect(ignoredOnly.ok, JSON.stringify(ignoredOnly)).toBe(true);
       const listed = await daemon.recommendations(root, { command: "list", status: "deferred" });
       expect((listed.data as { recommendations: unknown[] }).recommendations).toHaveLength(1);
-      // The ChangeSet engine's own backup and temp names of an open journal are not decisions.
+      // The ChangeSet engine's own backup and temp names are not decisions.
       const [decided] = readdirSync(join(root, DECISIONS)).filter((name) => name.endsWith(".json"));
       writeFileSync(join(root, DECISIONS, `${decided}.archctx-backup`), "{}\n");
       writeFileSync(join(root, DECISIONS, `${decided}.archctx-tmp-123-1`), "{}\n");

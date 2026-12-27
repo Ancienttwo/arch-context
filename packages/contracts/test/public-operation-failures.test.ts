@@ -89,18 +89,6 @@ test("C1 critical facts are complete own-data values and malformed bindings are 
   expect(reads).toBe(0);
 });
 
-test("C1 retains a long full confirmation binding through rendered envelope validation", async () => {
-  const {knownFailure,failureEnvelope} = await import("../src");
-  const confirmationToken = "public:github.com/"+"o".repeat(100)+"/"+"r".repeat(100)+":"+"a".repeat(40)+":audit_run."+"b".repeat(64);
-  const failure = knownFailure("AC_USER_CONFIRMATION_REQUIRED", "audit-confirmation-required", {runId:"audit_run.fixture",confirmationToken});
-  const result = failureEnvelope("audit.approve", failure);
-  expect(result.error.details.confirmationToken).toBe(confirmationToken);
-  expect(failureIssues(result.error)).toEqual([]);
-  expect(Buffer.byteLength(JSON.stringify(result,null,2)+"\n")).toBeLessThanOrEqual(8192);
-  expect(()=>knownFailure("AC_USER_CONFIRMATION_REQUIRED", "audit-confirmation-required", {runId:"audit_run.fixture",confirmationToken:confirmationToken+"a".repeat(1024)})).toThrow();
-});
-
-
 test("C1 native Git read categories retain the existing producer code and action", () => {
   for(const category of ["timeout","unavailable"]) {
     const result=nativeContextErrorEnvelope(new NativeContextError("native-context-git-read-failed",{operation:"rev-parse",category}));

@@ -3,7 +3,9 @@ import { dirname, resolve } from "node:path";
 import { FailureError, digestJson, type Json } from "@archcontext/contracts";
 import { evaluateChangeSetPaths } from "@archcontext/core/policy-engine";
 import {
+  CHANGESET_BACKUP_SUFFIX,
   assertExpectedHash,
+  assertNoInterruptedChangeSet,
   assertPathHasNoSymlinkSegments,
   assertSafeTarget,
   atomicWriteFile,
@@ -43,8 +45,6 @@ import type {
   ChangeSetBase,
   ChangeSetDraft,
   ChangeSetEngineDeps,
-  ChangeSetJournalFile,
-  ChangeSetJournalPort,
   ChangeSetProjectionDelete,
   ChangeSetProjectionFile,
   ChangeSetProjectionGuard,
@@ -57,6 +57,8 @@ export { MANIFEST_UPDATE_PATH, MANIFEST_UPDATE_OPERATION_SCHEMA, type ManifestUp
 export { ADR_REFERENCE_OPERATION_SCHEMA, assertAdrReferenceOperation, type AdrReferenceReplacement } from "./adr-reference-update";
 export {
   PLAN_OPERATIONS_SCHEMA,
+  CHANGESET_BACKUP_SUFFIX,
+  assertNoInterruptedChangeSet,
   assertPathHasNoSymlinkSegments,
   changeSetBaseModelBlockingErrors,
   isRefactorDecisionOnly,
@@ -71,8 +73,6 @@ export type {
   ChangeSetBase,
   ChangeSetDraft,
   ChangeSetEngineDeps,
-  ChangeSetJournalFile,
-  ChangeSetJournalPort,
   ChangeSetProjectionDelete,
   ChangeSetProjectionFile,
   ChangeSetProjectionGuard,
@@ -199,17 +199,15 @@ export class ChangeSetEngine {
     } : undefined;
     checkProjectionCompatibility?.();
     const backups: { path: string; backupPath: string; tempPath?: string; existed: boolean; manifestBodyHash?: string }[] = [];
-    const journalId = await deps.journal?.beginChangeSet(root, draft);
-    let journalCommitted = false;
     let applied = 0;
     const deferredManifests: Array<{ path: string; expectedHash: string; body: string; operation: ChangeOperationKind }> = [];
-    const writeOrDeferManifest = async (path: string, expectedHash: string, body: string, operation: ChangeOperationKind): Promise<boolean> => {
+    const writeOrDeferManifest = (path: string, expectedHash: string, body: string, operation: ChangeOperationKind): boolean => {
       if (isProjectionManifestDestination(root, path)) {
         if (operation === "delete_entity" || deferredManifests.length > 0) throw new FailureError("AC_PRECONDITION_FAILED", "projection-manifest-incompatible");
         deferredManifests.push({ path, expectedHash, body, operation });
         return false;
       }
-      await this.applyFileOperation(root, path, expectedHash, body, operation, backups, journalId, applied + 1, agentContextPaths, checkProjectionCompatibility);
+      this.applyFileOperation(root, path, expectedHash, body, operation, backups, applied + 1, agentContextPaths, checkProjectionCompatibility);
       return true;
     };
     try {
@@ -220,11 +218,11 @@ export class ChangeSetEngine {
               // A guard writes nothing; it is verified once, immediately before the commit.
               if ("guard" in file) continue;
               if ("delete" in file) assertProjectionDeleteAllowed(operation.op, file);
-              if (await writeOrDeferManifest(file.path, file.expectedHash, "delete" in file ? "" : file.body, "delete" in file ? "delete_entity" : operation.op)) applied += 1;
+              if (writeOrDeferManifest(file.path, file.expectedHash, "delete" in file ? "" : file.body, "delete" in file ? "delete_entity" : operation.op)) applied += 1;
               if (options.faultAfterOperations && applied >= options.faultAfterOperations) throw new Error("fault-injection");
             }
           } else {
-            // The daemon-owned generated projection is planned and journaled once below.
+            // The daemon-owned generated projection is planned and written once below.
           }
           if (options.faultAfterOperations && applied >= options.faultAfterOperations) throw new Error("fault-injection");
           continue;
@@ -234,7 +232,7 @@ export class ChangeSetEngine {
           : operation.op === "update_adr_references" ? buildAdrReferenceBody(root, operation)
           : operation.op === "write_refactor_decision" ? refactorDecisionBody(root, operation)
           : operation.body ?? "";
-        if (await writeOrDeferManifest(operation.path, operation.expectedHash, body, operation.op)) applied += 1;
+        if (writeOrDeferManifest(operation.path, operation.expectedHash, body, operation.op)) applied += 1;
         if (options.faultAfterOperations && applied >= options.faultAfterOperations) throw new Error("fault-injection");
       }
       // Explicit projection-only drafts own their complete write set. Rebuilding
@@ -244,7 +242,7 @@ export class ChangeSetEngine {
       // generated projection can change, so none is planned (ADR-0046).
       if (!explicitProjectionOnly && manifestBody === undefined && !isRefactorDecisionOnly(draft.operations)) {
         for (const projection of deps.projection.planGeneratedProjection(root)) {
-          if (await writeOrDeferManifest(
+          if (writeOrDeferManifest(
             projection.path,
             projection.expectedHash,
             projection.body,
@@ -253,38 +251,30 @@ export class ChangeSetEngine {
           if (options.faultAfterOperations && applied >= options.faultAfterOperations) throw new Error("fault-injection");
         }
       }
-      // Keep the live manifest outside rollback backups while any later file/journal guard can
+      // Keep the live manifest outside rollback backups while any later file guard can
       // refuse a newly raised floor. Supplied operations and implicit rebuilds share this queue.
       for (const manifest of deferredManifests) {
         checkProjectionCompatibility?.();
-        await this.applyFileOperation(root, manifest.path, manifest.expectedHash, manifest.body, manifest.operation, backups, journalId, applied + 1, agentContextPaths, checkProjectionCompatibility);
+        this.applyFileOperation(root, manifest.path, manifest.expectedHash, manifest.body, manifest.operation, backups, applied + 1, agentContextPaths, checkProjectionCompatibility);
         applied += 1;
         if (options.faultAfterOperations && applied >= options.faultAfterOperations) throw new Error("fault-injection");
       }
       await this.validateModel(root, draft, deps, "after");
       for (const guard of guards) assertProjectionGuardHolds(root, guard);
-      const commit = await options.afterModelValidatedBeforeCommit?.({ root, draft, journalId });
-      if (commit?.journalCommitted) journalCommitted = true;
-      if (journalId && !journalCommitted) {
-        await deps.journal?.commitChangeSet(journalId);
-        journalCommitted = true;
-      }
+      await options.afterModelValidatedBeforeCommit?.({ root, draft });
       try {
         cleanupBackups(backups);
-        if (journalId) await deps.journal?.completeChangeSetCleanup(journalId);
       } catch {
-        // A committed journal lets startup recovery remove stale temp/backup files without rolling back applied content.
+        // The content is applied, so this is not a rollback. A backup left here stops the next write
+        // with `changeset-interrupted` until an operator removes it.
       }
       const appliedDraft = { ...draft, status: "applied" as const };
       this.states.set(draft.id, appliedDraft);
       return appliedDraft;
     } catch (error) {
-      if (!journalCommitted) {
-        if (!rollback(backups)) {
-          // Keep the pending journal and original backup for an operator; do not claim a rollback.
-          throw new FailureError("AC_PRECONDITION_FAILED", "changeset-rollback-conflict", { ...(journalId ? { journalId } : {}), changeSetId: draft.id, manualRecoveryRequired: true });
-        }
-        if (journalId) await deps.journal?.abortChangeSet(journalId, error instanceof Error ? error.message : String(error));
+      if (!rollback(backups)) {
+        // Keep the original backup for an operator; do not claim a rollback.
+        throw new FailureError("AC_PRECONDITION_FAILED", "changeset-rollback-conflict", { changeSetId: draft.id, manualRecoveryRequired: true });
       }
       const rolledBack = { ...draft, status: "rolled-back" as const };
       this.states.set(draft.id, rolledBack);
@@ -302,55 +292,35 @@ export class ChangeSetEngine {
     return this.deps;
   }
 
-  private async applyFileOperation(
+  private applyFileOperation(
     root: string,
     path: string,
     expectedHash: string,
     body: string,
     operation: ChangeOperationKind,
     backups: { path: string; backupPath: string; tempPath?: string; existed: boolean; manifestBodyHash?: string }[],
-    journalId: string | undefined,
     sequence: number,
     agentContextPaths: ReadonlySet<string> = EMPTY_PATH_SET,
     checkProjectionCompatibility?: () => void
-  ): Promise<void> {
+  ): void {
     assertSafeTarget(root, path, pathScope(operation, agentContextPaths));
-    const deps = this.requireDeps();
-    if (operation === "render_agent_context") validateRootContractFileWrite(root, { path, expectedHash, body }, this.deps?.agentContextScope);
+    const rootContract = operation === "render_agent_context" && (path === "AGENTS.md" || path === "CLAUDE.md");
+    if (rootContract) {
+      // An earlier operation of this ChangeSet can change which contracts the model designates.
+      assertSafeTarget(root, path, pathScope(operation, this.deps?.agentContextScope?.derive(root) ?? EMPTY_PATH_SET));
+      validateRootContractFileWrite(root, { path, expectedHash, body }, this.deps?.agentContextScope);
+    }
+    // After the contract validation, which runs caller code.
+    if (rootContract || operation === "write_refactor_decision" || operation === "update_adr_references") assertPathHasNoSymlinkSegments(root, path);
     const absolute = resolve(root, path);
     const existed = existsSync(absolute);
-    const backupPath = `${absolute}.archctx-backup`;
+    const backupPath = `${absolute}${CHANGESET_BACKUP_SUFFIX}`;
     const tempPath = operation === "delete_entity" ? undefined : `${absolute}.archctx-tmp-${process.pid}-${sequence}`;
-    if (existsSync(backupPath)) throw new Error(`Backup path already exists: ${path}`);
+    if (backups.some((written) => written.backupPath === backupPath && written.existed)) throw new Error(`ChangeSet replaces a file more than once: ${path}`);
+    if (existsSync(backupPath)) assertNoInterruptedChangeSet([`${path}${CHANGESET_BACKUP_SUFFIX}`]);
     if (existed) assertExpectedHash(absolute, expectedHash);
     else if (expectedHash !== "missing") throw preimageFailure(`Expected missing file hash for new path: ${path}`);
     const backup = { path: absolute, backupPath, tempPath, existed, ...(isProjectionManifestDestination(root, path) ? { manifestBodyHash: operation === "delete_entity" ? "missing" : digestJson({ body }) } : {}) };
-    if (journalId) {
-      await deps.journal?.recordChangeSetFile(journalId, {
-        path,
-        tempPath,
-        backupPath,
-        existed,
-        operation,
-        bodyHash: operation === "delete_entity" ? "missing" : digestJson({ body })
-      });
-    }
-    // Recheck after the asynchronous journal append, immediately before touching files.
-    if (operation === "write_refactor_decision") {
-      assertPathHasNoSymlinkSegments(root, path);
-      if (existsSync(absolute)) assertExpectedHash(absolute, expectedHash);
-      else if (expectedHash !== "missing") throw preimageFailure(`Expected missing file hash for new path: ${path}`);
-    }
-    if (operation === "update_adr_references" || (operation === "render_agent_context" && (path === "AGENTS.md" || path === "CLAUDE.md"))) {
-      assertPathHasNoSymlinkSegments(root, path);
-      assertExpectedHash(absolute, expectedHash);
-      if (operation === "render_agent_context") {
-        const currentPaths = deps.agentContextScope?.derive(root) ?? EMPTY_PATH_SET;
-        assertSafeTarget(root, path, pathScope(operation, currentPaths));
-        validateRootContractFileWrite(root, { path, expectedHash, body }, this.deps?.agentContextScope);
-      }
-    }
-    // No await remains between the live compatibility check and this file mutation.
     checkProjectionCompatibility?.();
     if (checkProjectionCompatibility && isProjectionManifestDestination(root, path)) {
       assertProjectionWriteCompatibility(root, operation === "delete_entity" ? { path, expectedHash, delete: true } : { path, body, expectedHash });

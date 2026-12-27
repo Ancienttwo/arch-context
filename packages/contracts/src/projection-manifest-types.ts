@@ -73,9 +73,7 @@ export interface ArchitectureSemanticStateV1 {
 
 /**
  * The inputs besides the model that the flow proofs of one projection were compiled from, per
- * capability. Committed acceptance compares the manifest's value with a fresh measurement: a
- * capability whose proof moved while its semantic fingerprint held is explained by the journaled
- * model only when its selector-evidence digest and the renderer are unchanged (ADR-0056 §5).
+ * capability (ADR-0056 §5).
  */
 export interface ArchitectureProjectionProofEvidenceV2 {
   rendererVersion: string;

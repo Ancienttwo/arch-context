@@ -4,41 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { toEnvelope, digestJson } from "@archcontext/contracts";
 import { initializeArchContextModel, YamlModelStore } from "../../../../local-runtime/storage/model-store-yaml/src/index";
-import { ChangeSetEngine, type ChangeOperation, type ChangeSetJournalFile, type ChangeSetJournalPort } from "../src/index";
-
-class RecordingJournal implements ChangeSetJournalPort {
-  committed: Array<{ path: string; operation: "delete" | "write"; hash: string }[]> = [];
-  pending = new Set<string>();
-  private draftFiles = new Map<string, ChangeSetJournalFile[]>();
-  private nextId = 0;
-
-  async beginChangeSet(): Promise<string> {
-    const id = `journal.${++this.nextId}`;
-    this.pending.add(id);
-    this.draftFiles.set(id, []);
-    return id;
-  }
-
-  async recordChangeSetFile(journalId: string, file: ChangeSetJournalFile): Promise<void> {
-    this.draftFiles.get(journalId)?.push(file);
-  }
-
-  async commitChangeSet(journalId: string): Promise<void> {
-    this.pending.delete(journalId);
-    const files = this.draftFiles.get(journalId);
-    if (!files) return;
-    this.committed.push(files.map((file) => ({ path: file.path, operation: "write", hash: file.bodyHash })));
-  }
-
-  async completeChangeSetCleanup(): Promise<void> {}
-
-  async abortChangeSet(journalId: string): Promise<void> {
-    this.pending.delete(journalId);
-    this.draftFiles.delete(journalId);
-  }
-
-  recoverPendingChangeSets(): number { return 0; }
-}
+import { ChangeSetEngine, type ChangeOperation } from "../src/index";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -50,8 +16,7 @@ async function fixture() {
   mkdirSync(join(root, "docs/adr"), { recursive: true });
   const before = `---\nschemaVersion: archcontext.adr/v1\nid: adr.0099.reference-test\ntitle: References\nstatus: accepted\nappliesTo: # keep this comment\n  - '${oldId}' # keep inline\n---\n\n# Human prose\nDo not replace ${oldId} here.  \n\n`;
   writeFileSync(join(root, adrPath), before);
-  const journal = new RecordingJournal();
-  const engine = new ChangeSetEngine({ modelStore: new YamlModelStore(), journal, projection: { planGeneratedProjection: () => [] } });
+  const engine = new ChangeSetEngine({ modelStore: new YamlModelStore(), projection: { planGeneratedProjection: () => [] } });
   const operation = { op: "update_adr_references", path: adrPath, expectedHash: digestJson({ body: before }), references: [{ from: oldId, to: newId }] } as unknown as ChangeOperation;
   const nodePath = `.archcontext/model/nodes/${oldId}.yaml`;
   const node = readFileSync(join(root, nodePath), "utf8");
@@ -61,27 +26,24 @@ async function fixture() {
     { op: "delete_entity", path: nodePath, expectedHash: digestJson({ body: node }) }
   ];
   const plan = (ops = operations) => engine.plan({ id: "changeset.adr", base: { headSha: "test", worktreeDigest: digestJson({}), modelDigest: digestJson({}) }, reason: { taskSessionId: "task.adr" }, operations: ops });
-  return { root, before, journal, engine, operation, plan, nodePath, node };
+  return { root, before, engine, operation, plan, nodePath, node };
 }
 
 test("ADR reference migration commits with its model rename and preserves every unrelated byte", async () => {
-  const { root, before, journal, engine, plan, nodePath } = await fixture();
+  const { root, before, engine, plan, nodePath } = await fixture();
   expect(engine.preview(root, plan()).allowed).toBe(true);
   await engine.apply(root, plan(), { approved: true });
   const after = before.replace(`'${oldId}'`, `'${newId}'`);
   expect(readFileSync(join(root, adrPath), "utf8")).toBe(after);
   expect(existsSync(join(root, nodePath))).toBe(false);
-  expect(journal.committed[0]).toContainEqual({ path: adrPath, operation: "write", hash: digestJson({ body: after }) });
 });
 
-test("failure after ADR write restores model and ADR preimages without a committed claim", async () => {
-  const { root, before, journal, engine, plan, nodePath, node } = await fixture();
+test("failure after ADR write restores model and ADR preimages", async () => {
+  const { root, before, engine, plan, nodePath, node } = await fixture();
   await expect(engine.apply(root, plan(), { approved: true, faultAfterOperations: 2 })).rejects.toThrow("fault-injection");
   expect(readFileSync(join(root, adrPath), "utf8")).toBe(before);
   expect(readFileSync(join(root, nodePath), "utf8")).toBe(node);
   expect(existsSync(join(root, `.archcontext/model/nodes/${newId}.yaml`))).toBe(false);
-  expect(journal.committed).toEqual([]);
-  expect(journal.pending.size).toBe(0);
 });
 
 const invalid: Record<string, unknown>[] = [
@@ -94,12 +56,11 @@ const invalid: Record<string, unknown>[] = [
   { references: [{ from: oldId, to: newId }, { from: oldId, to: "capability.other" }] }
 ];
 for (const patch of invalid) test(`ADR operation rejects ${JSON.stringify(patch)}`, async () => {
-  const { root, before, journal, engine, operation, plan } = await fixture();
+  const { root, before, engine, operation, plan } = await fixture();
   const draft = plan([{ ...operation, ...patch } as ChangeOperation]);
   expect(engine.preview(root, draft).allowed).toBe(false);
   await expect(engine.apply(root, draft, { approved: true })).rejects.toThrow();
   expect(readFileSync(join(root, adrPath), "utf8")).toBe(before);
-  expect(journal.committed).toEqual([]);
 });
 
 test("ADR unknown target fails model validation and generic operations cannot write ADRs", async () => {
@@ -160,7 +121,7 @@ test("ADR symlink target and parent are refused without changing their content",
 });
 
 test("ADR stale preview retains its diagnostic while apply carries typed preimage metadata", async () => {
-  const { root, before, journal, engine, operation, plan } = await fixture();
+  const { root, before, engine, operation, plan } = await fixture();
   const draft = plan([{ ...operation, expectedHash: `sha256:${"0".repeat(64)}` }]);
   expect(engine.preview(root, draft).findings).toContain(`Expected hash mismatch: ${join(root, adrPath)}`);
   const error = await engine.apply(root, draft, { approved: true }).catch(error => error);
@@ -169,5 +130,4 @@ test("ADR stale preview retains its diagnostic while apply carries typed preimag
   expect(publicFailure.error.message).toBe("Projection preimage changed before apply.");
   expect(JSON.stringify(publicFailure)).not.toContain(root);
   expect(readFileSync(join(root, adrPath), "utf8")).toBe(before);
-  expect(journal.committed).toEqual([]);
 });

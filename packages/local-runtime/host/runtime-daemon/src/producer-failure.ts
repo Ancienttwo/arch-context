@@ -15,7 +15,7 @@ export function selectedProducerFailure(error: unknown, stage: FailureStage): Fa
   try {
     if (error instanceof FailureError) {
       const failure = toEnvelope("failure", error, stage).error;
-      if (failure.code !== "RPC_TIMEOUT" && failure.code !== "RPC_ABORTED") {
+      if (failure.code !== "RPC_TIMEOUT") {
         return new FailureError(failure.code, failure.reasonCode, failure.details, failure);
       }
     }

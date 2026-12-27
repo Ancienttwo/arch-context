@@ -1530,6 +1530,64 @@ describe("local runtime foundation", () => {
     }
   });
 
+  test("a ChangeSet killed after its first rename stops every later write until its backup is resolved", async () => {
+    const root = createInitializedGitRepo();
+    const path = ".archcontext/model/nodes/capability.architecture.context.yaml";
+    const original = readFileSync(join(root, path), "utf8");
+    // The child dies inside the engine, between the move to the backup and the write of the new file.
+    const script = `
+      import { mock } from "bun:test";
+      import * as realFs from "node:fs";
+      const fs = { ...realFs };
+      mock.module("node:fs", () => ({ ...fs, default: fs, renameSync(from, to) {
+        fs.renameSync(from, to);
+        if (String(to).endsWith(".archctx-backup")) process.kill(process.pid, "SIGKILL");
+      } }));
+      const { ChangeSetEngine } = await import("@archcontext/core/changeset-engine");
+      const { YamlModelStore, planGeneratedProjection } = await import("@archcontext/local-runtime/model-store-yaml");
+      const { digestJson } = await import("@archcontext/contracts");
+      const digest = digestJson({});
+      const engine = new ChangeSetEngine({ modelStore: new YamlModelStore(), projection: { planGeneratedProjection } });
+      const body = fs.readFileSync(${JSON.stringify(join(root, path))}, "utf8");
+      await engine.apply(${JSON.stringify(root)}, engine.plan({
+        id: "changeset.killed", base: { headSha: "test", worktreeDigest: digest, modelDigest: digest }, reason: { taskSessionId: "task.killed" },
+        operations: [{ op: "update_entity_fields", path: ${JSON.stringify(path)}, expectedHash: digestJson({ body }), body: body + "# next\\n" }]
+      }), { approved: true });
+    `;
+    const daemon = await createStartedTestDaemon();
+    try {
+      const child = spawn(process.execPath, ["--eval", script], { cwd: join(import.meta.dir, "../../../../.."), stdio: "ignore" });
+      const [code, signal] = await once(child, "exit");
+      expect(process.platform === "win32" ? code : signal).not.toBe(process.platform === "win32" ? 0 : null);
+      expect(existsSync(join(root, path))).toBe(false);
+      expect(readFileSync(join(root, `${path}.archctx-backup`), "utf8")).toBe(original);
+
+      // Another path: the refusal does not depend on the file that the next ChangeSet writes.
+      const plan = (id: string) => daemon.planUpdate(root, {
+        id, operations: [{ op: "write_policy", path: ".archcontext/policies/next.yaml", expectedHash: "missing", body: "schemaVersion: archcontext.policy/v1\nid: policy.next\n" }]
+      });
+      const refusal = (backup: string) => ({ code: "AC_PRECONDITION_FAILED", reasonCode: "changeset-interrupted", details: { pathCount: 1, paths: [backup], omittedPathCount: 0 } });
+      await expect(plan("changeset.next")).rejects.toMatchObject(refusal(`${path}.archctx-backup`));
+      await expect(daemon.sync(root)).rejects.toMatchObject(refusal(`${path}.archctx-backup`));
+      await expect(daemon.init(root)).rejects.toMatchObject(refusal(`${path}.archctx-backup`));
+      writeFileSync(join(root, ".gitignore"), "*.archctx-backup\n");
+      await expect(plan("changeset.next")).rejects.toMatchObject(refusal(`${path}.archctx-backup`));
+
+      // The manual step from docs/runbooks/crash-recovery.md.
+      renameSync(join(root, `${path}.archctx-backup`), join(root, path));
+      expect(readFileSync(join(root, path), "utf8")).toBe(original);
+      const planned = await plan("changeset.next");
+      const apply = () => daemon.applyUpdate(root, { id: "changeset.next", approved: true, expectedWorktreeDigest: (planned.data as any).draft.base.worktreeDigest });
+      writeFileSync(join(root, "AGENTS.md.archctx-backup"), "left over\n");
+      await expect(apply()).rejects.toMatchObject(refusal("AGENTS.md.archctx-backup"));
+      nodeRmSync(join(root, "AGENTS.md.archctx-backup"));
+      expect((await apply()).ok).toBe(true);
+    } finally {
+      await daemon.stop();
+      removeTempRepo(root);
+    }
+  });
+
   test("apply_update rejects a draft whose captured worktree digest is stale even when the caller supplies the new digest", async () => {
     const root = tempRepo();
     try {

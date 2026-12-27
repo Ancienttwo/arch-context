@@ -3,6 +3,24 @@ import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { FailureError, digestJson } from "@archcontext/contracts";
 import { assertAllowedArchContextPath, type ArchContextPathScope } from "@archcontext/core/policy-engine";
 
+export const CHANGESET_BACKUP_SUFFIX = ".archctx-backup";
+
+/**
+ * Refuses to write while a backup of an earlier ChangeSet is on disk, and names the backups. The
+ * files alone cannot show whether that ChangeSet stopped before or after its last write, so an
+ * operator decides which bytes to keep: docs/runbooks/crash-recovery.md.
+ */
+export function assertNoInterruptedChangeSet(paths: readonly string[]): void {
+  const backups = paths.filter((path) => path.endsWith(CHANGESET_BACKUP_SUFFIX));
+  if (backups.length === 0) return;
+  const named = backups.filter((path) => Buffer.byteLength(path) <= 256).slice(0, 8);
+  throw new FailureError("AC_PRECONDITION_FAILED", "changeset-interrupted", {
+    pathCount: backups.length,
+    paths: named,
+    omittedPathCount: backups.length - named.length
+  });
+}
+
 export function assertSafeTarget(root: string, path: string, scope?: ArchContextPathScope): void {
   assertAllowedArchContextPath(root, path, scope);
   const absolute = resolve(root, path);

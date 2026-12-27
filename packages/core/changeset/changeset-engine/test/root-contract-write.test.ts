@@ -5,40 +5,7 @@ import { join } from "node:path";
 import { digestJson } from "@archcontext/contracts";
 import { initializeArchContextModel, YamlModelStore } from "../../../../local-runtime/storage/model-store-yaml/src/index";
 import { renderAgentContextProjection, loadAgentContextProjectionFiles, loadNativeModelFromArchContext, agentContextProjectionTargetPaths } from "../../../projection/src/index";
-import { ChangeSetEngine, type AgentContextScopePort, type ChangeOperation, type ChangeSetJournalFile, type ChangeSetJournalPort, type ChangeSetProjectionFile } from "../src/index";
-
-class RecordingJournal implements ChangeSetJournalPort {
-  committed: ChangeSetJournalFile[][] = [];
-  pending = new Set<string>();
-  private draftFiles = new Map<string, ChangeSetJournalFile[]>();
-  private nextId = 0;
-
-  async beginChangeSet(): Promise<string> {
-    const id = `journal.${++this.nextId}`;
-    this.pending.add(id);
-    this.draftFiles.set(id, []);
-    return id;
-  }
-
-  async recordChangeSetFile(journalId: string, file: ChangeSetJournalFile): Promise<void> {
-    this.draftFiles.get(journalId)?.push(file);
-  }
-
-  async commitChangeSet(journalId: string): Promise<void> {
-    this.pending.delete(journalId);
-    const files = this.draftFiles.get(journalId);
-    if (files) this.committed.push(files);
-  }
-
-  async completeChangeSetCleanup(): Promise<void> {}
-
-  async abortChangeSet(journalId: string): Promise<void> {
-    this.pending.delete(journalId);
-    this.draftFiles.delete(journalId);
-  }
-
-  recoverPendingChangeSets(): number { return 0; }
-}
+import { ChangeSetEngine, type AgentContextScopePort, type ChangeOperation, type ChangeSetProjectionFile } from "../src/index";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -54,19 +21,16 @@ async function fixture() {
     derive: () => new Set(agentContextProjectionTargetPaths(loadNativeModelFromArchContext(root)).map(target => target.path)),
     validateRootWrite: (_root, file) => { if (canonical().files.find(candidate => candidate.path === file.path)?.body !== file.body) throw new Error("canonical mismatch"); }
   };
-  const journal = new RecordingJournal();
-  const engine = new ChangeSetEngine({ modelStore: new YamlModelStore(), projection: { planGeneratedProjection: () => [] }, journal, agentContextScope: scope });
+  const engine = new ChangeSetEngine({ modelStore: new YamlModelStore(), projection: { planGeneratedProjection: () => [] }, agentContextScope: scope });
   const operation: ChangeOperation = { op: "render_agent_context", expectedHash: "missing", projectionFiles: canonical().files.map(file => ({ path: file.path, body: file.body, expectedHash: digestJson({ body: human }) })) };
   const plan = (ops = [operation]) => engine.plan({ id: "changeset.root", base: { headSha: "test", worktreeDigest: digestJson({}), modelDigest: digestJson({}) }, reason: { taskSessionId: "task.root" }, operations: ops });
-  return { root, human, scope, journal, engine, operation, plan, nodePath };
+  return { root, human, scope, engine, operation, plan, nodePath };
 }
 
-test("root failure after the first file restores both human contracts and aborts journal", async () => {
-  const { root, human, journal, engine, plan } = await fixture();
+test("root failure after the first file restores both human contracts", async () => {
+  const { root, human, engine, plan } = await fixture();
   await expect(engine.apply(root, plan(), { approved: true, faultAfterOperations: 1 })).rejects.toThrow("fault-injection");
   for (const path of ["AGENTS.md", "CLAUDE.md"]) expect(readFileSync(join(root, path), "utf8")).toBe(human);
-  expect(journal.committed).toEqual([]);
-  expect(journal.pending.size).toBe(0);
 });
 
 for (const variant of ["human", "generated", "missing", "stale", "symlink", "undeclared", "validator", "wrong-kind"] as const) test(`root rejects ${variant} write`, async () => {
@@ -85,13 +49,23 @@ for (const variant of ["human", "generated", "missing", "stale", "symlink", "und
   expect(readFileSync(join(root, "CLAUDE.md"), "utf8")).toBe(human);
 });
 
-test("root revalidates hash after async journal boundary and leaves concurrent human edit intact", async () => {
-  const { root, journal, engine, plan } = await fixture();
-  const original = journal.recordChangeSetFile.bind(journal);
-  journal.recordChangeSetFile = async (id, file) => { await original(id, file); writeFileSync(join(root, file.path), "concurrent human edit\n"); };
-  await expect(engine.apply(root, plan(), { approved: true })).rejects.toThrow();
+test("root revalidates hash after canonical validation and leaves concurrent human edit intact", async () => {
+  const { root, scope, engine, plan } = await fixture();
+  const validate = scope.validateRootWrite!;
+  scope.validateRootWrite = (repositoryRoot, file) => { validate(repositoryRoot, file); writeFileSync(join(root, file.path), "concurrent human edit\n"); };
+  await expect(engine.apply(root, plan(), { approved: true })).rejects.toMatchObject({ reasonCode: "apply-preimage-changed" });
   expect(readFileSync(join(root, "AGENTS.md"), "utf8")).toBe("concurrent human edit\n");
-  expect(journal.committed).toEqual([]);
+});
+
+test("root refuses a symlink that replaces the contract during canonical validation", async () => {
+  const { root, human, scope, engine, plan } = await fixture();
+  const validate = scope.validateRootWrite!;
+  const target = join(root, "same-bytes.md");
+  writeFileSync(target, human);
+  scope.validateRootWrite = (repositoryRoot, file) => { validate(repositoryRoot, file); rmSync(join(root, file.path)); symlinkSync(target, join(root, file.path)); };
+  await expect(engine.apply(root, plan(), { approved: true })).rejects.toThrow("symlink");
+  expect(existsSync(join(root, "AGENTS.md.archctx-backup"))).toBe(false);
+  expect(readFileSync(target, "utf8")).toBe(human);
 });
 
 test("root refuses to create a missing contract, even with the exact canonical render (#580)", async () => {

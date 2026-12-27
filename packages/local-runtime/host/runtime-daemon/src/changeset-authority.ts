@@ -1,9 +1,9 @@
 import { modelValidationFailureDetails, FailureError, digestJson, okEnvelope, type Json, type JsonEnvelope, type ModelStorePort, type PracticeWaiverV1, type RepositorySnapshot, type WorkspaceRef } from "@archcontext/contracts";
 import { canonicalRepositoryRoot, computeWorktreeDigest } from "@archcontext/core/architecture-domain";
-import { changeSetBaseModelBlockingErrors, projectionPreimageFindings, type ChangeOperation, type ChangeSetDraft, type ChangeSetEngine } from "@archcontext/core/changeset-engine";
+import { assertNoInterruptedChangeSet, CHANGESET_BACKUP_SUFFIX, changeSetBaseModelBlockingErrors, projectionPreimageFindings, type ChangeOperation, type ChangeSetDraft, type ChangeSetEngine } from "@archcontext/core/changeset-engine";
 import { loadPracticeWaiverOwnerRegistry, validatePracticeWaiver } from "@archcontext/core/practice-engine";
 import { architectureDocumentationProjectionWorktreeDigest, loadNativeModelFromArchContext } from "@archcontext/core/projection-engine";
-import { listGitVisibleFiles } from "@archcontext/local-runtime/git-adapter";
+import { listGitVisibleFiles, listGitWorktreeFiles } from "@archcontext/local-runtime/git-adapter";
 import type { RuntimeLocalStore } from "@archcontext/local-runtime/local-store-sqlite";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -95,6 +95,7 @@ export class ChangeSetAuthorityService {
   async planPracticeWaiver(root: string, input: RuntimePracticeWaiverInput): Promise<JsonEnvelope> {
     try {
       this.context.assertRunning();
+      refuseInterruptedChangeSet(root);
       const session = await this.context.openSession(root);
       const model = await this.context.readModelStore.validateModel(session.workspace);
       let ownerRegistry: ReturnType<typeof loadPracticeWaiverOwnerRegistry>;
@@ -165,6 +166,7 @@ export class ChangeSetAuthorityService {
       if (error instanceof RuntimeUpdateInputError) return publicFailureEnvelope("plan_update", "AC_SCHEMA_INVALID", "plan-input-invalid", {});
       throw error;
     }
+    refuseInterruptedChangeSet(root);
     const session = await this.context.openSession(root);
     const model = await this.context.readModelStore.validateModel(session.workspace);
     const worktreeDigestProfile: RuntimeWorktreeDigestProfile = input.worktreeDigestPrecondition?.profile ?? "repository";
@@ -236,6 +238,7 @@ export class ChangeSetAuthorityService {
       }
       return await this.context.withWriter(async () => {
         if (!draft) throw new FailureError("AC_PRECONDITION_FAILED", "apply-draft-missing", { changeSetId: input.id });
+        refuseInterruptedChangeSet(root);
         if (!plannedProfile) throw new FailureError("AC_PRECONDITION_FAILED", "apply-profile-missing");
         if ((input.worktreeDigestProfile ?? "repository") !== plannedProfile) throw new FailureError("AC_PRECONDITION_FAILED", "apply-profile-changed");
         const current = runtimeWorktreeDigest(root, plannedProfile);
@@ -267,6 +270,7 @@ export class ChangeSetAuthorityService {
     this.context.assertRunning();
     this.context.assertWriterHeld();
     if (writes.length === 0) throw new Error("refactor decision ChangeSet requires at least one decision write");
+    refuseInterruptedChangeSet(root);
     const session = await this.context.openSession(root);
     const model = await this.context.readModelStore.validateModel(session.workspace);
     const operations: ChangeOperation[] = writes.map((write) => ({ op: "write_refactor_decision", path: write.path, expectedHash: write.expectedHash, body: write.body }));
@@ -281,13 +285,19 @@ export class ChangeSetAuthorityService {
     if (!preview.allowed) throw new Error(`refactor decision ChangeSet refused: ${preview.findings.join("; ")}`);
     await this.context.changeSetEngine.apply(root, this.context.changeSetEngine.approve(draft), {
       approved: true,
-      afterModelValidatedBeforeCommit: async () => {
-        await afterValidated?.();
-        return { journalCommitted: false };
-      }
+      afterModelValidatedBeforeCommit: afterValidated
     });
     return { changeSetId };
   }
+}
+
+/**
+ * Callers run this before they read the model: a killed ChangeSet can leave a model file missing,
+ * and that error would hide the cause. Ignored files count, because a repository's ignore rules can
+ * cover the backups.
+ */
+export function refuseInterruptedChangeSet(root: string): void {
+  assertNoInterruptedChangeSet(listGitWorktreeFiles(root, `*${CHANGESET_BACKUP_SUFFIX}`));
 }
 
 export function runtimeWorktreeDigest(root: string, profile: RuntimeWorktreeDigestProfile): string {
