@@ -1,12 +1,31 @@
 import { expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ARCHCONTEXT_PRODUCT_VERSION } from "@archcontext/contracts";
 import { runCli } from "../src/main";
 
 const entry = resolve(import.meta.dir, "../src/main.ts");
+
+test("--paths-from rejects outside files before resolve or impact can read their lines", async () => {
+  const parent = mkdtempSync(join(tmpdir(), "archctx-paths-"));
+  try {
+    const root = join(parent, "repo");
+    mkdirSync(root);
+    const outside = join(parent, "outside.txt");
+    writeFileSync(outside, "private-line\n");
+    symlinkSync(outside, join(root, "link.txt"));
+    for (const source of ["../outside.txt", outside, "link.txt"]) {
+      for (const command of ["resolve", "impact"]) {
+        const result = await runCli(command, ["--paths-from", source], root);
+        expect(result).toMatchObject({ ok: false, error: command === "resolve"
+          ? { code: "AC_SCHEMA_INVALID" } : { reasonCode: "native-context-input-unreadable" } });
+        expect(JSON.stringify(result)).not.toContain("private-line");
+      }
+    }
+  } finally { rmSync(parent, { recursive: true, force: true }); }
+});
 
 test("--version reports the product authority outside a repository without creating state", () => {
   const root = mkdtempSync(join(tmpdir(), "archctx-version-"));

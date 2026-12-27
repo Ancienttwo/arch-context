@@ -1,5 +1,6 @@
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { relative, resolve } from "node:path";
+import { FailureError } from "@archcontext/contracts";
 import { ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH, ARCHITECTURE_DOCS_PROJECTION_MANIFEST_SCHEMA_VERSION, architectureDocsProjectionManifestIssues, architectureDocsProjectionManifestSchemaVersion, isSupersededArchitectureDocsProjectionManifestSchemaVersion, digestJson, isRepoRelativePosixPath, type ArchitectureHistoryReadReason, isRuntimeTopologyNodeKind, stableId, type ArchitectureDocsProjectionManifestV5, type Json, type ProjectionTargetV1 } from "@archcontext/contracts";
 import { ARCHITECTURE_HISTORY_PATH } from "./architecture-history";
 export { sourceIncludeAnchors as repoHarnessIncludeAnchors } from "@archcontext/core/architecture-domain";
@@ -98,19 +99,19 @@ export function hasRuntimeTopologyNodes(nodes: readonly { kind: string }[]): boo
 export function parseRepoHarnessNodeProfile(node: ProjectionLayoutNode): RepoHarnessNodeProfileV1 {
   const match = /^capability\.([a-z0-9]+(?:-[a-z0-9]+)*)\.([a-z0-9]+(?:-[a-z0-9]+)*)$/.exec(node.id);
   if (!match || node.kind !== "capability") {
-    throw new Error(`repo-harness-profile-node-identity-invalid: ${node.id}`);
+    throw new FailureError("AC_SCHEMA_INVALID", "repo-harness-profile-node-identity-invalid", { nodeId: node.id, field: !match ? "id" : "kind" });
   }
   const extensions = record(node.extensions);
   const contractFiles = record(extensions.contractFiles);
-  const agents = requiredPath(contractFiles.agents, `${node.id}.extensions.contractFiles.agents`);
-  const claude = requiredPath(contractFiles.claude, `${node.id}.extensions.contractFiles.claude`);
+  const agents = requiredPath(contractFiles.agents, "extensions.contractFiles.agents", node.id);
+  const claude = requiredPath(contractFiles.claude, "extensions.contractFiles.claude", node.id);
   if (!agents.endsWith("AGENTS.md") || (agents !== "AGENTS.md" && !agents.endsWith("/AGENTS.md"))) {
-    throw new Error(`repo-harness-profile-contract-file-invalid: ${node.id} (${agents})`);
+    throw new FailureError("AC_SCHEMA_INVALID", "repo-harness-profile-contract-file-invalid", { nodeId: node.id, field: "extensions.contractFiles.agents" });
   }
   if (!claude.endsWith("CLAUDE.md") || (claude !== "CLAUDE.md" && !claude.endsWith("/CLAUDE.md"))) {
-    throw new Error(`repo-harness-profile-contract-file-invalid: ${node.id} (${claude})`);
+    throw new FailureError("AC_SCHEMA_INVALID", "repo-harness-profile-contract-file-invalid", { nodeId: node.id, field: "extensions.contractFiles.claude" });
   }
-  const modulePath = requiredPath(`docs/architecture/modules/${match[1]}/${match[2]}.md`, `${node.id}.modulePath`);
+  const modulePath = requiredPath(`docs/architecture/modules/${match[1]}/${match[2]}.md`, "modulePath", node.id);
   return {
     schemaVersion: "archcontext.repo-harness-node-profile/v1",
     nodeId: node.id,
@@ -506,8 +507,9 @@ function assertUniqueTargets(targets: ProjectionLayoutTargetDraft[]): void {
   }
 }
 
-function requiredPath(value: unknown, label: string): string {
+function requiredPath(value: unknown, label: string, nodeId?: string): string {
   if (typeof value !== "string" || !isRepoRelativePosixPath(value) || value === "." || value.endsWith("/")) {
+    if (nodeId !== undefined) throw new FailureError("AC_SCHEMA_INVALID", "projection-layout-path-invalid", { nodeId, field: label });
     throw new Error(`projection-layout-path-invalid: ${label} (${String(value)})`);
   }
   return value;

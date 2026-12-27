@@ -1,0 +1,54 @@
+{
+  "schemaVersion": "archcontext.contract-drift-packet/v1",
+  "repositoryId": "repo.8f3a000011112222",
+  "worktreePath": "/tmp/app-wt-feat-pay",
+  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "headSha": "working-tree",
+  "measurement": "evaluated",
+  "light": "red",
+  "autoExtinguishReady": false,
+  "activeIntents": [
+    {
+      "id": "cloudflare-serverless-low-cost",
+      "title": "Cloudflare Serverless Low-Cost Stateless"
+    }
+  ],
+  "blockers": [
+    {
+      "id": "drift_8e3774b0ff40aa89",
+      "kind": "intent-forbidden-runtime-import",
+      "visualLens": "topology",
+      "affectedNodes": [
+        "capability.workers"
+      ],
+      "diffAttribution": {
+        "file": "src/workers/checkout.ts",
+        "addedLines": [
+          4
+        ],
+        "offendingSpecifier": "node:fs"
+      },
+      "blastRadius": {
+        "upstreamCallers": [],
+        "downstreamTargets": []
+      },
+      "humanSummary": "The checkout worker imports node:fs.",
+      "agentRepairDirective": {
+        "why": "Cloudflare Workers cannot use Node filesystem APIs.",
+        "howToFix": "Replace node:fs reads with a StoragePort.",
+        "verifyCommand": "archctx checkpoint --verify-green --json"
+      },
+      "profileId": "cloudflare-serverless-low-cost",
+      "invariantId": "inv.cloudflare.forbidden-runtime-imports",
+      "severity": "error"
+    }
+  ],
+  "advisories": [],
+  "provenance": {
+    "comparisonScope": "head-to-worktree",
+    "projectionFresh": true,
+    "filesEvaluated": 1,
+    "hunksEvaluated": 1
+  },
+  "packetDigest": "sha256:0508e50ad0aee1e75fdb2602d87ef2382b6eb1e8ce16203fc843bab70b81ca48"
+}
