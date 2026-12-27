@@ -286,6 +286,18 @@ describe("machine-wide singleton archctxd host & shared pools", () => {
       expect(debtDeltaRpc.envelope.ok).toBe(true);
       expect((verifyGreenRpc.envelope.data as any)?.schemaVersion).toBe("archcontext.contract-drift-packet/v1");
       expect((debtDeltaRpc.envelope.data as any)?.schemaVersion).toBe("archcontext.contract-drift-packet/v1");
+      const based = await clients[2]!.debtDelta(syncResults[2]!.scope, { baseRef: "HEAD" });
+      for (const result of [verifyGreenRpc, debtDeltaRpc, based]) {
+        expect(result.envelope).toMatchObject({
+          ok: true, data: { measurement: "unconfigured", activeIntents: [], light: "yellow", autoExtinguishReady: false }
+        });
+      }
+      expect(based.envelope.data).toMatchObject({ provenance: { comparisonScope: "base-to-worktree", filesEvaluated: 1 } });
+      expect(syncResults[0]!.checkpointRes.envelope.data).not.toHaveProperty("contractDrift");
+      const missing = await clients[0]!.debtDelta(syncResults[0]!.scope, { baseRef: "missing-intent-base" });
+      expect(missing.envelope).toMatchObject({ ok: false, error: { code: "AC_PRECONDITION_FAILED", reasonCode: "intent-base-unresolved" } });
+      await expect(clients[0]!.request("host.debtDelta", syncResults[0]!.scope, { baseRef: 1 }))
+        .rejects.toMatchObject({ code: "AC_SCHEMA_INVALID", reasonCode: "rpc-input-invalid" });
 
       // Clean linked worktrees of the same repo share identical storageRepositoryId & blob_sha256 cache.
       const repoAIds = new Set(syncResults.slice(0, 6).map((r) => r.syncRes.storageRepositoryId));

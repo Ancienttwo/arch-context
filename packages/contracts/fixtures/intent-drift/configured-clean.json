@@ -1,0 +1,25 @@
+{
+  "schemaVersion": "archcontext.contract-drift-packet/v1",
+  "repositoryId": "repo.8f3a000011112222",
+  "worktreePath": "/tmp/app-wt-feat-pay",
+  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "headSha": "working-tree",
+  "measurement": "evaluated",
+  "light": "green",
+  "autoExtinguishReady": true,
+  "activeIntents": [
+    {
+      "id": "cloudflare-serverless-low-cost",
+      "title": "Cloudflare Serverless Low-Cost Stateless"
+    }
+  ],
+  "blockers": [],
+  "advisories": [],
+  "provenance": {
+    "comparisonScope": "head-to-worktree",
+    "projectionFresh": true,
+    "filesEvaluated": 1,
+    "hunksEvaluated": 1
+  },
+  "packetDigest": "sha256:14ba50c42caea989ce342a2c468b77a3e0710e944315c34e41741acbb2d84e43"
+}

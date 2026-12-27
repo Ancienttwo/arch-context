@@ -1,0 +1,20 @@
+{
+  "schemaVersion": "archcontext.contract-drift-packet/v1",
+  "repositoryId": "repo.8f3a000011112222",
+  "worktreePath": "/tmp/app-wt-feat-pay",
+  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "headSha": "working-tree",
+  "measurement": "unconfigured",
+  "light": "yellow",
+  "autoExtinguishReady": false,
+  "activeIntents": [],
+  "blockers": [],
+  "advisories": [],
+  "provenance": {
+    "comparisonScope": "head-to-worktree",
+    "projectionFresh": true,
+    "filesEvaluated": 1,
+    "hunksEvaluated": 1
+  },
+  "packetDigest": "sha256:3c9947c023e13c4ac643ab45a3613fc600549d368d38f5493896c89d65ca5e47"
+}
