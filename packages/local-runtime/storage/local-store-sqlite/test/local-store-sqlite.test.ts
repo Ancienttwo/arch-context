@@ -129,7 +129,7 @@ describe("@archcontext/local-runtime/local-store-sqlite discardable cache", () =
 
     const raw = new Database(dbPath, { readonly: true });
     try {
-      const tables = raw.query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as Array<{ name: string }>;
+      const tables = raw.query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*' ORDER BY name").all() as Array<{ name: string }>;
       expect(tables.map((t) => t.name)).toEqual(["architecture_debt_base_cache", "external_docs_cache", "kv_cache"]);
       expect((raw.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(200);
       expect((raw.query("PRAGMA application_id").get() as { application_id: number }).application_id).toBe(0x41435458);
@@ -164,7 +164,7 @@ describe("@archcontext/local-runtime/local-store-sqlite discardable cache", () =
     const v2Check = new Database(v2LegacyAppIdPath, { readonly: true });
     try {
       expect((v2Check.query("PRAGMA application_id").get() as { application_id: number }).application_id).toBe(0x41435458);
-      expect(v2Check.query("SELECT type, name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()).toEqual([
+      expect(v2Check.query("SELECT type, name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*' ORDER BY name").all()).toEqual([
         { type: "table", name: "architecture_debt_base_cache" },
         { type: "table", name: "external_docs_cache" },
         { type: "table", name: "kv_cache" }
@@ -298,6 +298,10 @@ describe("@archcontext/local-runtime/local-store-sqlite discardable cache", () =
       {
         name: "v2-custom-index.sqlite",
         sql: `${v2BaseSql} CREATE INDEX custom_kv_idx ON kv_cache(updated_at);`
+      },
+      {
+        name: "v2-sqlite-lookalike.sqlite",
+        sql: `${v2BaseSql} PRAGMA application_id = 0x41435458; CREATE TABLE sqliteCache (id INTEGER);`
       },
       {
         name: "v2-view.sqlite",

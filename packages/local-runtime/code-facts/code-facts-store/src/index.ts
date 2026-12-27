@@ -13,6 +13,7 @@ import { lstatSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { acquireOsLock, assertStoreFileAdmissible, ensurePrivateDir, storeWriterLockPath } from "../../../storage/local-store-sqlite/src/os-lock";
+import { SELECT_USER_SCHEMA_OBJECTS } from "../../../storage/local-store-sqlite/src/schema-objects";
 import { runtimeStatePaths } from "../../../storage/runtime-state-paths/src/index";
 
 const runtimeRequire = createRequire(import.meta.url);
@@ -342,7 +343,7 @@ function classifyDatabase(db: SqliteDatabase): "empty" | "proven" | "unproven" {
     const userVersion = Number(db.prepare("PRAGMA user_version").get()?.user_version ?? 0);
     const objects = db
       .prepare(
-        "SELECT type, name, sql FROM sqlite_master WHERE type IN ('table', 'view', 'trigger') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'blob_decl_fts_%'"
+        `${SELECT_USER_SCHEMA_OBJECTS} AND type IN ('table', 'view', 'trigger') AND name NOT GLOB 'blob_decl_fts_*'`
       )
       .all();
 
