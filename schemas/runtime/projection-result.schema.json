@@ -98,7 +98,7 @@
           "required": ["codeFactsProvider", "codeFactsVersion", "codeFactsStatus"],
           "properties": {
             "codeFactsProvider": { "const": "builtin" },
-            "codeFactsVersion": { "const": "builtin-v4" },
+            "codeFactsVersion": { "const": "builtin-v5" },
             "codeFactsStatus": { "enum": ["ready", "unavailable"] }
           }
         }

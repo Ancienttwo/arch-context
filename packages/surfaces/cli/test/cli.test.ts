@@ -1288,7 +1288,7 @@ test("CLI flows check reports each selector proof status from a real index witho
     expect(runtimeAccesses).toBe(0);
     const check = (inProcess as JsonEnvelope).data as any;
     expect(validateJsonSchema(JSON.parse(readFileSync(join(REPOSITORY_ROOT, "schemas/runtime/flow-selector-check.schema.json"), "utf8")), check).issues).toEqual([]);
-    expect(check.codeFacts).toEqual({ availability: "ready", version: "builtin-v4" });
+    expect(check.codeFacts).toEqual({ availability: "ready", version: "builtin-v5" });
     expect(Object.fromEntries(check.selectors.map((selector: any) => [selector.sinkId.slice("sink.flows.".length), selector.status]))).toEqual({
       "field": "proven",
       "other": "no-direct-call",
@@ -1637,7 +1637,7 @@ describe("archctx CLI", () => {
       expectSameExistingPath((doctor.data as any).git.root, root);
       expect((doctor.data as any).permissions.workspace.writable).toBe(true);
       expect((doctor.data as any)).not.toHaveProperty("codeGraph");
-      expect((doctor.data as any).product.runtime.codeFacts).toMatchObject({ provider: "builtin", extractionVersion: 4 });
+      expect((doctor.data as any).product.runtime.codeFacts).toMatchObject({ provider: "builtin", extractionVersion: 5 });
       expect((doctor.data as any).hardening).not.toHaveProperty("codeGraphVersion");
       expect((doctor.data as any).update).toMatchObject({
         schemaVersion: "archcontext.update-check/v1",
@@ -2975,7 +2975,7 @@ describe("archctx CLI", () => {
         layoutVersion: "archcontext.docs-layout/v1",
         generatedFrom: {
           codeFactsProvider: "builtin",
-          codeFactsVersion: "builtin-v4"
+          codeFactsVersion: "builtin-v5"
         }
       });
       expect((second.data as any).provenance.projectionInputDigest).toMatch(/^sha256:[a-f0-9]{64}$/);
