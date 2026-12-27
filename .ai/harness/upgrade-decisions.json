@@ -12,6 +12,101 @@
       "contentHash": "sha256:b8750733d95aa5b4fa9538de433fd54f71af7573299f52abc20cc23419a4c291"
     },
     {
+      "path": ".claude/.codegraph-state/019ee498-d5a9-7472-988d-12fa29f0c9a8_.nudged",
+      "decision": "remove",
+      "contentHash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": ".claude/.codegraph-state/019eeef9-aef9-7460-9595-d721684a53e7_.nudged",
+      "decision": "remove",
+      "contentHash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": ".claude/.codegraph-state/019f04f5-2dda-7db1-8dfb-873d04887719_.nudged",
+      "decision": "remove",
+      "contentHash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": ".claude/.codegraph-state/019f04f5-2dda-7db1-8dfb-873d04887719_.used",
+      "decision": "remove",
+      "contentHash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": ".claude/.codegraph-state/01a0e87b-b1bc-7163-9472-6dd6cb99c782.used",
+      "decision": "remove",
+      "contentHash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": ".claude/.codegraph-state/01a12976-2325-7db3-8f29-1320783c39b1.used",
+      "decision": "remove",
+      "contentHash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": ".claude/.codegraph-state/037022b9-2107-46c0-9e70-9a7f97572681.used",
+      "decision": "remove",
+      "contentHash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": ".claude/.codegraph-state/21d5c562-b5ca-4b10-9d0a-57466ca28f04.used",
+      "decision": "remove",
+      "contentHash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": ".claude/.codegraph-state/3a590bbc-8625-45f2-8946-dcd2e7278214.used",
+      "decision": "remove",
+      "contentHash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": ".claude/.codegraph-state/4a5cb9c9-9c86-42cf-8f8a-a6c6f89690c0.used",
+      "decision": "remove",
+      "contentHash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": ".claude/.codegraph-state/89517cf0-af85-4e41-a62d-e1f9efb4d302.used",
+      "decision": "remove",
+      "contentHash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": ".claude/.codegraph-state/ad18759a-1139-4f9b-86fa-adaec73d216b.used",
+      "decision": "remove",
+      "contentHash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": ".claude/.codegraph-state/baa03239-80e4-4fe3-9a1e-d6c6290897a0.used",
+      "decision": "remove",
+      "contentHash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": ".claude/.codegraph-state/cd514825-39da-4674-bccb-28dd666a14ce_.nudged",
+      "decision": "remove",
+      "contentHash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": ".claude/.codegraph-state/cd514825-39da-4674-bccb-28dd666a14ce_.used",
+      "decision": "remove",
+      "contentHash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": ".claude/.codegraph-state/e0457405-7472-4e39-b427-b8dc7deafc40.used",
+      "decision": "remove",
+      "contentHash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": ".codegraph/.gitignore",
+      "decision": "remove",
+      "contentHash": "sha256:47c0dacebca9f56c9020b68584470dfc51f07650a3719904e98f4b447a5dd003"
+    },
+    {
+      "path": ".codegraph/codegraph.db",
+      "decision": "remove",
+      "contentHash": "sha256:be6127fcd5de27abd4bf535606ca1f57eaf8b3cc4b74ed0ad12abe13eda00a2e"
+    },
+    {
+      "path": ".codegraph/daemon.log",
+      "decision": "remove",
+      "contentHash": "sha256:7c5f1fd9957d658305d6ed9fd5b1065087aec9c63ec9ced5c5d201b67bcb6665"
+    },
+    {
       "path": "AGENTS.md",
       "decision": "keep",
       "contentHash": "sha256:5da04c13204fbd67796659583a01f67a5f3abe99d7621c959782c75fd695a2cd"
@@ -20,6 +115,66 @@
       "path": "CLAUDE.md",
       "decision": "keep",
       "contentHash": "sha256:5da04c13204fbd67796659583a01f67a5f3abe99d7621c959782c75fd695a2cd"
+    },
+    {
+      "path": "_ops/tmp/archctx-classification-crlf-03q34u/.codegraph/.gitignore",
+      "decision": "remove",
+      "contentHash": "sha256:47c0dacebca9f56c9020b68584470dfc51f07650a3719904e98f4b447a5dd003"
+    },
+    {
+      "path": "_ops/tmp/archctx-classification-crlf-03q34u/.codegraph/codegraph.db",
+      "decision": "remove",
+      "contentHash": "sha256:4695a71b8039a8370cc20037022897c98365bd41aeae4e2cbdf974098f9029d3"
+    },
+    {
+      "path": "_ops/tmp/archctx-classification-crlf-03q34u/.codegraph/codegraph.db-shm",
+      "decision": "remove",
+      "contentHash": "sha256:275eca94f0753e12c8b5e9696cf95c426100e54eb67c9136d694359d62d920bd"
+    },
+    {
+      "path": "_ops/tmp/archctx-classification-crlf-03q34u/.codegraph/codegraph.db-wal",
+      "decision": "remove",
+      "contentHash": "sha256:28a24d3819340e4024635a74ee14c29c57b3a0f5de0f9e34f67f116fcf6accac"
+    },
+    {
+      "path": "_ops/tmp/issue-426/repo1/.codegraph/.gitignore",
+      "decision": "remove",
+      "contentHash": "sha256:47c0dacebca9f56c9020b68584470dfc51f07650a3719904e98f4b447a5dd003"
+    },
+    {
+      "path": "_ops/tmp/issue-426/repo1/.codegraph/codegraph.db",
+      "decision": "remove",
+      "contentHash": "sha256:90553723b1368c27162ad139e312dd719e5681a0f419dbae0940c86ce32bde86"
+    },
+    {
+      "path": "_ops/tmp/issue-426/repo2/.codegraph/.gitignore",
+      "decision": "remove",
+      "contentHash": "sha256:47c0dacebca9f56c9020b68584470dfc51f07650a3719904e98f4b447a5dd003"
+    },
+    {
+      "path": "_ops/tmp/issue-426/repo2/.codegraph/codegraph.db",
+      "decision": "remove",
+      "contentHash": "sha256:a466f4d4fc62eac925b00ab9614d90f64a50bbf11f93507503a1bec39ec809f5"
+    },
+    {
+      "path": "_ops/tmp/issue-426/repo2/.codegraph/codegraph.db-shm",
+      "decision": "remove",
+      "contentHash": "sha256:fd4c9fda9cd3f9ae7c962b0ddf37232294d55580e1aa165aa06129b8549389eb"
+    },
+    {
+      "path": "_ops/tmp/issue-426/repo2/.codegraph/codegraph.db-wal",
+      "decision": "remove",
+      "contentHash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "_ops/tmp/issue-426/repo3/.codegraph/.gitignore",
+      "decision": "remove",
+      "contentHash": "sha256:47c0dacebca9f56c9020b68584470dfc51f07650a3719904e98f4b447a5dd003"
+    },
+    {
+      "path": "_ops/tmp/issue-426/repo3/.codegraph/codegraph.db",
+      "decision": "remove",
+      "contentHash": "sha256:0b68db0f89b157bbbffe251679a84db595e8adc14127b402b428fc30540d8d6a"
     },
     {
       "path": "docs/reference-configs/handoff-protocol.md",
