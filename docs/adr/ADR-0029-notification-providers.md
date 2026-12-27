@@ -5,8 +5,6 @@ title: Notification Providers
 decidedAt: 2026-06-19
 appliesTo:
   - module.architecture-context.contracts
-  - module.architecture-context.cloud
-  - component.architecture-context.cloud.control-plane
 supersedes:
   - adr.0022.no-slack-in-mvp
 ---

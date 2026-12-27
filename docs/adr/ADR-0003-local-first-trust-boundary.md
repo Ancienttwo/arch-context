@@ -3,9 +3,7 @@ schemaVersion: archcontext.adr/v1
 id: adr.0003.local-first-trust-boundary
 title: Local-first Trust Boundary
 decidedAt: 2026-06-19
-appliesTo:
-  - component.architecture-context.cloud.control-plane
-  - module.architecture-context.cloud
+appliesTo: []
 supersedes: []
 ---
 

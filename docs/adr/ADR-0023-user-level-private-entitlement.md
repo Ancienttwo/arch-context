@@ -3,8 +3,7 @@ schemaVersion: archcontext.adr/v1
 id: adr.0023.user-level-private-entitlement
 title: User-level Private Entitlement
 decidedAt: 2026-06-19
-appliesTo:
-  - component.architecture-context.cloud.control-plane
+appliesTo: []
 supersedes: []
 ---
 

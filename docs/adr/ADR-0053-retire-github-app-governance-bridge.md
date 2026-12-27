@@ -4,8 +4,6 @@ id: adr.0053.retire-github-app-governance-bridge
 title: Retire the GitHub App Governance Bridge
 decidedAt: 2026-11-03
 appliesTo:
-  - module.architecture-context.cloud
-  - component.architecture-context.cloud.control-plane
   - component.architecture-context.surfaces.cli
   - module.architecture-context.tooling
 supersedes:

@@ -5,7 +5,6 @@ title: Declared / Observed / Verified
 decidedAt: 2026-06-19
 appliesTo:
   - component.architecture-context.core.review-engine
-  - component.architecture-context.core.reconcile-engine
 supersedes: []
 ---
 

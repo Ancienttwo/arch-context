@@ -8,7 +8,6 @@ appliesTo:
   - module.architecture-context.core
   - component.architecture-context.local-runtime.runtime-daemon
   - component.architecture-context.surfaces.cli
-  - component.architecture-context.surfaces.mcp-local
 supersedes: []
 ---
 

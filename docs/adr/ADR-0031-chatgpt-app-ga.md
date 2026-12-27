@@ -4,10 +4,7 @@ id: adr.0031.chatgpt-app-ga
 title: ChatGPT App GA
 decidedAt: 2026-06-19
 appliesTo:
-  - module.architecture-context.cloud
-  - component.architecture-context.surfaces.mcp-local
   - module.architecture-context.surfaces
-  - component.architecture-context.cloud.control-plane
 supersedes: []
 ---
 

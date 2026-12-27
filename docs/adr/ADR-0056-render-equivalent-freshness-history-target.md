@@ -8,7 +8,6 @@ appliesTo:
   - component.architecture-context.projection-renderer
   - component.architecture-context.core.review-engine
   - component.architecture-context.local-runtime.projection-service
-  - component.architecture-context.local-runtime.projection-apply
   - component.architecture-context.local-runtime.runtime-daemon
   - component.architecture-context.surfaces.cli
 supersedes: []
