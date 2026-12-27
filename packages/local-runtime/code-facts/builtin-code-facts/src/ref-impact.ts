@@ -10,7 +10,6 @@ import { nativeNodeSource, type NativeNode } from "@archcontext/core/projection-
 import {
   EXTRACTION_VERSION,
   MAX_EXTRACTION_SOURCE_BYTES,
-  extractBlobFactsForLanguage,
   extractBlobFactsForLanguageSync,
   isCodeFactsGrammarLoaded,
   languageForPath,
@@ -20,11 +19,6 @@ import { CodeFactsBlobStore, defaultCodeFactsStorePath } from "../../code-facts-
 import { readGitBlobTree } from "../../../storage/git-adapter/src/index";
 import type { RefImpactFacts } from "../../../storage/model-store-yaml/src/ref-impact";
 import { streamGitBlobsChunked } from "./tree-manifest";
-
-export interface ReadBuiltinRefImpactOptions {
-  databasePath?: string;
-  persistToStore?: boolean;
-}
 
 interface CollectedEntrypointPaths {
   neededPaths: Set<string>;
@@ -165,115 +159,11 @@ function inspectRefSelectorTree(
 }
 
 /**
- * Checkout-free historical `--ref` impact resolver (`ADR-0059` §3.1 & §5.3, #409).
- * Resolves flow-step symbol line ranges for arbitrary commits directly from `git ls-tree` +
- * `git_oid_map` + `git cat-file --batch` + `blob_facts` without requiring any live checkout match.
- */
-export async function readBuiltinRefImpactFacts(
-  root: string,
-  base: { model: NativeContextModel; snapshot: NativeContextSnapshot },
-  head: { model: NativeContextModel; snapshot: NativeContextSnapshot },
-  options: ReadBuiltinRefImpactOptions = {}
-): Promise<{ baseFacts?: RefImpactFacts; headFacts?: RefImpactFacts }> {
-  const dbPath = options.databasePath ?? defaultCodeFactsStorePath(root);
-  let store: CodeFactsBlobStore | undefined;
-  try {
-    store = options.persistToStore
-      ? CodeFactsBlobStore.openWritable(dbPath)
-      : CodeFactsBlobStore.openReadOnly(dbPath);
-  } catch {
-    store = undefined;
-  }
-
-  try {
-    const resolveOne = async (
-      input: { model: NativeContextModel; snapshot: NativeContextSnapshot }
-    ): Promise<RefImpactFacts | undefined> => {
-      if (input.snapshot.source !== "ref") return undefined;
-      try {
-        const inspected = inspectRefSelectorTree(root, input.model, input.snapshot);
-        if (!inspected) return undefined;
-
-        const oids = [...new Set(inspected.targetEntries.map((e) => e.objectId))];
-        const oidMap = store ? store.lookupGitOids(oids) : new Map();
-
-        const needStream = inspected.targetEntries.filter((entry) => {
-          const mapped = oidMap.get(entry.objectId);
-          if (!mapped || !mapped.utf8Valid) return true;
-          const cached = store?.readBlobFacts({
-            blobSha256: mapped.blobSha256,
-            language: entry.language,
-            extractorVersion: EXTRACTION_VERSION
-          });
-          return cached === undefined;
-        });
-
-        const streamed = needStream.length > 0
-          ? streamGitBlobsChunked(
-              root,
-              needStream.map((e) => ({ objectId: e.objectId, byteLength: e.byteLength }))
-            )
-          : new Map();
-
-        if (options.persistToStore && store && !store.isReadOnly && streamed.size > 0) {
-          store.putGitOidMappings(
-            [...streamed.values()].map((m) => ({
-              gitOid: m.gitOid,
-              blobSha256: m.blobSha256,
-              byteLength: m.byteLength,
-              utf8Valid: m.utf8Valid
-            }))
-          );
-        }
-
-        const factsByPath = new Map<string, ExtractedBlobFactsV1>();
-        const newlyExtracted: ExtractedBlobFactsV1[] = [];
-
-        for (const entry of inspected.targetEntries) {
-          const mapped = oidMap.get(entry.objectId);
-          if (mapped && mapped.utf8Valid) {
-            const cached = store?.readBlobFacts({
-              blobSha256: mapped.blobSha256,
-              language: entry.language,
-              extractorVersion: EXTRACTION_VERSION
-            });
-            if (cached) {
-              factsByPath.set(entry.path, cached);
-              continue;
-            }
-          }
-          const fresh = streamed.get(entry.objectId);
-          if (!fresh || !fresh.utf8Valid || !fresh.bytes) continue;
-          const parsed = await extractBlobFactsForLanguage(entry.language, fresh.bytes);
-          factsByPath.set(entry.path, parsed);
-          newlyExtracted.push(parsed);
-        }
-
-        if (options.persistToStore && store && !store.isReadOnly && newlyExtracted.length > 0) {
-          store.upsertBlobFactsBatch(newlyExtracted);
-        }
-
-        return bindSelectorsFromBlobFacts(input.model, input.snapshot, factsByPath, inspected.validTreePaths);
-      } catch {
-        return undefined;
-      }
-    };
-
-    const baseFacts = await resolveOne(base);
-    const headFacts = await resolveOne(head);
-    return {
-      ...(baseFacts ? { baseFacts } : {}),
-      ...(headFacts ? { headFacts } : {})
-    };
-  } finally {
-    store?.close();
-  }
-}
-
-/**
- * Synchronous counterpart to `readBuiltinRefImpactFacts` for synchronous `readRefImpact` callers:
- * reads cached `code-facts.sqlite` blobs read-only and falls back to synchronous WASM parsing when
- * grammars have been preloaded via `preloadCodeFactsGrammars()`.
+ * Checkout-free historical `--ref` impact resolver (`ADR-0059` §3.1 & §5.3).
+ * Resolves flow-step symbol line ranges for arbitrary commits from `git ls-tree`, cached
+ * `code-facts.sqlite` blobs (read-only) and `git cat-file --batch`, without a live checkout match.
+ * An uncached blob needs its grammar loaded first through `preloadCodeFactsGrammars()`; without it
+ * that side returns no facts.
  */
 export function readBuiltinRefImpactFactsSync(
   root: string,
