@@ -13,7 +13,7 @@ import {
   type Json,
   type JsonEnvelope,
   type ProjectionSliceV1,
-  type RuntimeVerifyV1
+  type RuntimeVerifyV2
 } from "@archcontext/contracts";
 import { runArchitectureDebtCommand, runContractDriftCommand, selectedProducerFailureEnvelope } from "@archcontext/local-runtime/architecture-debt";
 import { findRepositoryRoot, isGitRevisionArgument } from "@archcontext/local-runtime/git-adapter";
@@ -86,7 +86,7 @@ export function runCheckCommand(args: string[], cwd: string): JsonEnvelope {
 
   const verifyEnvelope = runRuntimeVerifyCommand(cwd, base);
   if (!verifyEnvelope.ok) return { ...verifyEnvelope, requestId: "check" };
-  const verify = verifyEnvelope.data as unknown as RuntimeVerifyV1;
+  const verify = verifyEnvelope.data as unknown as RuntimeVerifyV2;
   let slice: CliCheckSliceResult | undefined;
   if (sliceRequested) {
     const sliceEnvelope = runProjectionSliceCommand({ cwd, base, changedPaths: [] });

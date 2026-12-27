@@ -10,7 +10,7 @@ import {
   type JsonEnvelope,
   type ModelValidationResult,
   type RuntimeVerifyCheck,
-  type RuntimeVerifyV1
+  type RuntimeVerifyV2
 } from "@archcontext/contracts";
 import { loadNativeModelFromModelFiles } from "@archcontext/core/projection-engine";
 import { loadStateMachinesFromArchContext } from "@archcontext/core/state-machine-engine";
@@ -69,7 +69,7 @@ export function runRuntimeVerifyCommand(cwd: string, base: string, options: Runt
 
     const inputs = { modelFiles, model, machines, files };
     const codeFacts = verifyBuiltinCodeFacts(root, options.databasePath);
-    let checks: Omit<RuntimeVerifyV1["checks"], "validate">;
+    let checks: Omit<RuntimeVerifyV2["checks"], "validate">;
     try {
       const found = readChecks(root, base, revisions, inputs, codeFacts);
       // Recheck freshness after all producers finish; if the index or sources moved mid-verify,
@@ -79,7 +79,7 @@ export function runRuntimeVerifyCommand(cwd: string, base: string, options: Runt
       codeFacts.close?.();
     }
     if (readHeadSha(root) !== headSha) throw new NativeContextError("native-context-input-changed", { category: "head-or-tree" });
-    const result: RuntimeVerifyV1 = { schemaVersion: RUNTIME_VERIFY_SCHEMA_VERSION, base, ...revisions, checks: { validate, ...checks } };
+    const result: RuntimeVerifyV2 = { schemaVersion: RUNTIME_VERIFY_SCHEMA_VERSION, base, ...revisions, checks: { validate, ...checks } };
     // SAFETY: The existing producer reports and failure envelopes contain only JSON fields.
     return okEnvelope("verify", result as unknown as Json);
   } catch (error) {
@@ -104,7 +104,7 @@ interface VerifyCodeFactsAdapter {
   close?: () => void;
 }
 
-function readChecks(root: string, base: string, revisions: { baseSha: string; headSha: string }, inputs: VerifyModelInputs, codeFacts: VerifyCodeFactsAdapter): Omit<RuntimeVerifyV1["checks"], "validate"> {
+function readChecks(root: string, base: string, revisions: { baseSha: string; headSha: string }, inputs: VerifyModelInputs, codeFacts: VerifyCodeFactsAdapter): Omit<RuntimeVerifyV2["checks"], "validate"> {
   const { model, machines, files } = inputs;
   const { symbols, builtinReadySelectors, prepareBuiltinSnapshot, assertCodeFactsCompatible, readImports } = codeFacts;
   const docs = () => runDocsAnchorsCommand(root, {}, { model: model(), files: files(), symbols });
