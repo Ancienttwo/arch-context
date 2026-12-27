@@ -70,6 +70,7 @@ export const REFACTOR_RESOLUTION_METRICS = [
   "module.tests.callerCoverage",
   "module.tests.observedTestEdges",
   "module.tests.testFileCount",
+  "module.tests.testReachedFileCount",
   "module.uncertainty.ambiguousOwnership",
   "module.uncertainty.unresolvedImports",
   "moduleDependencies.coChangePairCount",
@@ -268,6 +269,8 @@ export function readSnapshotMetric(
       return module.tests.testFileCount;
     case "module.tests.observedTestEdges":
       return module.tests.observedTestEdges;
+    case "module.tests.testReachedFileCount":
+      return module.tests.testReachedFileCount ?? null;
     case "module.tests.callerCoverage":
       return module.tests.callerCoverage;
     case "module.uncertainty.unresolvedImports":
@@ -446,6 +449,16 @@ export function evaluateResolution(input: RefactorResolutionInputV1): RefactorRe
     observeOutcome(outcome, input, scopeMismatch ? undefined : before, residuals)
   );
 
+  const incompleteTestOutcomes = expectedOutcomes.filter((outcome) => testEvidenceIncomplete(input.afterSnapshot, outcome));
+  for (const outcome of incompleteTestOutcomes) {
+    residuals.push({
+      code: "after-test-evidence-incomplete",
+      subject: outcome.outcomeId,
+      severity: outcome.required ? "error" : "warning"
+    });
+  }
+  const requiredTestEvidenceIncomplete = incompleteTestOutcomes.some((outcome) => outcome.required);
+
   const isCoChangeRecommendation =
     (recommendation.category === "structural_observation" &&
       (recommendation.payload as StructuralObservationPayloadV1).kind === "co-change-coupling") ||
@@ -492,7 +505,7 @@ export function evaluateResolution(input: RefactorResolutionInputV1): RefactorRe
   const unresolvedRequiredSymbolKill = killResult.unresolvedRequiredSymbolKill;
   const disposition = decideDisposition({
     stale: baselineDigestMismatch || scopeMismatch || coverageIncomplete || !indexCoversWorktree ||
-      unresolvedRequiredSymbolKill || coChangeStale || !modelBound || !trackedFilesBound,
+      unresolvedRequiredSymbolKill || requiredTestEvidenceIncomplete || coChangeStale || !modelBound || !trackedFilesBound,
     expectedOutcomes,
     observedOutcomes,
     residuals
@@ -664,8 +677,31 @@ function observeOutcome(
     outcomeId: outcome.outcomeId,
     observedValue,
     satisfied: outcomeSatisfied(outcome, observedValue),
-    direction: outcomeDirection(outcome, observedValue, before)
+    direction: testEvidenceIncomplete(input.afterSnapshot, outcome)
+      ? "unknown"
+      : outcomeDirection(outcome, observedValue, before)
   };
+}
+
+/**
+ * Whether the snapshot measured the outcome's module but cannot decide its test metric. Partial
+ * edge counts are lower bounds and an unattested caller ratio is `null`; `absent` would read
+ * either one as satisfied.
+ */
+function testEvidenceIncomplete(snapshot: ModuleStatisticsSnapshotV1, outcome: RefactorTargetOutcomeV1): boolean {
+  const tests = snapshot.modules.find((module) => module.nodeId === outcome.nodeId)?.tests;
+  if (!tests) return false;
+  switch (outcome.metric as RefactorResolutionMetric) {
+    case "module.tests.callerCoverage":
+      return tests.callerCoverage === null;
+    case "module.tests.testFileCount":
+      return tests.testFileCount === null;
+    case "module.tests.observedTestEdges":
+    case "module.tests.testReachedFileCount":
+      return tests.coverageStatus !== "measured";
+    default:
+      return false;
+  }
 }
 
 function outcomeDirection(
@@ -673,7 +709,7 @@ function outcomeDirection(
   observedValue: number | null,
   before: ModuleStatisticsSnapshotV1 | undefined
 ): RefactorOutcomeDirection {
-  if (!before) return "unknown";
+  if (!before || testEvidenceIncomplete(before, outcome)) return "unknown";
   const beforeValue = readSnapshotMetric(before, outcome.metric as RefactorResolutionMetric, outcome.nodeId, outcome.memberNodeIds);
   if (beforeValue === null || observedValue === null) return "unknown";
   if (beforeValue === observedValue) return "unchanged";

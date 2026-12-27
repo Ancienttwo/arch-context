@@ -163,7 +163,7 @@ function residualCodes(evidence: { residuals: { code: string }[] }): string[] {
 describe("REFACTOR_RESOLUTION_METRICS", () => {
   test("is a closed, sorted, unique vocabulary of pure field paths", () => {
     expect([...REFACTOR_RESOLUTION_METRICS]).toEqual([...new Set(REFACTOR_RESOLUTION_METRICS)].sort());
-    expect(REFACTOR_RESOLUTION_METRICS).toHaveLength(35);
+    expect(REFACTOR_RESOLUTION_METRICS).toHaveLength(36);
     for (const metric of REFACTOR_RESOLUTION_METRICS) {
       expect(metric).not.toContain("<");
       expect(metric.startsWith("repositorySummary.") || metric.startsWith("module.") || metric.startsWith("moduleDependencies.") || metric.startsWith("killList."))
@@ -623,6 +623,61 @@ describe("operator matrix round-trips the frozen validator", () => {
       });
     }
   }
+});
+
+describe("test evidence completeness (#715)", () => {
+  const TEST_FILE = "src/m/a/test/x.test.ts";
+  const trackedFiles = [...TRACKED_FILES, { path: TEST_FILE, lineCount: 5 }];
+  const snapshotWith = (coverage: "complete" | "partial", reached: boolean) => makeSnapshot({
+    trackedFiles,
+    structuralFacts: {
+      coverage,
+      reasonCodes: [],
+      callEdges: reached
+        ? [{ fromPath: TEST_FILE, toPath: "src/m/a/x.ts", fromSymbol: "t", toSymbol: "x", kind: "calls" }]
+        : [],
+      callEdgeCount: reached ? 1 : 0,
+      callEdgeLimit: 1,
+      callEdgeLimitExceeded: coverage === "partial",
+      fileStructures: []
+    }
+  });
+  const verify = (
+    afterSnapshot: ModuleStatisticsSnapshotV1,
+    metric: RefactorResolutionMetric,
+    operator: RefactorOutcomeOperator,
+    required = true
+  ) => evaluate({
+    recommendation: proposalRecommendation({
+      targetOutcomes: [outcome({ metric, nodeId: "component.a", operator, value: null, required })]
+    }),
+    afterSnapshot,
+    afterTrackedFiles: trackedFiles
+  });
+
+  test("complete test evidence decides test-reach outcomes", () => {
+    const evidence = verify(snapshotWith("complete", true), "module.tests.testReachedFileCount", "present");
+    expect(evidence.observedOutcomes[0]!.observedValue).toBe(1);
+    expect(evidence.disposition).toBe("resolved");
+    expect(residualCodes(evidence)).not.toContain("after-test-evidence-incomplete");
+  });
+
+  test("a partial zero and an unknown caller ratio never satisfy `absent` into resolved", () => {
+    for (const [snapshot, metric] of [
+      [snapshotWith("partial", false), "module.tests.observedTestEdges"],
+      [snapshotWith("complete", true), "module.tests.callerCoverage"]
+    ] as const) {
+      const evidence = verify(snapshot, metric, "absent");
+      expect(evidence.disposition).toBe("stale");
+      expect(evidence.residuals).toContainEqual({ code: "after-test-evidence-incomplete", subject: evidence.expectedOutcomes[0]!.outcomeId, severity: "error" });
+    }
+  });
+
+  test("an optional outcome over partial test evidence only warns", () => {
+    const evidence = verify(snapshotWith("partial", false), "module.tests.observedTestEdges", "absent", false);
+    expect(evidence.disposition).not.toBe("stale");
+    expect(evidence.residuals).toContainEqual({ code: "after-test-evidence-incomplete", subject: evidence.expectedOutcomes[0]!.outcomeId, severity: "warning" });
+  });
 });
 
 describe("evaluateResolution direction", () => {

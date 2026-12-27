@@ -278,7 +278,7 @@ function buildUnresolvedEvidence(context: {
     const module = context.modulesById.get(nodeId);
     if (!module) continue;
     if (module.tests.callerCoverage === null) evidence.add(`caller-coverage:${nodeId}`);
-    if (module.tests.coverageStatus === "unknown") evidence.add(`tests:${nodeId}`);
+    if (module.tests.coverageStatus !== "measured") evidence.add(`tests:${nodeId}`);
   }
   // `benefitLedger.rollbackPoint` is agent prose; reading a non-empty string as an observed
   // rollback would invent evidence the instrument never measured.
@@ -294,9 +294,13 @@ export function buildConfidence(
   const affected = classification.affectedNodeIds.map((id) => modulesById.get(id)).filter(isPresent);
   const coverages = affected.map((module) => module.tests.callerCoverage);
   const callerCoverage = affected.length > 0 && coverages.every(isNumber) ? Math.min(...coverages) : null;
-  const testsObserved = affected.length === 0 || affected.some((module) => module.tests.coverageStatus === "unknown")
+  const observedTestEdges = affected.reduce((total, module) => total + (module.tests.observedTestEdges ?? 0), 0);
+  // Partial evidence can prove that a test edge exists, never that none does.
+  const testsObserved = affected.length === 0
+    || affected.some((module) => module.tests.coverageStatus === "unknown")
+    || (observedTestEdges === 0 && affected.some((module) => module.tests.coverageStatus === "partial"))
     ? null
-    : affected.reduce((total, module) => total + (module.tests.observedTestEdges ?? 0), 0) > 0;
+    : observedTestEdges > 0;
   const blocked = classification.scale === "insufficient_evidence" || classification.scale === "model_adoption_required";
   const level = blocked || classification.coverage === "unknown"
     ? "low"

@@ -145,14 +145,37 @@ function measureVirtualMoves(
     createdAt: input.createdAt
   });
   const afterMetrics = snapshotMetrics(afterMeasurement.snapshot, afterMeasurement.structure, targetPair);
-  return { afterMeasurement, afterMetrics };
+  return {
+    afterMeasurement,
+    afterMetrics,
+    untransferredReasons: untransferredMoveReasons(afterMeasurement.structure.ownership, moves)
+  };
+}
+
+/**
+ * Why any move did not end with its destination as the file's only owner. The graph drops edges of
+ * an unowned file, so a failed transfer looks like a resolved cycle and its deltas mean nothing.
+ */
+function untransferredMoveReasons(
+  ownership: ModuleStructureV1["ownership"],
+  moves: readonly RefactorSimulationMoveV1[]
+): string[] {
+  const reasons = new Set<string>();
+  for (const move of moves) {
+    const resolution = ownership.byPath.get(move.path);
+    if (!resolution) reasons.add("moved-path-untracked");
+    else if (resolution.owners.length !== 1 || resolution.owners[0] !== move.toNodeId) {
+      reasons.add("destination-does-not-own-moved-path");
+    }
+  }
+  return [...reasons].sort(compareText);
 }
 
 /**
  * Pure read-only move & cut simulator (#638, P2 Invariant #3).
  * Computes real metric deltas only for whole-file moves; reports explicit `unmeasured` state
- * without fabricating numbers whenever a move names `symbols` or a cut strategy requires
- * virtual module/interface synthesis.
+ * without fabricating numbers whenever a move names `symbols`, a moved file does not end up owned
+ * by its destination, or a cut strategy requires virtual module/interface synthesis.
  */
 export function simulateRefactorPlan(input: SimulateRefactorPlanInputV1): RefactorSimulationResultV1 {
   const moves = input.moves ?? [];
@@ -191,6 +214,22 @@ export function simulateRefactorPlan(input: SimulateRefactorPlanInputV1): Refact
         }
       ]) {
         const simulated = measureVirtualMoves(input, [candidateDef.move], focusPair.nodeIds);
+        if (simulated.untransferredReasons.length > 0) {
+          cutCandidates.push({
+            strategy: candidateDef.strategy,
+            measured: false,
+            measurementStatus: "unmeasured",
+            summary: candidateDef.summary,
+            moves: [candidateDef.move],
+            thinDirectionEdgeDelta: null,
+            crossModuleCycleDelta: null,
+            directionViolationDelta: null,
+            newlyIntroducedViolationCount: null,
+            breaksPair: null,
+            caveats: [`${candidateDef.move.toNodeId} would not own the moved file under its declared source globs.`]
+          });
+          continue;
+        }
         const beforeViolKeys = new Set(input.structure.directionViolations.map((v) => `${v.constraintId}\0${v.fromPath}\0${v.toPath}`));
         const newViolCount = simulated.afterMeasurement.structure.directionViolations
           .filter((v) => !beforeViolKeys.has(`${v.constraintId}\0${v.fromPath}\0${v.toPath}`)).length;
@@ -255,13 +294,15 @@ export function simulateRefactorPlan(input: SimulateRefactorPlanInputV1): Refact
   let resolvedCycles: string[] = [];
   let newlyIntroducedViolations: RefactorSimulationResultV1["newlyIntroducedViolations"] = [];
 
-  if (hasSymbolSubsetMove) {
+  const simulated = !hasSymbolSubsetMove && moves.length > 0 ? measureVirtualMoves(input, moves, activePair) : undefined;
+  if (hasSymbolSubsetMove) unmeasuredReasons = ["symbol-subset-rewrite-unmodeled"];
+  else if (simulated) unmeasuredReasons = simulated.untransferredReasons;
+
+  if (unmeasuredReasons.length > 0) {
     measurementStatus = "unmeasured";
-    unmeasuredReasons = ["symbol-subset-rewrite-unmodeled"];
     afterMetrics = null;
     deltaMetrics = null;
-  } else if (moves.length > 0) {
-    const simulated = measureVirtualMoves(input, moves, activePair);
+  } else if (simulated) {
     afterMetrics = simulated.afterMetrics;
     deltaMetrics = {
       pairThinDirectionEdgeCount: afterMetrics.pairThinDirectionEdgeCount - beforeMetrics.pairThinDirectionEdgeCount,

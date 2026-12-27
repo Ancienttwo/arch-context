@@ -2002,6 +2002,13 @@
               ],
               "minimum": 0
             },
+            "testReachedFileCount": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
             "callerCoverage": {
               "type": [
                 "number",

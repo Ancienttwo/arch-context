@@ -124,15 +124,22 @@ export function isTestPath(path: string): boolean {
   return /(^|\/)(test|tests|__tests__|spec|specs)\//.test(path) || /\.(test|spec)\.[cm]?[jt]sx?$/i.test(path);
 }
 
-/** Computes test file count, incoming test->prod edge count, and covered non-test file ratio for one module. */
+/**
+ * Counts test files, incoming test->production edges and the production files those edges reach.
+ *
+ * With `edgesComplete: false` the edge sets are prefixes, so every edge count is a lower bound and
+ * the status is `partial`. Test reach says nothing about the inbound call boundary, so it is never
+ * reported as `callerCoverage`.
+ */
 export function measureModuleTestCoverage(
   ownedPaths: readonly string[],
   resolvedImportEdges: readonly { from: string; to: string | null }[],
-  callEdges?: readonly { fromPath: string; toPath: string }[]
+  callEdges: readonly { fromPath: string; toPath: string }[],
+  edgesComplete: boolean
 ): {
   testFileCount: number;
   observedTestEdges: number;
-  callerCoverage: number | null;
+  testReachedFileCount: number;
   coverageStatus: "measured" | "partial" | "unknown";
 } {
   const testFileCount = ownedPaths.filter(isTestPath).length;
@@ -141,33 +148,31 @@ export function measureModuleTestCoverage(
     return {
       testFileCount,
       observedTestEdges: 0,
-      callerCoverage: null,
+      testReachedFileCount: 0,
       coverageStatus: "unknown"
     };
   }
   const prodSet = new Set(prodPaths);
-  const coveredTargets = new Set<string>();
+  const reachedTargets = new Set<string>();
   let observedTestEdges = 0;
 
   for (const edge of resolvedImportEdges) {
     if (edge.to !== null && isTestPath(edge.from) && prodSet.has(edge.to)) {
       observedTestEdges += 1;
-      coveredTargets.add(edge.to);
+      reachedTargets.add(edge.to);
     }
   }
-  if (callEdges) {
-    for (const edge of callEdges) {
-      if (isTestPath(edge.fromPath) && prodSet.has(edge.toPath)) {
-        observedTestEdges += 1;
-        coveredTargets.add(edge.toPath);
-      }
+  for (const edge of callEdges) {
+    if (isTestPath(edge.fromPath) && prodSet.has(edge.toPath)) {
+      observedTestEdges += 1;
+      reachedTargets.add(edge.toPath);
     }
   }
   return {
     testFileCount,
     observedTestEdges,
-    callerCoverage: Number((coveredTargets.size / prodPaths.length).toFixed(6)),
-    coverageStatus: "measured"
+    testReachedFileCount: reachedTargets.size,
+    coverageStatus: edgesComplete ? "measured" : "partial"
   };
 }
 

@@ -668,7 +668,9 @@ export function measureModuleStatistics(input: ModuleStatisticsInputV1): ModuleS
         testCoverage: measureModuleTestCoverage(
           ownership.filesByNode.get(node.id) ?? [],
           edges,
-          input.structuralFacts!.callEdges
+          input.structuralFacts!.callEdges,
+          // Test edges come from both reads, so either one being a prefix makes the counts partial.
+          coverage === "complete" && input.structuralFacts!.coverage === "complete"
         ),
         cohesionFinding: lowCohesionFindings?.get(node.id)
       }
@@ -695,8 +697,7 @@ export function measureModuleStatistics(input: ModuleStatisticsInputV1): ModuleS
       importNodeLimitExceeded,
       measurable,
       modules,
-      ownership,
-      hasStructuralFacts: structuralFactsMeasured
+      ownership
     })
   };
 
@@ -812,7 +813,7 @@ function buildModule(context: {
   testCoverage?: {
     testFileCount: number;
     observedTestEdges: number;
-    callerCoverage: number | null;
+    testReachedFileCount: number;
     coverageStatus: "measured" | "partial" | "unknown";
   };
   cohesionFinding?: LowCohesionModuleFindingV1;
@@ -871,7 +872,12 @@ function buildModule(context: {
         }
       }
       : {}),
-    tests: context.testCoverage ?? { testFileCount: null, observedTestEdges: null, callerCoverage: null, coverageStatus: "unknown" },
+    // The code facts list resolved call edges only; a call the index could not resolve is dropped, not
+    // counted. Without that denominator the inbound boundary ratio is unknown, whatever tests reach.
+    tests: {
+      ...(context.testCoverage ?? { testFileCount: null, observedTestEdges: null, coverageStatus: "unknown" as const }),
+      callerCoverage: null
+    },
     uncertainty: {
       unresolvedImports: context.unresolvedImports,
       dynamicInvocation: "unknown",
@@ -898,11 +904,9 @@ function reasonCodes(context: {
   measurable: boolean;
   modules: ModuleStatisticsV1[];
   ownership: OwnershipIndex;
-  hasStructuralFacts: boolean;
 }): RefactorScaleReasonCode[] {
-  const codes = new Set<RefactorScaleReasonCode>();
-  const allMeasured = context.hasStructuralFacts && context.modules.some((m) => m.tests.callerCoverage !== null);
-  if (!allMeasured) codes.add("caller-coverage-unknown");
+  // No producer attests the inbound call boundary yet; see `callerCoverage` in `buildModule`.
+  const codes = new Set<RefactorScaleReasonCode>(["caller-coverage-unknown"]);
   if (!context.measurable) codes.add("code-facts-missing");
   if (context.truncated || context.coverage === "unknown") codes.add("code-facts-truncated");
   if (context.measurable && context.importNodeLimitExceeded) codes.add("code-facts-import-limit");
