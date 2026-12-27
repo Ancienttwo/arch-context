@@ -57,6 +57,17 @@ test("root revalidates hash after canonical validation and leaves concurrent hum
   expect(readFileSync(join(root, "AGENTS.md"), "utf8")).toBe("concurrent human edit\n");
 });
 
+test("root refuses a symlink that replaces the contract during canonical validation", async () => {
+  const { root, human, scope, engine, plan } = await fixture();
+  const validate = scope.validateRootWrite!;
+  const target = join(root, "same-bytes.md");
+  writeFileSync(target, human);
+  scope.validateRootWrite = (repositoryRoot, file) => { validate(repositoryRoot, file); rmSync(join(root, file.path)); symlinkSync(target, join(root, file.path)); };
+  await expect(engine.apply(root, plan(), { approved: true })).rejects.toThrow("symlink");
+  expect(existsSync(join(root, "AGENTS.md.archctx-backup"))).toBe(false);
+  expect(readFileSync(target, "utf8")).toBe(human);
+});
+
 test("root refuses to create a missing contract, even with the exact canonical render (#580)", async () => {
   const { root, engine, plan } = await fixture();
   for (const path of ["AGENTS.md", "CLAUDE.md"]) rmSync(join(root, path));

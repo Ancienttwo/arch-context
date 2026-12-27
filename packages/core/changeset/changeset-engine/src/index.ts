@@ -304,18 +304,19 @@ export class ChangeSetEngine {
     checkProjectionCompatibility?: () => void
   ): void {
     assertSafeTarget(root, path, pathScope(operation, agentContextPaths));
-    if (operation === "write_refactor_decision" || operation === "update_adr_references") assertPathHasNoSymlinkSegments(root, path);
-    if (operation === "render_agent_context") {
+    const rootContract = operation === "render_agent_context" && (path === "AGENTS.md" || path === "CLAUDE.md");
+    if (rootContract) {
       // An earlier operation of this ChangeSet can change which contracts the model designates.
-      if (path === "AGENTS.md" || path === "CLAUDE.md") {
-        assertSafeTarget(root, path, pathScope(operation, this.deps?.agentContextScope?.derive(root) ?? EMPTY_PATH_SET));
-      }
+      assertSafeTarget(root, path, pathScope(operation, this.deps?.agentContextScope?.derive(root) ?? EMPTY_PATH_SET));
       validateRootContractFileWrite(root, { path, expectedHash, body }, this.deps?.agentContextScope);
     }
+    // After the contract validation, which runs caller code.
+    if (rootContract || operation === "write_refactor_decision" || operation === "update_adr_references") assertPathHasNoSymlinkSegments(root, path);
     const absolute = resolve(root, path);
     const existed = existsSync(absolute);
     const backupPath = `${absolute}${CHANGESET_BACKUP_SUFFIX}`;
     const tempPath = operation === "delete_entity" ? undefined : `${absolute}.archctx-tmp-${process.pid}-${sequence}`;
+    if (backups.some((written) => written.backupPath === backupPath && written.existed)) throw new Error(`ChangeSet replaces a file more than once: ${path}`);
     if (existsSync(backupPath)) assertNoInterruptedChangeSet([`${path}${CHANGESET_BACKUP_SUFFIX}`]);
     if (existed) assertExpectedHash(absolute, expectedHash);
     else if (expectedHash !== "missing") throw preimageFailure(`Expected missing file hash for new path: ${path}`);

@@ -147,9 +147,21 @@ export async function withDetachedGitWorktree<T>(root: string, commitSha: string
  * reader that needs only that directory; paths stay relative to `root`.
  */
 export function listGitVisibleFiles(root: string, pathspec?: string): string[] {
+  return listGitFiles(root, "--exclude-standard", pathspec);
+}
+
+/**
+ * `listGitVisibleFiles` plus the files that ignore rules hide, for a reader that must find a file
+ * wherever it lies. Untracked `node_modules` directories are skipped: they dominate the walk.
+ */
+export function listGitWorktreeFiles(root: string, pathspec: string): string[] {
+  return listGitFiles(root, "--exclude=node_modules/", pathspec);
+}
+
+function listGitFiles(root: string, exclude: string, pathspec?: string): string[] {
   let output: string;
   try {
-    output = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z", ...(pathspec === undefined ? [] : ["--", pathspec])], {
+    output = execFileSync("git", ["ls-files", "--cached", "--others", exclude, "-z", ...(pathspec === undefined ? [] : ["--", pathspec])], {
       cwd: root,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],

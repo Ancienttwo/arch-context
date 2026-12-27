@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,6 +55,26 @@ describe("@archcontext/core/changeset-engine", () => {
       operations: [{ op: "write_policy", path: "src/app.ts", expectedHash: "missing", body: "" }]
     });
     expect(engine.preview("/tmp/repo", denied).allowed).toBe(false);
+  });
+
+  test("a ChangeSet that replaces one file twice is not reported as an interrupted ChangeSet", async () => {
+    const modelRoot = tempModelRoot();
+    try {
+      const path = ".archcontext/policies/twice.yaml";
+      const body = "schemaVersion: archcontext.policy/v1\nid: policy.twice\n";
+      mkdirSync(join(modelRoot, ".archcontext/policies"), { recursive: true });
+      writeFileSync(join(modelRoot, path), body, "utf8");
+      const engine = yamlChangeSetEngine();
+      const next = `${body}# next\n`;
+      const draft = engine.plan({
+        id: "changeset.twice", base: { headSha: "abc", worktreeDigest: digest, modelDigest: digest }, reason: { taskSessionId: "task.twice" },
+        operations: [{ op: "write_policy", path, expectedHash: digestJson({ body }), body: next }, { op: "write_policy", path, expectedHash: digestJson({ body: next }), body }]
+      });
+      await expect(engine.apply(modelRoot, draft, { approved: true })).rejects.toThrow(`ChangeSet replaces a file more than once: ${path}`);
+      expect(readFileSync(join(modelRoot, path), "utf8")).toBe(body);
+    } finally {
+      rmSync(modelRoot, { recursive: true, force: true });
+    }
   });
 
   test("previews the per-entity preimage that apply enforces for create, update and delete", () => {
@@ -336,7 +356,10 @@ describe("@archcontext/core/changeset-engine", () => {
       expect(existsSync(join(modelRoot, "docs/architecture/index.md"))).toBe(false);
       writeFileSync(join(modelRoot, carriedPath), carriedBody, "utf8");
 
+      // A write renames a new file into place, so an unchanged inode proves that none happened.
+      const carriedInode = statSync(join(modelRoot, carriedPath), { bigint: true }).ino;
       await expect(engine.apply(modelRoot, plan("changeset.carried", "render_projection"))).resolves.toMatchObject({ status: "applied" });
+      expect(statSync(join(modelRoot, carriedPath), { bigint: true }).ino).toBe(carriedInode);
       expect(readFileSync(join(modelRoot, carriedPath), "utf8")).toBe(carriedBody);
       expect(readFileSync(join(modelRoot, "docs/architecture/index.md"), "utf8")).toBe("# Architecture\n");
     } finally {

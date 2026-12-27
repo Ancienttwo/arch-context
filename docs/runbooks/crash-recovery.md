@@ -45,21 +45,33 @@ before its last write or during cleanup, so an operator decides which content to
 
 1. Make sure that no other archctx write is running. If one was, retry after it finishes. Stop the
    daemon with `archctx daemon stop`.
-2. List everything that the ChangeSet left, files that Git ignores included:
+2. List what the ChangeSet left, files that Git ignores included:
 
    ```sh
-   find . -name node_modules -prune -o \( -name '*.archctx-backup' -o -name '*.archctx-tmp-*' \) -print
-   git status --short
+   find . -name node_modules -prune -o \( -name '*.archctx-backup' -o -name '*.archctx-tmp-[0-9]*-[0-9]*' \) -print
+   git status --short -uall
    ```
 
-3. Choose one direction for the whole ChangeSet. Compare each `<path>.archctx-backup` with `<path>`:
-   - **Go back to the content before the ChangeSet.** Run `mv <path>.archctx-backup <path>` for each
-     backup. A file that the ChangeSet created has no backup, so remove each such untracked file that
-     `git status` shows.
-   - **Keep the new content.** Use this only when every `<path>` has the content that you want. Remove
-     each `<path>.archctx-backup`.
-4. Remove the `*.archctx-tmp-*` files.
-5. Run `archctx validate`, review `git diff`, then plan the ChangeSet again if you went back.
+3. Copy each listed backup, each file that it belongs to, and each untracked or changed file that the
+   ChangeSet could have written to a directory outside the repository. Git cannot restore uncommitted
+   content.
+4. Find every file that the ChangeSet wrote: the operations of its plan, or `git status` when you do
+   not have the plan. Compare each one with its backup and with `git diff`. A file without a backup is
+   one of these:
+   - The ChangeSet created it.
+   - The ChangeSet stopped during cleanup, which removes the backups one at a time. Every write was
+     complete, so each file already has the new content.
+   - The ChangeSet stopped during a rollback, which had already put the old content back.
+5. Choose one direction for the whole ChangeSet:
+   - **Keep the new content** when every file that the ChangeSet wrote has it. This is the result of a
+     stop during cleanup. Remove the backups.
+   - **Go back** when you have the old content of every file that the ChangeSet replaced: from its
+     backup, from Git, or already in place. Run `mv <path>.archctx-backup <path>` for each backup and
+     restore the other files. Move a file aside only when you are sure that the ChangeSet created it.
+     Restoring the remaining backups alone can leave a mix of old and new content.
+6. Remove the listed `<path>.archctx-tmp-<pid>-<n>` files whose `<path>` is a file of the ChangeSet.
+7. Run `archctx validate` and review `git diff`. Plan the ChangeSet again if you went back. Then remove
+   the copies from step 3.
 
 A killed ChangeSet that only created files leaves no backup, so archctx cannot refuse the next write.
 `git status` shows those files.

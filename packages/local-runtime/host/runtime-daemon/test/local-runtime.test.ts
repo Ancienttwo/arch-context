@@ -1570,7 +1570,7 @@ describe("local runtime foundation", () => {
       await expect(plan("changeset.next")).rejects.toMatchObject(refusal(`${path}.archctx-backup`));
       await expect(daemon.sync(root)).rejects.toMatchObject(refusal(`${path}.archctx-backup`));
       await expect(daemon.init(root)).rejects.toMatchObject(refusal(`${path}.archctx-backup`));
-      writeFileSync(join(root, ".gitignore"), ".archcontext/**/*.archctx-backup\n");
+      writeFileSync(join(root, ".gitignore"), "*.archctx-backup\n");
       await expect(plan("changeset.next")).rejects.toMatchObject(refusal(`${path}.archctx-backup`));
 
       // The manual step from docs/runbooks/crash-recovery.md.

@@ -3,10 +3,10 @@ import { canonicalRepositoryRoot, computeWorktreeDigest } from "@archcontext/cor
 import { assertNoInterruptedChangeSet, CHANGESET_BACKUP_SUFFIX, changeSetBaseModelBlockingErrors, projectionPreimageFindings, type ChangeOperation, type ChangeSetDraft, type ChangeSetEngine } from "@archcontext/core/changeset-engine";
 import { loadPracticeWaiverOwnerRegistry, validatePracticeWaiver } from "@archcontext/core/practice-engine";
 import { architectureDocumentationProjectionWorktreeDigest, loadNativeModelFromArchContext } from "@archcontext/core/projection-engine";
-import { listGitVisibleFiles } from "@archcontext/local-runtime/git-adapter";
+import { listGitVisibleFiles, listGitWorktreeFiles } from "@archcontext/local-runtime/git-adapter";
 import type { RuntimeLocalStore } from "@archcontext/local-runtime/local-store-sqlite";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { resolve, sep } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { planOwnershipDelta } from "./ownership-delta-preview";
 import { assertProjectionInvocationSnapshot, projectionInvocationWrites, validateProjectionInvocation, type RuntimeProjectionInvocation } from "./projection-service";
 import { publicFailureEnvelope, publicOperationErrorEnvelope, publicOperationFailure, publicOperationResult } from "./public-operation-failure";
@@ -293,15 +293,11 @@ export class ChangeSetAuthorityService {
 
 /**
  * Callers run this before they read the model: a killed ChangeSet can leave a model file missing,
- * and that error would hide the cause. `.archcontext/` is walked as well because a repository may
- * ignore backups there, for example next to a refactor decision.
+ * and that error would hide the cause. Ignored files count, because a repository's ignore rules can
+ * cover the backups.
  */
 export function refuseInterruptedChangeSet(root: string): void {
-  const model = resolve(root, ".archcontext");
-  const ignored = existsSync(model)
-    ? readdirSync(model, { recursive: true, encoding: "utf8" }).map((path) => `.archcontext/${path.split(sep).join("/")}`)
-    : [];
-  assertNoInterruptedChangeSet([...new Set([...listGitVisibleFiles(root, `*${CHANGESET_BACKUP_SUFFIX}`), ...ignored])]);
+  assertNoInterruptedChangeSet(listGitWorktreeFiles(root, `*${CHANGESET_BACKUP_SUFFIX}`));
 }
 
 export function runtimeWorktreeDigest(root: string, profile: RuntimeWorktreeDigestProfile): string {
