@@ -273,7 +273,7 @@ async function runCliUnchecked(command = "help", args: string[] = [], cwd: strin
     case "help":
     case "--help":
     case "-h": return generalHelpEnvelope();
-    default: return errorEnvelope(command, "AC_SCHEMA_INVALID", `Unknown command ${command}`);
+    default: return cliArgumentFailure(command, `Unknown command ${command}`);
     }
   };
   try {

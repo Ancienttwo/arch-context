@@ -62,7 +62,7 @@ function assertNoSymlinkSegments(absoluteRoot: string, segments: string[], displ
     } catch {
       return;
     }
-    if (stat.isSymbolicLink()) throw new Error(`Refusing to write through symlink: ${displayPath}`);
+    if (stat.isSymbolicLink()) throw new Error(`Refusing to follow symlink: ${displayPath}`);
   }
 }
 
