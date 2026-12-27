@@ -393,7 +393,7 @@ export class ArchctxDaemon implements LocalRuntimeClient {
       const noInstructions = modelOnly || options.noInstructions === true;
       return await this.withWriter(async () => {
         refuseInterruptedChangeSet(root);
-        let initResult: { inferredNodeIds: string[]; instructionsProjection: boolean };
+        let initResult: ReturnType<typeof initializeArchContextModel>;
         try {
           initResult = initializeArchContextModel(root, productName, {
             infer: options.infer === true,
@@ -420,7 +420,8 @@ export class ArchctxDaemon implements LocalRuntimeClient {
             skillsInstalled: false,
             instructionsProjection: initResult.instructionsProjection
           },
-          ...(initResult.inferredNodeIds.length > 0 ? { inferredNodeIds: initResult.inferredNodeIds } : {})
+          ...(options.infer === true ? { inferredNodeIds: initResult.inferredNodeIds } : {}),
+          ...(initResult.warnings ? { warnings: initResult.warnings } : {})
         } as Json);
       });
     } catch (error) { throw publicOperationFailure(error); }
