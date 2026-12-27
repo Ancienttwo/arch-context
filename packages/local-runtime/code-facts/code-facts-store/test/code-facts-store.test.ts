@@ -525,8 +525,8 @@ describe("ADR-0059 Slice S1 contracts & content-addressed SQLite store", () => {
           })
         );
 
-        // Also insert 90 noisy declarations for a separate query BEFORE a concise exact match so SQL ORDER BY bm25
-        // is required before LIMIT candidateLimit even without allowedBlobs.
+        // Also insert 90 noisy declarations for a separate query BEFORE a concise exact match, so bm25 must
+        // order the matches before the limit even without allowedBlobs.
         for (let i = 0; i < 90; i += 1) {
           const sha = (0x2000 + i).toString(16).padStart(64, "0");
           batch.push(
