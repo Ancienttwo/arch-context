@@ -79,7 +79,7 @@ function readWorkspace(root: string, manifestPath: string): Workspace | undefine
   return readManifest(root, manifestPath, (body): Workspace => {
     if (manifestPath === "go.work") return { members: patterns(goWorkMembers(body)), exclude: [], literal: true };
     if (manifestPath === "package.json") {
-      const workspaces = table(JSON.parse(body)).workspaces;
+      const workspaces = table(JSON.parse(body)).workspaces ?? undefined;
       const entries = Array.isArray(workspaces) ? workspaces : table(workspaces).packages;
       // Both JS workspace suffixes historically select direct children.
       return { members: patterns(entries).map(entry => entry.replace(/\/\*\*$/, "/*")), exclude: [] };

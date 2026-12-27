@@ -21,7 +21,7 @@ function text(value: unknown): string {
 
 function packageBins(body: string): string[] {
   const manifest = table(JSON.parse(body));
-  if (manifest.bin === undefined) return [];
+  if (manifest.bin == null) return [];
   // A single command takes the package name without its npm scope.
   return typeof manifest.bin === "string" ? [text(manifest.name).split("/").at(-1)!] : Object.keys(table(manifest.bin));
 }
@@ -50,7 +50,7 @@ function dockerfileDeclaresCommand(body: string): boolean {
 
 /** The Dockerfile a service builds, relative to the repository. Undefined for an image, an inline file or a remote context. */
 function builtDockerfile(service: Record<string, unknown>): string | undefined {
-  if (service.build === undefined) return undefined;
+  if (service.build == null) return undefined;
   const build = typeof service.build === "string" ? { context: service.build } : table(service.build);
   if (build.dockerfile_inline !== undefined) return undefined;
   const context = build.context === undefined ? "." : text(build.context);
@@ -68,7 +68,7 @@ export function discoverDeclaredProcesses(root: string, dirs: readonly string[])
   const built = new Set<string>();
   for (const manifestPath of COMPOSE_FILES) {
     const services = readManifest(root, manifestPath, (body) =>
-      Object.entries(table(table(parseYaml(body, { merge: true, logLevel: "error" }) ?? undefined).services))
+      Object.entries(table(table(parseYaml(body, { merge: true, logLevel: "error" }) ?? undefined).services ?? undefined))
         .map(([name, service]) => ({ name, dockerfile: builtDockerfile(table(service)) })));
     if (!services) continue;
     for (const { name, dockerfile } of services) {

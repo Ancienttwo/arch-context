@@ -123,6 +123,20 @@ describe("workspace inference", () => {
   });
 
   test.each([
+    ["package.json", '{"bin": null, "workspaces": null}', []],
+    ["compose.yaml", "services:\n", []],
+    ["compose.yaml", "services:\n  web:\n    image: nginx\n    build:\n", ["process.compose.web"]]
+  ])("reads an empty optional field in %s as absent: %s", (manifestPath, body, expected) => {
+    const { base, root } = tempRoots();
+    try {
+      writeFileSync(join(root, manifestPath), body);
+      expect(initializeArchContextModel(root, "Empty", { infer: true }).inferredNodeIds).toEqual(expected);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  test.each([
     ["Cargo.toml", "[workspace]\nmembers = ["],
     ["pyproject.toml", "[tool.uv.workspace]\nexclude = 'bad'"],
     ["go.work", "use (\n  ./unfinished\n"],
