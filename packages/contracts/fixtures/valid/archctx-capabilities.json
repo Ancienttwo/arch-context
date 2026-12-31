@@ -2,7 +2,7 @@
   "schemaVersion": "archcontext.capabilities/v1",
   "package": {
     "name": "archctx",
-    "version": "0.22.0"
+    "version": "0.23.0"
   },
   "protocols": {
     "projectionRequest": "archcontext.projection-request/v1",
