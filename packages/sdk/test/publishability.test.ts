@@ -3,7 +3,6 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import { preparePublicContractsReleaseStage, cleanupPublicContractsReleaseStage, readSingleNpmPackEntry } from "../../../scripts/contracts-release-stage.mjs";
 
 /** Local staging only. Publication and release authorization remain separate. */
@@ -46,15 +45,15 @@ test("public SDK stage and contracts tarballs install together, with no backend 
     function pack(cwd: string): string {
       const raw = execFileSync("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", consumer], { cwd, encoding: "utf8" });
       const entry = readSingleNpmPackEntry(JSON.parse(raw));
-      return join(consumer, String(entry.filename));
+      return `file:./${String(entry.filename)}`;
     }
     const contractTarball = pack(contracts.workspace), sdkTarball = pack(sdk.workspace);
     const isolatedTypebox = resolve(root, "packages/contracts/node_modules/@sinclair/typebox");
     const typeboxTarball = pack(existsSync(isolatedTypebox) ? isolatedTypebox : resolve(root, "node_modules/@sinclair/typebox"));
     expect(sdk.manifest.dependencies).toEqual({ "archctx-contracts": contracts.packageJson.version });
     writeFileSync(join(consumer, "package.json"), JSON.stringify({
-      private: true, dependencies: { "archctx-contracts": pathToFileURL(contractTarball).href, "archctx-sdk": pathToFileURL(sdkTarball).href },
-      overrides: { "archctx-contracts": pathToFileURL(contractTarball).href, "@sinclair/typebox": pathToFileURL(typeboxTarball).href }
+      private: true, dependencies: { "archctx-contracts": contractTarball, "archctx-sdk": sdkTarball },
+      overrides: { "archctx-contracts": contractTarball, "@sinclair/typebox": typeboxTarball }
     }));
     execFileSync(process.execPath, ["install", "--ignore-scripts", "--offline"], { cwd: consumer, stdio: "pipe" });
     const result = execFileSync(process.execPath, ["-e", 'import { readNativeContext, readModelSnapshot } from "archctx-sdk"; import { nativeCliTransport } from "archctx-sdk/node"; console.log(typeof readNativeContext, typeof readModelSnapshot, typeof nativeCliTransport)'], { cwd: consumer, encoding: "utf8" });
