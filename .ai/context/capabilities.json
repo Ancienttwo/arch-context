@@ -117,6 +117,25 @@
       ]
     },
     {
+      "id": "module-architecture-context-sdk",
+      "domain": "architecture-context",
+      "name": "sdk",
+      "prefixes": [
+        "packages/sdk"
+      ],
+      "contract_files": {
+        "agents": "AGENTS.md",
+        "claude": "CLAUDE.md"
+      },
+      "architecture_module": "docs/architecture/modules/architecture/context.md",
+      "workstream_dir": "tasks/workstreams/architecture-context/sdk",
+      "lsp_profile": "typescript-lsp",
+      "verification_hints": [
+        "bun run verify",
+        "bun run typecheck"
+      ]
+    },
+    {
       "id": "module-architecture-context-tooling",
       "domain": "architecture-context",
       "name": "tooling",

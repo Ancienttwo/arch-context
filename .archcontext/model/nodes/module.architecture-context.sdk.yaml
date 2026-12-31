@@ -1,0 +1,13 @@
+schemaVersion: archcontext.node/v2
+id: module.architecture-context.sdk
+kind: module
+name: "SDK Workspace"
+status: active
+parent: capability.architecture.context
+summary: "Provides the thin stateless ArchContext native-context and model-snapshot read client, depending only on contracts."
+source:
+  exclude:
+    - "packages/sdk/test/**"
+  include:
+    - "packages/sdk/src/**"
+    - "packages/sdk/package.json"
