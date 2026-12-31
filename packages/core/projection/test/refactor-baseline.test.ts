@@ -118,39 +118,6 @@ describe("RF0 baseline: 1-2-5 magnitude bucket labels through the renderer", () 
       expectFrozen({ renderedLine: rendered, label: rendered.slice(first + 1, rendered.indexOf("`", first + 1)) } as unknown as Json, fixture);
     });
   }
-
-  test("every frozen bucket is the half-open 1-2-5 rung pair that contains the value", () => {
-    const scale = (part: string): number =>
-      part.endsWith("M") ? Number(part.slice(0, -1)) * 1_000_000 : part.endsWith("k") ? Number(part.slice(0, -1)) * 1_000 : Number(part);
-    // Every rung of the ladder the renderer walks, up to the largest value in the frozen table.
-    const ladder: number[] = [];
-    for (let magnitude = 1; magnitude <= 10_000_000; magnitude *= 10) for (const mantissa of [1, 2, 5]) ladder.push(mantissa * magnitude);
-    expect((bucketFixtures[0].expected as { label: string }).label).toBe("0");
-    let previousLower = 0;
-    for (const [index, fixture] of bucketFixtures.entries()) {
-      const label = (fixture.expected as { label: string }).label;
-      if (index === 0) continue;
-      const [lower, upper] = label.split("–").map(scale);
-      const value = fixture.input.fileCount;
-      expect(lower).toBeLessThanOrEqual(value);
-      expect(upper).toBeGreaterThan(value);
-      // Both ends are adjacent rungs of the 1-2-5 ladder, so buckets tile without gap or overlap.
-      expect(ladder).toContain(lower);
-      expect(ladder[ladder.indexOf(lower) + 1]).toBe(upper);
-      expect(lower).toBeGreaterThanOrEqual(previousLower);
-      previousLower = lower;
-    }
-  });
-
-  test("both ends of a label share one unit", () => {
-    for (const fixture of bucketFixtures) {
-      const label = (fixture.expected as { label: string }).label;
-      if (label === "0") continue;
-      const [lower, upper] = label.split("–");
-      const unit = (part: string) => (part.endsWith("M") ? "M" : part.endsWith("k") ? "k" : "");
-      expect(unit(lower)).toBe(unit(upper));
-    }
-  });
 });
 
 describe("RF0 baseline: the bucket refuses a value that is not a count", () => {

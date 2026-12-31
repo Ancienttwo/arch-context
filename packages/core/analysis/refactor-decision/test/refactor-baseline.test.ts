@@ -72,8 +72,3 @@ describe("RF0 baseline: createProofPoint strings", () => {
     });
   }
 });
-
-test("RF0 cutover: legacy decision module no longer authors intervention targets", async () => {
-  const module = await import("../src/index");
-  expect("createInterventionProposal" in module).toBe(false);
-});

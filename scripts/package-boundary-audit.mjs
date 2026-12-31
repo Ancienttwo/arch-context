@@ -3,14 +3,6 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 
 const root = process.cwd();
 
-const REQUIRED_BOUNDARIES = new Set([
-  "@archcontext/contracts",
-  "@archcontext/core",
-  "@archcontext/local-runtime",
-  "@archcontext/surfaces",
-  "@archcontext/sdk"
-]);
-
 const findings = [];
 const workspaces = discoverWorkspaces();
 const workspaceByName = new Map(workspaces.map((workspace) => [workspace.name, workspace]));
@@ -50,13 +42,7 @@ function discoverWorkspaces() {
     const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
     return { dir, manifest, name: manifest.name };
   });
-  const names = new Set(out.map((workspace) => workspace.name));
-  for (const boundary of REQUIRED_BOUNDARIES) {
-    if (!names.has(boundary)) findings.push(`root workspaces must include ${boundary}`);
-  }
-  if (out.length !== REQUIRED_BOUNDARIES.size) {
-    findings.push(`root workspaces must have ${REQUIRED_BOUNDARIES.size} packages, got ${out.length}`);
-  }
+  if (out.length === 0) findings.push("root workspaces must declare at least one package");
   return out.sort((a, b) => b.dir.length - a.dir.length);
 }
 

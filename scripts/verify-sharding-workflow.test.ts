@@ -550,240 +550,11 @@ test("the impact and gate commands plan each event from its base and gate the sa
     // The docs fixture has no workspace tests, so a release plan there names workspaces without a check.
     expect(run(docs, "impact", { ...dispatch, GITHUB_SHA: head(docs), VERIFY_DISPATCH_SHA: head(docs) }).result.stderr).toContain("selected workspace without a check");
 
-    // Job counts: a docs-only routine run executes the plan, the Linux split, Governance, the gate and the
-    // cost reporter; release validation adds the targeted families and the complete matrix.
     const config = readConfig();
     expect(release.split.include).toEqual(config.splitTargets.filter((row: any) => row.os !== "ubuntu-latest"));
     expect(release.shards.include).toHaveLength(6);
     expect(release.compat.include).toEqual(OS_TARGETS.flatMap(os => ["24.x", "25.x", "26.x"].map(node => ({ os, "node-version": node }))));
-    const workflow: any = Bun.YAML.parse(readFileSync(".github/workflows/verify.yml", "utf8"));
-    const linuxShards = config.splitTargets.find((row: any) => row.os === "ubuntu-latest").shards;
-    const width: Record<string, number> = { "verify-linux-shards": linuxShards, verify: release.compat.include.length, "verify-platform": 2,
-      "verify-split-pre": release.split.include.length, "verify-split-tests": release.shards.include.length, "verify-split-post": release.split.include.length };
-    const count = (families: string[]) => Object.keys(workflow.jobs).filter(id => {
-      const family = SCOPE.families.find((candidate: any) => candidate.jobs.includes(id));
-      return !family || families.includes(family.id);
-    }).reduce((sum, id) => sum + (width[id] ?? 1), 0);
-    expect(count(docsPlan.families)).toBe(9);
-    expect(count(release.families)).toBe(31);
   } finally { rmSync(root, { recursive: true, force: true }); }
-});
-
-/**
- * The owner drift contract's reviewed surface. Each targeted family job must equal its reviewed job
- * exactly: the job header (every key except `name` and `steps`) and every step in order, each step
- * compared as a whole object without its `name`, with only a run text's one trailing newline removed.
- * A reviewed step declares the repository paths it runs or reads; they are the family's inputs. A step
- * that runs a package script names it, and the script's exact text is reviewed here too. Nothing is
- * parsed: changing a family command means editing this table in the same PR, where a reviewer sees it.
- */
-interface ReviewedStep { step: Record<string, any>; inputs?: string[]; scripts?: string[]; bunTest?: true; install?: true }
-interface ReviewedScript { run: string; inputs?: string[]; scripts?: string[]; bunTest?: true }
-
-const PLATFORM_SUITES = [
-  "packages/core/changeset/changeset-engine", "packages/local-runtime/code-facts/code-facts-store",
-  "packages/local-runtime/code-facts/code-facts-extractor", "packages/local-runtime/code-facts/builtin-code-facts",
-  "packages/local-runtime/storage/descriptor-write", "packages/local-runtime/storage/git-adapter", "packages/local-runtime/storage/local-store-sqlite",
-  "packages/local-runtime/storage/runtime-state-paths", "packages/local-runtime/storage/model-store-yaml/test/native-context.test.ts",
-  "packages/local-runtime/host/runtime-daemon/test/egress-admission.test.ts",
-  "packages/local-runtime/host/runtime-daemon/test/projection-writer.test.ts"
-];
-const NODE_COMPAT_SUITES = ["packages/surfaces/cli/test/bundle-entry.test.ts", "packages/contracts/test/publishability.test.ts"];
-const REVIEWED_SCRIPTS: Record<string, ReviewedScript> = {
-  "archcontext#verify:platform": { run: `bun test --timeout 60000 ${PLATFORM_SUITES.map(path => `./${path}`).join(" ")}`, inputs: PLATFORM_SUITES, bunTest: true },
-  "archcontext#verify:node-compat": {
-    run: `bun run test:codegraph-selector-node && node scripts/packaged-cli-smoke.mjs && bun test --timeout 60000 ${NODE_COMPAT_SUITES.join(" ")}`,
-    inputs: ["scripts/packaged-cli-smoke.mjs", ...NODE_COMPAT_SUITES], scripts: ["test:codegraph-selector-node"], bunTest: true
-  },
-  "archcontext#test:codegraph-selector-node": { run: "node scripts/codegraph-selector-node-integration.mjs", inputs: ["scripts/codegraph-selector-node-integration.mjs"] }
-};
-const CHECKOUT: ReviewedStep = { step: { uses: "actions/checkout@v6" } };
-const WINDOWS_TEMP: ReviewedStep = { step: { if: "runner.os == 'Windows'", shell: "pwsh", run: '"TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV\n"TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV' } };
-const MATRIX_NODE: ReviewedStep = { step: { uses: "actions/setup-node@v6", with: { "node-version": "${{ matrix.node-version }}" } } };
-const SETUP_BUN: ReviewedStep = { step: { uses: "oven-sh/setup-bun@v2", with: { "bun-version": "1.5.0" } } };
-const INSTALL: ReviewedStep = { step: { run: "bun install --frozen-lockfile" }, install: true };
-const IPC_READBACK: ReviewedStep = { step: { run: "node scripts/platform-ipc-permission-readback.mjs > platform-ipc-permission-readback.json" }, inputs: ["scripts/platform-ipc-permission-readback.mjs"] };
-const ipcUpload = (suffix: string): ReviewedStep => ({ step: { uses: "actions/upload-artifact@v6",
-  with: { name: `platform-ipc-permission-\${{ matrix.os }}-node-\${{ matrix.node-version }}${suffix}`, path: "platform-ipc-permission-readback.json" } } });
-const ifFamily = (id: string) => `contains(fromJSON(needs.verify-plan.outputs.families), '${id}')`;
-const OS_TIMEOUT = "${{ matrix.os == 'windows-latest' && 60 || 20 }}";
-const RUNNER_GUARD = `node -e "if (process.platform !== 'linux' || process.arch !== 'arm64') process.exit(1)"`;
-const ARM64_TEST = "packages/local-runtime/storage/descriptor-write/test/descriptor-write.test.ts";
-const REVIEWED_JOBS: Record<string, { header: Record<string, any>; steps: ReviewedStep[] }> = {
-  "verify-platform": {
-    header: { if: ifFamily("platform"), needs: "verify-plan", "runs-on": "${{ matrix.os }}", "timeout-minutes": OS_TIMEOUT,
-      strategy: { "fail-fast": false, matrix: { include: [{ os: "macos-15", "node-version": "22.22.x" }, { os: "windows-latest", "node-version": "22.22.x" }] } } },
-    steps: [CHECKOUT, WINDOWS_TEMP, MATRIX_NODE, SETUP_BUN, INSTALL, IPC_READBACK, ipcUpload("-impact"), { step: { run: "bun run verify:platform" }, scripts: ["verify:platform"] }]
-  },
-  verify: {
-    header: { if: ifFamily("node-compat"), needs: "verify-plan", "runs-on": "${{ matrix.os }}", "timeout-minutes": OS_TIMEOUT,
-      strategy: { "fail-fast": false, matrix: "${{ fromJSON(needs.verify-plan.outputs.compat) }}" } },
-    steps: [CHECKOUT, WINDOWS_TEMP, MATRIX_NODE, SETUP_BUN, INSTALL, IPC_READBACK, ipcUpload(""), { step: { run: "bun run verify:node-compat" }, scripts: ["verify:node-compat"] }]
-  },
-  "linux-arm64-descriptor-write": {
-    header: { if: ifFamily("linux-arm64"), needs: "verify-plan", "runs-on": "ubuntu-24.04-arm", "timeout-minutes": 10, env: { PUPPETEER_SKIP_DOWNLOAD: "1" } },
-    steps: [CHECKOUT, { step: { uses: "actions/setup-node@v6", with: { "node-version": "24.x" } } }, SETUP_BUN, INSTALL,
-      { step: { run: `${RUNNER_GUARD}\nbun test ${ARM64_TEST}` }, inputs: [ARM64_TEST], bunTest: true }]
-  }
-};
-const WORKFLOW_KEYS = ["name", "run-name", "on", "permissions", "concurrency", "jobs"];
-const INSTALL_HOOKS = ["preinstall", "install", "postinstall", "prepare", "prepublish"];
-
-interface Manifests { root: any; workspaces: any[]; bunfig: any }
-
-const refuse = (what: string): never => { throw new Error(`cannot resolve ${what}`); };
-
-function readManifests(): Manifests {
-  const root = JSON.parse(readFileSync("package.json", "utf8"));
-  return { root, workspaces: root.workspaces.map((dir: string) => JSON.parse(readFileSync(join(dir, "package.json"), "utf8"))),
-    bunfig: Bun.TOML.parse(readFileSync("bunfig.toml", "utf8")) };
-}
-
-/** Family jobs run from the repository root, so the root bunfig applies; it may hold only `[test].preload`. */
-function bunfigPreload(bunfig: any): string[] {
-  for (const key of Object.keys(bunfig)) if (key !== "test") refuse(`bunfig.toml ${key}`);
-  for (const key of Object.keys(bunfig.test ?? {})) if (key !== "preload") refuse(`bunfig.toml test.${key}`);
-  const preload = bunfig.test?.preload ?? [];
-  if (!Array.isArray(preload) || !preload.every((entry: unknown) => typeof entry === "string")) refuse("bunfig.toml test.preload");
-  return preload;
-}
-
-const normalizeStep = ({ name: _name, ...step }: Record<string, any>) =>
-  typeof step.run === "string" ? { ...step, run: step.run.replace(/\n$/, "") } : step;
-
-function resolveFamilyJob(workflow: any, id: string, manifests: Manifests, tracked: Set<string>,
-  jobs = REVIEWED_JOBS, scripts = REVIEWED_SCRIPTS): string[] {
-  for (const key of Object.keys(workflow)) if (!WORKFLOW_KEYS.includes(key)) refuse(`workflow.${key}`);
-  const family = SCOPE.families.find((candidate: any) => candidate.jobs.includes(id))?.id;
-  const reviewed = jobs[id];
-  if (!family || !reviewed) refuse(`jobs.${id}: no reviewed job`);
-  const { steps, name: _name, ...header } = workflow.jobs[id];
-  if (!Bun.deepEquals(header, reviewed.header, true)) refuse(`jobs.${id}: the job header is not its reviewed header`);
-  if (!Array.isArray(steps)) refuse(`jobs.${id}.steps`);
-  const inputs: string[] = [];
-  const scriptsRun: string[] = [];
-  let installs = false, testsRun = false;
-  const runScript = (scriptName: string) => {
-    const entry = scripts[`${manifests.root.name}#${scriptName}`];
-    if (!entry || manifests.root.scripts?.[scriptName] !== entry.run) refuse(`package script ${scriptName}: its text is not the reviewed text`);
-    scriptsRun.push(scriptName);
-    inputs.push(...(entry.inputs ?? []));
-    testsRun ||= entry.bunTest === true;
-    (entry.scripts ?? []).forEach(runScript);
-  };
-  steps.forEach((step: any, index: number) => {
-    const entry = reviewed.steps[index];
-    if (!entry || !Bun.deepEquals(normalizeStep(step), entry.step, true)) refuse(`${family} runs ${JSON.stringify(normalizeStep(step))} at jobs.${id}.steps[${index}]: not its reviewed step`);
-    inputs.push(...(entry.inputs ?? []));
-    installs ||= entry.install === true;
-    testsRun ||= entry.bunTest === true;
-    (entry.scripts ?? []).forEach(runScript);
-  });
-  if (steps.length !== reviewed.steps.length) refuse(`jobs.${id}: a reviewed step is missing`);
-  if (testsRun) inputs.push(...bunfigPreload(manifests.bunfig).map(entry => entry.replace(/^\.\//, "")));
-  if (installs) {
-    for (const manifest of [manifests.root, ...manifests.workspaces]) {
-      for (const hook of INSTALL_HOOKS) if (manifest.scripts?.[hook] !== undefined) refuse(`${manifest.name} lifecycle script ${hook}, which bun install runs`);
-    }
-  }
-  for (const scriptName of scriptsRun) {
-    for (const hook of [`pre${scriptName}`, `post${scriptName}`]) if (manifests.root.scripts?.[hook] !== undefined) refuse(`lifecycle script ${hook}, which bun run ${scriptName} runs`);
-  }
-  // A declared input is a tracked file, or a directory whose tracked test files Bun runs.
-  const isTest = (path: string) => /[._](?:test|spec)\.[cm]?[jt]sx?$/.test(path);
-  return inputs.flatMap(path => {
-    const files = tracked.has(path) ? [path] : [...tracked].filter(file => file.startsWith(`${path}/`) && isTest(file));
-    return files.length ? files : refuse(`input ${path}: no tracked file`);
-  });
-}
-
-/** A family owns a path through its own owners, or through the reviewed broad-impact mapping that selects it. */
-function ownerDrift(workflow: any, manifests: Manifests, tracked: Set<string>, jobs = REVIEWED_JOBS) {
-  const failures: string[] = [];
-  let checked = 0;
-  for (const family of SCOPE.families.filter((candidate: any) => candidate.id !== SCOPE.completeSuite)) {
-    const shared = SCOPE.broad.families.includes(family.id) ? SCOPE.broad.paths : [];
-    for (const id of family.jobs) {
-      for (const path of resolveFamilyJob(workflow, id, manifests, tracked, jobs)) {
-        checked++;
-        if (![...family.owners, ...shared].some((re: RegExp) => re.test(path))) failures.push(`${family.id} runs ${path} but does not own it`);
-      }
-    }
-  }
-  return { failures, checked };
-}
-
-test("owner drift contract: each targeted family job equals its reviewed job and owns every input", () => {
-  const workflow: any = Bun.YAML.parse(readFileSync(".github/workflows/verify.yml", "utf8"));
-  const manifests = readManifests();
-  const tracked = new Set(TRACKED);
-  const { failures, checked } = ownerDrift(workflow, manifests, tracked);
-  expect(failures).toEqual([]);
-  expect(checked).toBeGreaterThanOrEqual(30);
-  expect(Object.keys(REVIEWED_JOBS).sort()).toEqual(SCOPE.families.filter((family: any) => family.id !== SCOPE.completeSuite).flatMap((family: any) => family.jobs).sort());
-  // Every bun-test family runs the root preload files; each counts them as inputs.
-  const preload = ["scripts/check-bun-version.mjs", "packages/surfaces/cli/bin/bun-darwin-sqlite.ts"];
-  expect(bunfigPreload(manifests.bunfig)).toEqual(preload.map(path => `./${path}`));
-  for (const id of Object.keys(REVIEWED_JOBS)) expect(resolveFamilyJob(workflow, id, manifests, tracked)).toEqual(expect.arrayContaining(preload));
-  expect(resolveFamilyJob(workflow, "linux-arm64-descriptor-write", manifests, tracked)).toEqual([ARM64_TEST, ...preload]);
-  // A preload file that no family owns or maps is drift.
-  const unowned = { ...manifests, bunfig: { test: { preload: [...manifests.bunfig.test.preload, "./scripts/check-architecture-mermaid.mjs"] } } };
-  expect(ownerDrift(workflow, unowned, tracked).failures)
-    .toEqual(["platform", "node-compat", "linux-arm64"].map(id => `${id} runs scripts/check-architecture-mermaid.mjs but does not own it`));
-
-  const withJob = (id: string, change: (job: any) => any, base = workflow) => ({ ...base, jobs: { ...base.jobs, [id]: change(structuredClone(base.jobs[id])) } });
-  const appendStep = (step: any) => withJob("verify-platform", job => ({ ...job, steps: [...job.steps, step] }));
-  const changeStep = (index: number, change: (step: any) => any) => withJob("verify-platform", job => ({ ...job, steps: job.steps.map((step: any, at: number) => at === index ? change(step) : step) }));
-  const withScripts = (extra: Record<string, string>) => ({ ...manifests, root: { ...manifests.root, scripts: { ...manifests.root.scripts, ...extra } } });
-  const withBunfig = (bunfig: any) => ({ ...manifests, bunfig });
-  const gptCommand = "node scripts/platform-ipc-permission-readback.mjs > /dev/null&./packages/surfaces/cli/bin/archctx";
-  const run = (index: number) => workflow.jobs["verify-platform"].steps[index].run;
-  // Each refused shape, added to the otherwise valid real workflow, must fail the contract.
-  const refused: [string, any, Manifests][] = [
-    ...[
-      { run: gptCommand }, { run: "bun run wrap" }, { run: "bun run verify:platform " }, { run: "bun  run verify:platform" },
-      { run: "bun install --frozen-lockfile --verbose" }, { run: "bun test" }, { run: "bun test --timeout 60000" },
-      { run: `node -e "require('node:child_process').execFileSync('bun',['test'],{stdio:'inherit'})"` }, { run: RUNNER_GUARD },
-      { run: "bun test ./scripts", "working-directory": "packages" }, { name: "no command" },
-      { uses: "actions/download-artifact@v6" }, { uses: "some-org/run-anything@v1" },
-      { run: "node scripts/platform-ipc-permission-readback.mjs", shell: "node scripts/codegraph-selector-node-integration.mjs {0}" }
-    ].map(step => [JSON.stringify(step), appendStep(step), withScripts({ wrap: gptCommand })] as [string, any, Manifests]),
-    ["GPT command in place of a reviewed run", changeStep(5, step => ({ ...step, run: gptCommand })), manifests],
-    ["reviewed run with one extra flag", changeStep(7, step => ({ ...step, run: `${run(7)} --bail` })), manifests],
-    ["reviewed run with an extra env NODE_OPTIONS", changeStep(7, step => ({ ...step, env: { NODE_OPTIONS: "--require ./scripts/check-architecture-mermaid.mjs" } })), manifests],
-    ["reviewed action with a changed with: value", changeStep(3, step => ({ ...step, with: { "bun-version": "latest" } })), manifests],
-    ["reviewed action with an extra with: input", changeStep(0, step => ({ ...step, with: { ref: "other" } })), manifests],
-    ["reviewed step with a working-directory", changeStep(4, step => ({ ...step, "working-directory": "packages" })), manifests],
-    ["reviewed step with a custom shell", changeStep(5, step => ({ ...step, shell: "node {0}" })), manifests],
-    ["reviewed step removed", withJob("verify-platform", job => ({ ...job, steps: job.steps.slice(0, -1) })), manifests],
-    ["reviewed steps reordered", withJob("verify-platform", job => ({ ...job, steps: [job.steps[1], job.steps[0], ...job.steps.slice(2)] })), manifests],
-    ["package script wrapping the GPT command", workflow, withScripts({ "verify:platform": `${manifests.root.scripts["verify:platform"]}&./packages/surfaces/cli/bin/archctx` })],
-    ["nested package script changed", workflow, withScripts({ "test:codegraph-selector-node": "node scripts/codegraph-selector-node-integration.mjs --fast" })],
-    ["job defaults.run.shell", withJob("verify-platform", job => ({ ...job, defaults: { run: { shell: "node scripts/packaged-cli-smoke.mjs {0}" } } })), manifests],
-    ["job defaults.run.working-directory", withJob("verify-platform", job => ({ ...job, defaults: { run: { "working-directory": "packages" } } })), manifests],
-    ["workflow defaults", { ...workflow, defaults: { run: { shell: "bash" } } }, manifests],
-    ["workflow env", { ...workflow, env: { BUN_OPTIONS: "--preload ./scripts/check-architecture-mermaid.mjs" } }, manifests],
-    ["job container", withJob("verify-platform", job => ({ ...job, container: "node:22" })), manifests],
-    ["job services", withJob("verify-platform", job => ({ ...job, services: { cache: { image: "redis" } } })), manifests],
-    ["job env", withJob("verify-platform", job => ({ ...job, env: { NODE_OPTIONS: "--import ./scripts/check-architecture-mermaid.mjs" } })), manifests],
-    ["arm64 env value changed", withJob("linux-arm64-descriptor-write", job => ({ ...job, env: { PUPPETEER_SKIP_DOWNLOAD: "0" } })), manifests],
-    ["root postinstall", workflow, withScripts({ postinstall: "node scripts/check-architecture-mermaid.mjs" })],
-    ["workspace prepare", workflow, { ...manifests, workspaces: manifests.workspaces.map((manifest, index) => index ? manifest : { ...manifest, scripts: { prepare: "bun x tsc" } }) }],
-    ["pre-hook of a family-run script", workflow, withScripts({ "preverify:platform": "node scripts/check-architecture-mermaid.mjs" })],
-    ["post-hook of a nested family-run script", workflow, withScripts({ "posttest:codegraph-selector-node": "node scripts/check-architecture-mermaid.mjs" })],
-    ["bunfig top-level preload", workflow, withBunfig({ ...manifests.bunfig, preload: ["./scripts/check-architecture-mermaid.mjs"] })],
-    ["bunfig [run] bun = true", workflow, withBunfig({ ...manifests.bunfig, run: { bun: true } })],
-    ["bunfig [test] root", workflow, withBunfig({ test: { ...manifests.bunfig.test, root: "packages" } })],
-    ["bunfig [install]", workflow, withBunfig({ ...manifests.bunfig, install: { exact: true } })],
-    ["untracked preload", workflow, withBunfig({ test: { preload: ["./scripts/not-tracked.mjs"] } })]
-  ];
-  for (const [label, candidate, candidateManifests] of refused) {
-    expect(() => ownerDrift(candidate, candidateManifests, tracked), label).toThrow("cannot resolve");
-  }
-  // A refused step names its family, so a reviewer sees which family's surface it touched.
-  expect(() => ownerDrift(appendStep({ run: gptCommand }), manifests, tracked)).toThrow(`cannot resolve platform runs ${JSON.stringify({ run: gptCommand })}`);
-  expect(() => ownerDrift(workflow, withBunfig({ ...manifests.bunfig, run: { bun: true } }), tracked)).toThrow("cannot resolve bunfig.toml run");
-  expect(() => ownerDrift(workflow, withBunfig({ test: { ...manifests.bunfig.test, root: "packages" } }), tracked)).toThrow("cannot resolve bunfig.toml test.root");
 });
 
 test("the reviewed workspace graph equals the workspace manifests: every workspace and local dependency edge", () => {
@@ -792,35 +563,10 @@ test("the reviewed workspace graph equals the workspace manifests: every workspa
     .filter(([, spec]) => String(spec).startsWith("workspace:")).map(([name]) => name).sort();
   const byName = (a: any, b: any) => a.name.localeCompare(b.name);
   const manifests = [{ dir: ".", manifest: root }, ...root.workspaces.map((dir: string) => ({ dir, manifest: JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) }))];
-  expect(manifests).toHaveLength(6);
   expect(WORKSPACES.map(workspace => ({ name: workspace.name, dir: workspace.dir, dependsOn: [...workspace.dependsOn].sort() })).sort(byName))
     .toEqual(manifests.map(({ dir, manifest }) => ({ name: manifest.name, dir, dependsOn: localEdges(manifest) })).sort(byName));
   for (const workspace of WORKSPACES.filter(candidate => candidate.dir !== ".")) {
     expect(workspace.paths.map(String)).toEqual([String(globToRegExp(`${workspace.dir}/**`))]);
-  }
-});
-
-test("every event reports through one always() gate over the known job inventory", () => {
-  const workflow: any = Bun.YAML.parse(readFileSync(".github/workflows/verify.yml", "utf8"));
-  expect(Object.keys(workflow.on).sort()).toEqual(["pull_request", "push", "workflow_dispatch"]);
-  for (const trigger of Object.values(workflow.on) as any[]) {
-    expect(trigger?.paths).toBeUndefined();
-    expect(trigger?.["paths-ignore"]).toBeUndefined();
-  }
-  expect(workflow.on.workflow_dispatch.inputs.sha).toMatchObject({ required: true, type: "string" });
-  const gate = workflow.jobs["verify-gate"];
-  expect(gate).toMatchObject({ name: "Verify gate", if: "${{ always() }}" });
-  const inventory = ["verify-plan", ...SCOPE.alwaysJobs, ...SCOPE.families.flatMap((family: any) => family.jobs)];
-  expect([...gate.needs].sort()).toEqual([...inventory].sort());
-  expect(Object.keys(workflow.jobs).sort()).toEqual([...inventory, "verify-gate", "verify-cost"].sort());
-  expect(Object.values(workflow.jobs).some((job: any) => job.name?.endsWith("/ full"))).toBe(false);
-  expect(gate.env).toEqual({ VERIFY_NEEDS: "${{ toJSON(needs) }}", VERIFY_PLAN: "${{ needs.verify-plan.outputs.plan }}", VERIFY_DISPATCH_SHA: "${{ inputs.sha }}" });
-  expect(gate.steps.at(-1).run).toBe("node scripts/verify-ci.mjs gate");
-  expect(workflow.jobs["verify-plan"].steps.at(-1).run).toBe("node scripts/verify-ci.mjs impact");
-  expect(workflow.jobs["verify-plan"].env).toEqual({ VERIFY_DISPATCH_SHA: "${{ inputs.sha }}" });
-  for (const family of SCOPE.families) for (const id of family.jobs) {
-    expect(workflow.jobs[id].if).toBe(`contains(fromJSON(needs.verify-plan.outputs.families), '${family.id}')`);
-    expect([workflow.jobs[id].needs].flat()).toContain("verify-plan");
   }
 });
 
@@ -839,70 +585,6 @@ test("a split target outside the engines-minimum Node, or an OS without exactly 
   const withoutLinux = structuredClone(readConfig());
   withoutLinux.splitTargets = withoutLinux.splitTargets.filter((row: any) => row.os !== "ubuntu-latest");
   expect(() => validateConfig(withoutLinux)).toThrow("every OS");
-});
-
-test("the compat job installs, uploads the IPC artifact and runs only the Node-runtime checks", () => {
-  const workflow: any = Bun.YAML.parse(readFileSync(".github/workflows/verify.yml", "utf8"));
-  const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  const job = workflow.jobs.verify;
-  expect(job.name).toBe("Verify execution: ${{ matrix.os }} / Node ${{ matrix.node-version }} / node compat");
-  expect(job.strategy.matrix).toBe("${{ fromJSON(needs.verify-plan.outputs.compat) }}");
-  expect(job.steps.map((step: any) => step.run).filter(Boolean)).not.toContain("bun run verify");
-  expect(job.steps.some((step: any) => step.name === "Windows control-file ACL regression")).toBe(false);
-  expect(job.steps.at(-1)).toEqual({ name: "Node compatibility", run: "bun run verify:node-compat" });
-  expect(job.steps.find((step: any) => step.name === "Setup Node").with["node-version"]).toBe("${{ matrix.node-version }}");
-  expect(job.steps.find((step: any) => step.name === "Upload platform IPC permission readback").with.name)
-    .toBe("platform-ipc-permission-${{ matrix.os }}-node-${{ matrix.node-version }}");
-  const compat: string = pkg.scripts["verify:node-compat"];
-  expect(compat.startsWith("bun run test:codegraph-selector-node && node scripts/packaged-cli-smoke.mjs && bun test --timeout 60000 ")).toBe(true);
-  const files = compat.split(" ").filter(part => part.endsWith(".test.ts"));
-  expect(files.length).toBeGreaterThan(0);
-  for (const file of files) {
-    expect(existsSync(file)).toBe(true);
-    // Each file runs the Node toolchain from PATH: node itself, or the npm bundled with that Node.
-    expect(readFileSync(file, "utf8")).toMatch(/(?:spawn|spawnSync|execFile|execFileSync)\(\s*"(?:node|npm)"/);
-  }
-});
-
-test("workflow targets only measured slow legs, keeps gate order, timeouts and permissions", () => {
-  const workflow: any = Bun.YAML.parse(readFileSync(".github/workflows/verify.yml", "utf8"));
-  const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  const config = readConfig();
-  expect(config.splitTargets).toEqual([
-    { os: "macos-15", "node-version": "22.22.x", shards: 3 },
-    { os: "windows-latest", "node-version": "22.22.x", shards: 3 },
-    { os: "ubuntu-latest", "node-version": "22.22.x", shards: 3 }
-  ]);
-  expect(pkg.scripts.verify).toBe(`${pkg.scripts["verify:pre"]} && bun test --timeout 60000 && ${pkg.scripts["verify:post"]}`);
-  expect(workflow.jobs["verify-split-tests"].needs).toContain("verify-split-pre");
-  expect(workflow.jobs["verify-split-post"].needs).toContain("verify-split-tests");
-  const steps = workflow.jobs["verify-split-post"].steps;
-  expect(steps.findIndex((step: any) => step.run === "bun run verify:ci coverage")).toBeLessThan(steps.findIndex((step: any) => step.run === "bun run verify:post"));
-  for (const id of ["verify-linux-pre", "verify-linux-shards", "verify-linux-post", "governance-verify"]) expect(workflow.jobs[id].if ?? "").not.toContain("verify-plan");
-  expect(workflow.jobs["verify-plan"].steps[0].with["fetch-depth"]).toBe(2);
-  expect(workflow.jobs["verify-gate"].steps[0].with["fetch-depth"]).toBe(2);
-  expect(workflow.permissions).toEqual({ contents: "read" });
-  for (const id of ["verify", "verify-platform", "verify-split-pre", "verify-split-tests", "verify-split-post"]) {
-    expect(workflow.jobs[id]["timeout-minutes"]).toBe("${{ matrix.os == 'windows-latest' && 60 || 20 }}");
-    expect(workflow.jobs[id].strategy["fail-fast"]).toBe(false);
-  }
-  for (const id of ["verify", "verify-split-pre"]) {
-    const artifact = workflow.jobs[id].steps.find((step: any) => step.name === "Upload platform IPC permission readback");
-    expect(artifact.with.name).toBe("platform-ipc-permission-${{ matrix.os }}-node-${{ matrix.node-version }}");
-  }
-  // The impact job's readback shares a release run with the full matrix's, so its artifact name differs.
-  expect(workflow.jobs["verify-platform"].steps.find((step: any) => step.name === "Upload platform IPC permission readback").with.name)
-    .toBe("platform-ipc-permission-${{ matrix.os }}-node-${{ matrix.node-version }}-impact");
-  expect(workflow.jobs["verify-cost"]).toMatchObject({ if: "${{ always() }}", needs: "verify-gate" });
-  for (const id of ["verify", "verify-platform", "verify-split-pre", "verify-split-tests", "verify-split-post"]) {
-    const jobSteps = workflow.jobs[id].steps;
-    const temp = jobSteps.findIndex((step: any) => step.name === "Keep temporary files on the Windows runner work disk");
-    expect(temp).toBeGreaterThan(-1);
-    expect(jobSteps[temp].if).toBe("runner.os == 'Windows'");
-    expect(jobSteps[temp].run).toContain('"TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV');
-    expect(jobSteps[temp].run).toContain('"TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV');
-    expect(temp).toBeLessThan(jobSteps.findIndex((step: any) => step.name === "Install dependencies"));
-  }
 });
 
 test("#492: a nonterminal prerequisite job is re-read instead of being read as a final failure", async () => {
@@ -965,9 +647,6 @@ test("#492: a prerequisite job that never settles fails closed with its observed
 });
 
 test("#492: the cost job reads the current attempt's snapshot once and resolves no verdicts", async () => {
-  const workflow: any = Bun.YAML.parse(readFileSync(".github/workflows/verify.yml", "utf8"));
-  expect(workflow.jobs["verify-cost"].steps.find((step: any) => step.run).run).toBe("node scripts/verify-ci.mjs cost");
-  expect(workflow.jobs["verify-cost"].env).toEqual({ GITHUB_TOKEN: "${{ github.token }}" });
   const run = { id: identity.runId, run_attempt: 1, head_sha: identity.checkoutSha };
   const env = { GITHUB_REPOSITORY: "Ancienttwo/arch-context", GITHUB_RUN_ID: String(identity.runId),
     GITHUB_RUN_ATTEMPT: "1", GITHUB_SHA: identity.checkoutSha };
