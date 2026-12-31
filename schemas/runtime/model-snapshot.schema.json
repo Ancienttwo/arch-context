@@ -1,0 +1,256 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://archctx.repoharness.com/schemas/runtime/model-snapshot.schema.json",
+  "title": "ModelSnapshotV1",
+  "description": "One complete stable or immutable model validation and ownership observation; rejected is distinct from unavailable.",
+  "additionalProperties": false,
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "producerVersion",
+    "snapshot",
+    "completeness",
+    "modelDigest",
+    "inputDigest",
+    "inputs",
+    "validationProfile",
+    "modelValid",
+    "graphValid",
+    "valid",
+    "issueCount",
+    "resolutions"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "archcontext.model-snapshot/v1"
+    },
+    "producerVersion": {
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$",
+      "type": "string"
+    },
+    "snapshot": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "source",
+            "commitSha",
+            "treeOid",
+            "validation"
+          ],
+          "properties": {
+            "source": {
+              "const": "ref"
+            },
+            "commitSha": {
+              "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$",
+              "type": "string"
+            },
+            "treeOid": {
+              "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$",
+              "type": "string"
+            },
+            "validation": {
+              "const": "immutable-tree"
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "source",
+            "headSha",
+            "headTreeOid",
+            "validation"
+          ],
+          "properties": {
+            "source": {
+              "const": "worktree"
+            },
+            "headSha": {
+              "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$",
+              "type": "string"
+            },
+            "headTreeOid": {
+              "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$",
+              "type": "string"
+            },
+            "validation": {
+              "const": "stable-read"
+            }
+          }
+        }
+      ]
+    },
+    "completeness": {
+      "const": "complete"
+    },
+    "modelDigest": {
+      "pattern": "^sha256:[a-f0-9]{64}$",
+      "type": "string"
+    },
+    "inputDigest": {
+      "pattern": "^sha256:[a-f0-9]{64}$",
+      "type": "string"
+    },
+    "inputs": {
+      "type": "array",
+      "items": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "path",
+          "kind",
+          "presence",
+          "contentDigest",
+          "modelFileDigest"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "not": {
+              "anyOf": [
+                {
+                  "pattern": "^/"
+                },
+                {
+                  "pattern": "/$"
+                },
+                {
+                  "pattern": "//"
+                },
+                {
+                  "pattern": "\\\\"
+                },
+                {
+                  "pattern": "^[A-Za-z]:"
+                },
+                {
+                  "pattern": "[\\u0000-\\u001f\\u007f]"
+                },
+                {
+                  "pattern": "(^|/)\\.\\.?(/|$)"
+                }
+              ]
+            }
+          },
+          "kind": {
+            "enum": [
+              "model-file",
+              "projection-profile"
+            ]
+          },
+          "presence": {
+            "enum": [
+              "present",
+              "missing"
+            ]
+          },
+          "contentDigest": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "pattern": "^sha256:[a-f0-9]{64}$",
+                "type": "string"
+              }
+            ]
+          },
+          "modelFileDigest": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "pattern": "^sha256:[a-f0-9]{64}$",
+                "type": "string"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "validationProfile": {
+      "enum": [
+        "default",
+        "repo-harness/v1"
+      ]
+    },
+    "modelValid": {
+      "type": "boolean"
+    },
+    "graphValid": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "valid": {
+      "type": "boolean"
+    },
+    "issueCount": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "resolutions": {
+      "type": "array",
+      "items": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "path",
+          "matched",
+          "ambiguous",
+          "owningCapabilityId"
+        ],
+        "properties": {
+          "path": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "matched": {
+            "type": "boolean"
+          },
+          "ambiguous": {
+            "type": "boolean"
+          },
+          "owningCapabilityId": {
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stableId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "kind": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "source": {
+            "type": "object"
+          },
+          "extensions": {
+            "type": "object"
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}

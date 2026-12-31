@@ -1,5 +1,7 @@
 import {
-  ArchContextErrorSchema,
+  ArchContextErrorSchema, ARCHCONTEXT_PRODUCT_VERSION, ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH,
+  ModelSnapshotSchema, modelSnapshotInputDigest, modelDigestFromFileDigests,
+  type ModelSnapshotV1,
   ERROR_CATALOG,
   NATIVE_CONTEXT_LIMITS,
   NATIVE_CONTEXT_PROFILE,
@@ -87,4 +89,56 @@ export function sameNativeObservation(left: NativeReadResult, right: NativeReadR
       ? a.snapshot.commitSha === b.snapshot.commitSha && a.snapshot.treeOid === b.snapshot.treeOid
       : a.snapshot.source === "worktree" && b.snapshot.source === "worktree"
         && a.snapshot.headSha === b.snapshot.headSha && a.snapshot.headTreeOid === b.snapshot.headTreeOid);
+}
+
+/** Explicit complete validation/ownership read, separate from the native profile. */
+export interface ModelSnapshotTransport {
+  readModelSnapshot(selector: NativeContextSelector, paths: readonly string[]): Promise<{ stdout: string; exitCode: number }>;
+}
+export type ModelSnapshotReadResult =
+  | { status: "observed"; value: ModelSnapshotV1 }
+  | Extract<NativeReadResult, {status: "unavailable"}>;
+
+export async function readModelSnapshot(transport: ModelSnapshotTransport, selector: NativeContextSelector, paths: readonly string[] = []): Promise<ModelSnapshotReadResult> {
+  const invalid: ModelSnapshotReadResult = { status: "unavailable", reason: "invalid-response" };
+  if (!isImmutableSelector(selector)) return { status: "unavailable", reason: "invalid-selector" };
+  let response: Awaited<ReturnType<ModelSnapshotTransport["readModelSnapshot"]>>;
+  try { response = await transport.readModelSnapshot(selector, paths); }
+  catch { return { status: "unavailable", reason: "transport" }; }
+  try {
+    if (Buffer.byteLength(response.stdout, "utf8") > NATIVE_CONTEXT_LIMITS.responseBytes) return invalid;
+    const envelope = JSON.parse(response.stdout);
+    if (envelope?.schemaVersion !== "archcontext.envelope/v1" || envelope.requestId !== "model.snapshot") return invalid;
+    const error = envelope.error;
+    if (envelope.ok === false && envelope.data === undefined && response.exitCode === 1 && error && typeof error.code === "string"
+      && Object.hasOwn(ERROR_CATALOG, error.code) && validateJsonSchema(ArchContextErrorSchema as Schema, error).valid)
+      return { status: "unavailable", reason: "backend", code: error.code, ...(typeof error.reasonCode === "string" ? { reasonCode: error.reasonCode } : {}) };
+    if (envelope.ok !== true || envelope.error !== undefined || response.exitCode !== 0
+      || !validateJsonSchema(ModelSnapshotSchema as unknown as Schema, envelope.data).valid) return invalid;
+    const value = envelope.data as ModelSnapshotV1;
+    if (value.producerVersion !== ARCHCONTEXT_PRODUCT_VERSION || value.snapshot.source !== selector.source
+      || (selector.source === "ref" && value.snapshot.source === "ref" && value.snapshot.commitSha.toLowerCase() !== selector.ref.toLowerCase())) return invalid;
+    const profile = value.inputs.filter(input => input.kind === "projection-profile");
+    const model = value.inputs.filter(input => input.kind === "model-file");
+    if (profile.length !== 1 || profile[0]!.path !== ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH
+      || profile[0]!.modelFileDigest !== null || ((profile[0]!.contentDigest === null) !== (profile[0]!.presence === "missing"))
+      || (profile[0]!.presence === "missing" && value.validationProfile !== "default")
+      || model.some(input => input.presence !== "present" || input.contentDigest === null || input.modelFileDigest === null)
+      || value.inputs.some((input, i) => i > 0 && value.inputs[i-1]!.path >= input.path)) return invalid;
+    if (modelDigestFromFileDigests(model.map(input => ({ path: input.path, digest: input.modelFileDigest! }))) !== value.modelDigest
+      || modelSnapshotInputDigest(value) !== value.inputDigest) return invalid;
+    if (value.valid !== (value.modelValid && value.graphValid === true)
+      || value.modelValid !== (value.graphValid !== null)
+      || (value.valid ? value.issueCount !== 0 : value.issueCount === 0)
+      || (value.valid ? value.resolutions.length !== paths.length || value.resolutions.some((item, index) => item.path !== paths[index]) : value.resolutions.length !== 0)) return invalid;
+    return { status: "observed", value };
+  } catch { return invalid; }
+}
+
+/** Current complete accepted observation only, from the same trusted project transport.
+ * Rejected and unavailable are never equivalent to a prior acceptable observation.
+ */
+export function sameModelObservation(a: ModelSnapshotReadResult, b: ModelSnapshotReadResult): boolean {
+  return a.status === "observed" && b.status === "observed" && a.value.valid && b.value.valid
+    && a.value.inputDigest === b.value.inputDigest;
 }

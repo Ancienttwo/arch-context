@@ -74,6 +74,7 @@ import {
 import { runDecideCommand, runScanCommand, runVerifyV2Command } from "./commands/radar";
 import { installMarker, uninstallMarker } from "./local-hardening";
 import { preloadCodeFactsGrammars } from "@archcontext/local-runtime/builtin-code-facts";
+import { runModelSnapshotCommand } from "./model-snapshot";
 import { runNativeContextCommand } from "./native-context";
 import { runRefImpactCommand } from "./ref-impact";
 
@@ -176,6 +177,7 @@ function isDaemonHostRoutedCommand(command: string, args: string[], deps: CliRun
 }
 
 async function runCliUnchecked(command = "help", args: string[] = [], cwd: string, deps: CliRuntimeDeps = {}) {
+  if (command === "model" && args[0] === "snapshot") return runModelSnapshotCommand(args.slice(1), cwd);
   if (
     !GRAMMAR_SKIP_COMMANDS.has(command)
     && !isDaemonHostRoutedCommand(command, args, deps)
