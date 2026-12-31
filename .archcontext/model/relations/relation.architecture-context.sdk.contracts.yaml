@@ -1,0 +1,6 @@
+id: "relation.architecture-context.sdk.contracts"
+intent: "Validate stateless native-context and model-snapshot receipts against shared contracts"
+kind: "depends-on"
+schemaVersion: "archcontext.relation/v1"
+source: "module.architecture-context.sdk"
+target: "module.architecture-context.contracts"

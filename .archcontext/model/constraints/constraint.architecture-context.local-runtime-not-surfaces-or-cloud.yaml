@@ -1,9 +1,10 @@
 id: "constraint.architecture-context.local-runtime-not-surfaces-or-cloud"
-name: "Local runtime does not depend on surfaces"
-rationale: "Surfaces build on the runtime. The runtime may depend on contracts and core, and must not import surfaces. See scripts/package-boundary-audit.mjs."
+name: "Local runtime does not depend on surfaces or SDK"
+rationale: "Surfaces and the public SDK build on the runtime/CLI boundary. The runtime may depend on contracts and core, and must not import surfaces or SDK. See scripts/package-boundary-audit.mjs."
 rule:
   targets:
     - "module.architecture-context.surfaces"
+    - "module.architecture-context.sdk"
   type: "forbid-dependency"
 schemaVersion: "archcontext.constraint/v1"
 scope:

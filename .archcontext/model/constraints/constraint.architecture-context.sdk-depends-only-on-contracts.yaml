@@ -1,0 +1,14 @@
+id: "constraint.architecture-context.sdk-depends-only-on-contracts"
+name: "SDK depends only on contracts"
+rationale: "The public SDK is a thin stateless read client that invokes the installed CLI over a replaceable transport. Allowed: sdk -> contracts. Mirrors scripts/package-boundary-audit.mjs: client must depend only on contracts."
+rule:
+  targets:
+    - "module.architecture-context.core"
+    - "module.architecture-context.local-runtime"
+    - "module.architecture-context.surfaces"
+  type: "forbid-dependency"
+schemaVersion: "archcontext.constraint/v1"
+scope:
+  nodes:
+    - "module.architecture-context.sdk"
+severity: "error"

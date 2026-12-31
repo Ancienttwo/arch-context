@@ -118,7 +118,7 @@ table.matrix { border-collapse: separate; border-spacing: 4px; font-size: 13px; 
 <section>
 <h2 class="caption">1 · Layered overview</h2>
 <div class="board" style="height:1300px">
-  <div class="kicker">ARCHCONTEXT · ARCHITECTURE · 2df72eb3</div>
+  <div class="kicker">ARCHCONTEXT · ARCHITECTURE · fa5668cc</div>
   <div class="title">Layered overview</div>
   <div class="legend">Thin line · caller or declared relation &nbsp; Thick line · measured value imports<br>Dashed box · external actor</div>
 
@@ -127,17 +127,19 @@ table.matrix { border-collapse: separate; border-spacing: 4px; font-size: 13px; 
   <div class="band" style="left:64px;top:600px;width:1104px;height:176px"></div>
   <div class="band" style="left:64px;top:808px;width:1104px;height:176px"></div>
   <div class="band" style="left:64px;top:1016px;width:1104px;height:176px"></div>
-  <div class="layer" style="left:88px;top:244px"><b>L1</b> Surfaces<small>CLI · hooks</small></div>
+  <div class="layer" style="left:88px;top:244px"><b>L1</b> Surfaces &amp; SDK<small>CLI · hooks · thin client</small></div>
   <div class="layer" style="left:88px;top:452px"><b>L2</b> Local runtime<small>daemon · store · RPC</small></div>
   <div class="layer" style="left:88px;top:660px"><b>L3</b> Engines<small>domain logic · renderer</small></div>
   <div class="layer" style="left:88px;top:868px"><b>L4</b> Contracts<small>shared by every layer</small></div>
   <div class="layer" style="left:88px;top:1076px"><b>T</b> Dev tooling<small>scripts/ (dev-time)</small></div>
 
-  <div class="node k-external" style="left:616px;top:220px;width:528px;height:104px">
-    <span><b>Operator</b></span><small>developer shell · agent hosts · browser</small></div>
+  <div class="node k-external" style="left:868px;top:220px;width:276px;height:104px">
+    <span><b>Operator</b></span><small>shell · agent hosts · browser</small></div>
 
   <a class="node k-app" data-module="surfaces" href="modules/architecture/context.md" style="left:296px;top:220px;width:288px;height:104px">
-    <span><b>Surfaces</b> <span class="loc">3.5k</span></span><small>CLI · hooks</small><span class="id">surfaces</span></a>
+    <span><b>Surfaces</b> <span class="loc">3.6k</span></span><small>CLI · hooks</small><span class="id">surfaces</span></a>
+  <a class="node k-app" data-module="sdk" href="modules/architecture/context.md" style="left:616px;top:220px;width:220px;height:104px">
+    <span><b>SDK</b> <span class="loc">181</span></span><small>stateless read client</small><span class="id">sdk</span></a>
 
   <a class="node k-compose" data-module="local-runtime" href="modules/architecture/context.md" style="left:296px;top:428px;width:832px;height:104px">
     <span><b>Local runtime</b> <span class="loc">28.4k</span></span><small>singleton host · repository daemon · SQLite · built-in code facts</small><span class="id">local-runtime</span></a>
@@ -145,14 +147,14 @@ table.matrix { border-collapse: separate; border-spacing: 4px; font-size: 13px; 
   <a class="node k-kernel" data-module="core" href="modules/architecture/context.md" style="left:296px;top:636px;width:288px;height:104px">
     <span><b>Core engines</b> <span class="loc">16.7k</span></span><small>ChangeSet · policy · ledger · review</small><span class="id">core</span></a>
   <a class="node k-kernel" data-module="renderer" href="modules/architecture/context.md" style="left:632px;top:636px;width:264px;height:104px">
-    <span><b>Projection renderer</b> <span class="loc">6.3k</span></span><small>model → docs · provenance</small><span class="id">renderer</span></a>
+    <span><b>Projection renderer</b> <span class="loc">6.5k</span></span><small>model → docs · provenance</small><span class="id">renderer</span></a>
   <a class="node k-kernel" data-module="state-machine-engine" href="modules/architecture/context.md" style="left:944px;top:636px;width:208px;height:104px">
     <span><b>State machines</b> <span class="loc">291</span></span><small>reachability · deadlocks</small><span class="id">state-machine-engine</span></a>
 
   <a class="node k-contract" data-module="contracts" href="modules/architecture/context.md" style="left:296px;top:844px;width:400px;height:104px">
     <span><b>Contracts</b> <span class="loc">11.6k</span></span><small>schemas · envelopes · digests · ports</small><span class="id">contracts</span></a>
   <a class="node k-contract" data-module="capability-root" href="modules/architecture/context.md" style="left:728px;top:844px;width:400px;height:104px">
-    <span><b>Capability root</b> <span class="loc">24.4k</span></span><small>published repository and runtime schemas</small><span class="id">capability-root</span></a>
+    <span><b>Capability root</b> <span class="loc">24.8k</span></span><small>published repository and runtime schemas</small><span class="id">capability-root</span></a>
 
   <a class="node k-app" data-module="tooling" href="modules/architecture/context.md" style="left:296px;top:1052px;width:560px;height:104px">
     <span><b>Dev tooling</b> <span class="loc">6.1k</span></span><small>verify · release · readbacks (scripts/)</small><span class="id">tooling</span></a>
@@ -168,8 +170,10 @@ table.matrix { border-collapse: separate; border-spacing: 4px; font-size: 13px; 
       <marker id="a-import" viewBox="0 0 4 4" refX="2" refY="2" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L4 2 L0 4 Z" fill="#2B2F36"/></marker>
       <marker id="a-call" viewBox="0 0 4 4" refX="2" refY="2" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7079"/></marker>
     </defs>
+    <path class="e-call" d="M864 272 H840" marker-end="url(#a-call)"/>
     <path class="e-call" d="M612 272 H588" marker-end="url(#a-call)"/>
     <path class="e-import" d="M400 324 V424" marker-end="url(#a-import)"/>
+    <path class="e-import" d="M726 324 V380 H1192 V976 H496 V952" marker-end="url(#a-import)"/>
     <path class="e-import" d="M380 532 V632" marker-end="url(#a-import)"/>
     <path class="e-import" d="M780 532 V632" marker-end="url(#a-import)"/>
     <path class="e-import" d="M1060 532 V632" marker-end="url(#a-import)"/>
@@ -184,11 +188,11 @@ table.matrix { border-collapse: separate; border-spacing: 4px; font-size: 13px; 
 
     <path class="e-import" d="M292 1104 H252 V500 H292" marker-end="url(#a-import)"/>
   </svg>
-  <div class="badge" style="left:408px;top:368px">33</div>
+  <div class="badge" style="left:408px;top:368px">34</div>
   <div class="badge" style="left:388px;top:576px">76</div>
-  <div class="badge" style="left:788px;top:576px">31</div>
+  <div class="badge" style="left:788px;top:576px">32</div>
   <div class="badge" style="left:1068px;top:576px">6</div>
-  <div class="badge" style="left:278px;top:660px">62</div>
+  <div class="badge" style="left:278px;top:660px">63</div>
   <div class="badge" style="left:428px;top:790px">34</div>
   <div class="badge" style="left:594px;top:644px">1</div>
   <div class="badge" style="left:594px;top:720px">12</div>
@@ -197,9 +201,10 @@ table.matrix { border-collapse: separate; border-spacing: 4px; font-size: 13px; 
   <div class="badge" style="left:1108px;top:786px">1</div>
 
   <div class="badge" style="left:258px;top:800px">10</div>
+  <div class="badge" style="left:1196px;top:660px">2</div>
   <div class="elabel" style="left:888px;top:786px">declared call</div>
   <div class="note" style="left:880px;top:1024px;width:288px">Board 2 lists all measured imports, including the smaller links omitted here.</div>
-  <div class="foot" style="left:64px;top:1232px">Node sizes show non-test lines measured at 2df72eb3. Each node opens the shared capability document.</div>
+  <div class="foot" style="left:64px;top:1232px">Node sizes show non-test lines measured at fa5668cc. Each node opens the shared capability document.</div>
 </div>
 </section>
 
@@ -207,22 +212,23 @@ table.matrix { border-collapse: separate; border-spacing: 4px; font-size: 13px; 
 <section>
 <h2 class="caption">2 · Dependency direction (measured)</h2>
 <div class="board" style="height:1000px">
-  <div class="kicker">ARCHCONTEXT · DEPENDENCIES · 2df72eb3</div>
+  <div class="kicker">ARCHCONTEXT · DEPENDENCIES · fa5668cc</div>
   <div class="title">Dependency direction (measured)</div>
   <div class="legend"><span class="swatch h1"></span>1–5<span class="swatch h2"></span>6–20<span class="swatch h3"></span>21–50<span class="swatch h4"></span>51+ value imports<br><span class="swatch forbid"></span>forbidden, satisfied</div>
-  <div class="panel" style="left:64px;top:184px;width:1180px">
+  <div class="panel" style="left:64px;top:184px;width:1200px">
     <table class="matrix">
-      <tr><th></th><th>contracts</th><th>schemas</th><th>core</th><th>renderer</th><th>sme</th><th>runtime</th><th>surfaces</th><th>tooling</th></tr>
-      <tr><th class="row">contracts</th><td>·</td><td>—</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td>—</td></tr>
-      <tr><th class="row">schemas</th><td>—</td><td>·</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
-      <tr><th class="row">core</th><td class="h3">34</td><td>—</td><td>·</td><td class="h1">1</td><td>—</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td>—</td></tr>
-      <tr><th class="row">renderer</th><td class="h3">23</td><td>—</td><td class="h2">12</td><td>·</td><td class="h1">1</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td>—</td></tr>
-      <tr><th class="row">sme</th><td class="h1">1</td><td class="h1">1</td><td class="h1">1</td><td>—</td><td>·</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td>—</td></tr>
-      <tr><th class="row">runtime</th><td class="h4">62</td><td class="h2">6</td><td class="h4">76</td><td class="h3">31</td><td class="h2">6</td><td>·</td><td class="forbid">forbidden · 0</td><td>—</td></tr>
-      <tr><th class="row">surfaces</th><td class="h2">15</td><td class="h1">1</td><td class="h2">6</td><td class="h1">3</td><td>—</td><td class="h3">33</td><td>·</td><td>—</td></tr>
-      <tr><th class="row">tooling</th><td class="h2">8</td><td>—</td><td class="h1">4</td><td class="h1">2</td><td class="h1">1</td><td class="h2">10</td><td class="h1">4</td><td>·</td></tr>
+      <tr><th></th><th>contracts</th><th>schemas</th><th>core</th><th>renderer</th><th>sme</th><th>runtime</th><th>surfaces</th><th>sdk</th><th>tooling</th></tr>
+      <tr><th class="row">contracts</th><td>·</td><td>—</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td>—</td></tr>
+      <tr><th class="row">schemas</th><td>—</td><td>·</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
+      <tr><th class="row">core</th><td class="h3">34</td><td>—</td><td>·</td><td class="h1">1</td><td>—</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td>—</td></tr>
+      <tr><th class="row">renderer</th><td class="h3">23</td><td>—</td><td class="h2">12</td><td>·</td><td class="h1">1</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td>—</td></tr>
+      <tr><th class="row">sme</th><td class="h1">1</td><td class="h1">1</td><td class="h1">1</td><td>—</td><td>·</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td>—</td></tr>
+      <tr><th class="row">runtime</th><td class="h4">63</td><td class="h2">6</td><td class="h4">76</td><td class="h3">32</td><td class="h2">6</td><td>·</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td>—</td></tr>
+      <tr><th class="row">surfaces</th><td class="h2">17</td><td class="h1">1</td><td class="h2">7</td><td class="h1">3</td><td>—</td><td class="h3">34</td><td>·</td><td>—</td><td>—</td></tr>
+      <tr><th class="row">sdk</th><td class="h1">2</td><td>—</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td class="forbid">forbidden · 0</td><td>·</td><td>—</td></tr>
+      <tr><th class="row">tooling</th><td class="h2">8</td><td>—</td><td class="h1">4</td><td class="h1">2</td><td class="h1">1</td><td class="h2">10</td><td class="h1">4</td><td>—</td><td>·</td></tr>
     </table>
-    <p class="foot">Value imports between groups, excluding tests and type-only edges. SME denotes the state machine engine. All measured imports resolved at 2df72eb3.</p>
+    <p class="foot">Value imports between groups, excluding tests and type-only edges. SME denotes the state machine engine. Measured at fa5668cc; 4 JSON schema subpath imports in packages/sdk/src/index.ts (@archcontext/contracts/schemas/*) are unresolved by the static TS resolver and map to schemas/ via tsconfig and public contracts staging.</p>
   </div>
   <div class="panel" style="left:1284px;top:184px;width:332px">
     <div class="meta mono" style="font-size:12px;color:#5A5F68">R-A1 · Reading the matrix</div>
@@ -393,7 +399,7 @@ projection receipts · freshness</p>
     <div class="remark">
       <div class="meta">R-A2 · Measurement scope</div>
       <h3>Files outside the map</h3>
-      <p>The eight groups omit 15 files with 4,387 lines in total. The largest are the evaluation runner and the workflow hook library. These totals describe the map grouping only.</p>
+      <p>The nine groups omit 15 files with 4,387 lines in total. The largest are the evaluation runner and the workflow hook library. These totals describe the map grouping only.</p>
       <div class="ref">evals/run.ts:1<br>.ai/hooks/lib/workflow-state.sh:1</div>
     </div>
     <div class="remark">
@@ -405,7 +411,7 @@ projection receipts · freshness</p>
   </div>
   <div class="panel" style="left:64px;top:544px;width:1552px">
     <h3>Module documents</h3>
-    <p>All eight groups belong to the same capability. Its shared document covers contracts, schemas, core engines, rendering, state machines, local runtime, CLI and tooling.</p>
+    <p>All nine groups belong to the same capability. Its shared document covers contracts, schemas, core engines, rendering, state machines, local runtime, CLI, SDK and tooling.</p>
     <a href="modules/architecture/context.md">Architecture Context · capability document →</a>
   </div>
 </div>
@@ -416,8 +422,8 @@ projection receipts · freshness</p>
 {
   "schema": "archimap/v1",
   "project": "ArchContext",
-  "base": "2df72eb3",
-  "generated": "2026-12-12",
+  "base": "fa5668cc",
+  "generated": "2027-01-01",
   "sources": [".archcontext/model", "measure.ts archimap-measure/v1"],
   "boards": ["overview", "dependencies", "topology", "sequence", "interfaces", "remarks-and-documents"],
   "modules": [
@@ -428,6 +434,7 @@ projection receipts · freshness</p>
     { "id": "state-machine-engine", "label": "State machine engine", "include": ["packages/core/analysis/state-machine-engine/src/**"], "exclude": [], "nodes": ["component.architecture-context.core.state-machine-engine"], "docs": ["docs/architecture/modules/architecture/context.md"] },
     { "id": "local-runtime", "label": "Local runtime", "include": ["packages/local-runtime/**/src/**"], "exclude": ["packages/local-runtime/**/test/**"], "nodes": ["module.architecture-context.local-runtime", "component.architecture-context.local-runtime.egress-admission", "component.architecture-context.local-runtime.explorer-server", "component.architecture-context.local-runtime.external-documentation", "component.architecture-context.local-runtime.local-store-sqlite", "component.architecture-context.local-runtime.projection-paths", "component.architecture-context.local-runtime.projection-service", "component.architecture-context.local-runtime.public-entrypoints", "component.architecture-context.local-runtime.recommendations", "component.architecture-context.local-runtime.rpc-client", "component.architecture-context.local-runtime.rpc-server", "component.architecture-context.local-runtime.runtime-daemon", "component.architecture-context.local-runtime.runtime-state-paths"], "docs": ["docs/architecture/modules/architecture/context.md"] },
     { "id": "surfaces", "label": "Surfaces", "include": ["packages/surfaces/**/src/**"], "exclude": ["packages/surfaces/**/test/**"], "nodes": ["module.architecture-context.surfaces", "component.architecture-context.surfaces.cli"], "docs": ["docs/architecture/modules/architecture/context.md"] },
+    { "id": "sdk", "label": "SDK", "include": ["packages/sdk/src/**"], "exclude": ["packages/sdk/test/**"], "nodes": ["module.architecture-context.sdk"], "docs": ["docs/architecture/modules/architecture/context.md"] },
     { "id": "tooling", "label": "Dev tooling", "include": ["scripts/**"], "exclude": ["scripts/**/*.test.ts"], "nodes": ["module.architecture-context.tooling"], "docs": ["docs/architecture/modules/architecture/context.md"] }
   ]
 }

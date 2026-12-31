@@ -1,6 +1,6 @@
 # architecture/context 架構文檔
 
-<!-- BEGIN ARCHCONTEXT:generated target="projection_target.entity.capability-architecture-context" rendererVersion="archcontext.docs-renderer/v6" outputDigest="sha256:a23b2ebeca63627813d4851439b02bdf8c7b2e6d7781ca33c4481cc7cce03213" -->
+<!-- BEGIN ARCHCONTEXT:generated target="projection_target.entity.capability-architecture-context" rendererVersion="archcontext.docs-renderer/v6" outputDigest="sha256:fe0a90a306818ac178205be5d8b45be08368b010a152b1cc51f83df6ecf2d950" -->
 > **狀態**:`active`
 > **Capability ID**:`capability.architecture.context`(kind `capability`)
 > **Matched Prefixes**:`packages/**/src/**`
@@ -50,6 +50,7 @@ flowchart LR
   p1_module_architecture_context_contracts_c9d1ed3f["Contracts Workspace"]:::component
   p1_module_architecture_context_core_2f786c1e["Core Workspace"]:::component
   p1_module_architecture_context_local_runtime_d4d4d218["Local Runtime Workspace"]:::component
+  p1_module_architecture_context_sdk_fd31fb56["SDK Workspace"]:::component
   p1_module_architecture_context_surfaces_7bec6277["Surfaces Workspace"]:::component
   p1_module_architecture_context_tooling_d6655cd5["Repository Tooling"]:::component
   p1_component_architecture_context_surfaces_cli_c2747804 -->|"Use the shared state path authority in the fast hook client"| p1_component_architecture_context_local_runtime_runtime_state_paths_13691514
@@ -72,6 +73,7 @@ flowchart LR
   p1_component_architecture_context_local_runtime_runtime_daemon_edb1d9b0 -->|"Compose external documentation operations using the existing provider#44; store and writer ports"| p1_component_architecture_context_local_runtime_external_documentation_cb71400c
   p1_component_architecture_context_local_runtime_runtime_daemon_edb1d9b0 -->|"Delegate typed documentation operations and preserve explicit approval for writes"| p1_component_architecture_context_local_runtime_projection_service_5fe94894
   p1_component_architecture_context_local_runtime_runtime_daemon_edb1d9b0 -->|"Compose recommendation lifecycle and refactor scan/record/verify orchestration#44; and evaluate review dependency constraints in the completion gate"| p1_component_architecture_context_local_runtime_recommendations_0ebeafe6
+  p1_module_architecture_context_sdk_fd31fb56 -->|"Validate stateless native-context and model-snapshot receipts against shared contracts"| p1_module_architecture_context_contracts_c9d1ed3f
   p1_component_architecture_context_surfaces_cli_c2747804 -->|"Use the same generated projection path guard"| p1_component_architecture_context_local_runtime_projection_paths_f737d52b
   classDef actor fill:#111827,color:#ffffff,stroke:#f9fafb,stroke-width:2px
   classDef component fill:#075985,color:#ffffff,stroke:#bae6fd,stroke-width:2px
@@ -79,8 +81,8 @@ flowchart LR
   classDef external fill:#7c2d12,color:#ffffff,stroke:#fed7aa,stroke-width:2px
 ```
 
-- Proof: `proven` (`sha256:b15c52923e9ed7e986699ba491429249854816591f919c853c438fe62eefe398`).
-- Semantic nodes: `37`; declared relations: `21`.
+- Proof: `proven` (`sha256:78388fd97e86b2740a7c2411292f445bd99ca8f8e3f90bf4167f01eca28ede8a`).
+- Semantic nodes: `38`; declared relations: `22`.
 
 ### 1.2 模組職責表
 
@@ -106,9 +108,57 @@ flowchart LR
 
 - 無。
 
+### 1.6 架構決策 (ADR)
+
+- [Agentic Architecture Control Loop](../../../adr/ADR-0001-agentic-architecture-control-loop.md) (`ADR-0001-agentic-architecture-control-loop`)
+- [SQLite Local Store](../../../adr/ADR-0004-sqlite-local-store.md) (`ADR-0004-sqlite-local-store`)
+- [Single-writer Runtime Daemon](../../../adr/ADR-0005-single-writer-runtime-daemon.md) (`ADR-0005-single-writer-runtime-daemon`)
+- [CLI and MCP as Thin Adapters](../../../adr/ADR-0006-cli-and-mcp-thin-adapters.md) (`ADR-0006-cli-and-mcp-thin-adapters`)
+- [Structured Architecture Source of Truth](../../../adr/ADR-0007-structured-architecture-source-of-truth.md) (`ADR-0007-structured-architecture-source-of-truth`)
+- [Declared / Observed / Verified](../../../adr/ADR-0008-declared-observed-verified.md) (`ADR-0008-declared-observed-verified`)
+- [Target State vs Migration State](../../../adr/ADR-0009-target-state-vs-migration-state.md) (`ADR-0009-target-state-vs-migration-state`)
+- [Compatibility Code Requires Contract](../../../adr/ADR-0010-compatibility-code-requires-contract.md) (`ADR-0010-compatibility-code-requires-contract`)
+- [Architecture Intervention](../../../adr/ADR-0011-architecture-intervention.md) (`ADR-0011-architecture-intervention`)
+- [ChangeSet-only Architecture Writes](../../../adr/ADR-0012-changeset-only-architecture-writes.md) (`ADR-0012-changeset-only-architecture-writes`)
+- [Progressive Architecture](../../../adr/ADR-0013-progressive-architecture.md) (`ADR-0013-progressive-architecture`)
+- [Context Compiler with Budget](../../../adr/ADR-0014-context-compiler-with-budget.md) (`ADR-0014-context-compiler-with-budget`)
+- [ChatGPT via Secure MCP Tunnel](../../../adr/ADR-0019-chatgpt-secure-mcp-tunnel.md) (`ADR-0019-chatgpt-secure-mcp-tunnel`)
+- [MCP Apps Standard-first UI](../../../adr/ADR-0020-mcp-apps-standard-first-ui.md) (`ADR-0020-mcp-apps-standard-first-ui`)
+- [First-party Skills as SOP Only](../../../adr/ADR-0021-first-party-skills-sop-only.md) (`ADR-0021-first-party-skills-sop-only`)
+- [Evidence Confidence and Proof Required](../../../adr/ADR-0025-evidence-confidence-proof-required.md) (`ADR-0025-evidence-confidence-proof-required`)
+- [Multi-repo Architecture Context](../../../adr/ADR-0026-multi-repo-architecture-context.md) (`ADR-0026-multi-repo-architecture-context`)
+- [Notification Providers](../../../adr/ADR-0029-notification-providers.md) (`ADR-0029-notification-providers`)
+- [Model Interop Adapters](../../../adr/ADR-0030-model-interop-adapters.md) (`ADR-0030-model-interop-adapters`)
+- [ChatGPT App GA](../../../adr/ADR-0031-chatgpt-app-ga.md) (`ADR-0031-chatgpt-app-ga`)
+- [Browser Architecture Explorer](../../../adr/ADR-0032-browser-architecture-explorer.md) (`ADR-0032-browser-architecture-explorer`)
+- [Semantic Retrieval and Embeddings](../../../adr/ADR-0033-semantic-retrieval-embeddings.md) (`ADR-0033-semantic-retrieval-embeddings`)
+- [One-package Local Product Distribution](../../../adr/ADR-0034-one-package-local-product-distribution.md) (`ADR-0034-one-package-local-product-distribution`)
+- [Deterministic Gate, LLM Advisory](../../../adr/ADR-0036-deterministic-gate-llm-advisory.md) (`ADR-0036-deterministic-gate-llm-advisory`)
+- [Runtime State Placement and Identity](../../../adr/ADR-0037-runtime-state-placement.md) (`ADR-0037-runtime-state-placement`)
+- [Versioned Architecture Practice Assets](../../../adr/ADR-0038-versioned-architecture-practice-assets.md) (`ADR-0038-versioned-architecture-practice-assets`)
+- [External Documentation Is Advisory and Untrusted](../../../adr/ADR-0039-external-documentation-advisory-untrusted.md) (`ADR-0039-external-documentation-advisory-untrusted`)
+- [Hybrid Architecture Ledger](../../../adr/ADR-0040-hybrid-architecture-ledger.md) (`ADR-0040-hybrid-architecture-ledger`)
+- [Daemon-Driven Local Architecture Audit with Advisory GitHub Issue Drafts](../../../adr/ADR-0041-native-local-audit.md) (`ADR-0041-native-local-audit`)
+- [Local Approve-and-Publish for Advisory GitHub Issue Drafts](../../../adr/ADR-0042-local-github-issue-publishing.md) (`ADR-0042-local-github-issue-publishing`)
+- [Agent Context Provider](../../../adr/ADR-0043-agent-context-provider.md) (`ADR-0043-agent-context-provider`)
+- [Authority-Aware Explorer View Compiler](../../../adr/ADR-0044-authority-aware-explorer-view-compiler.md) (`ADR-0044-authority-aware-explorer-view-compiler`)
+- [Authority-Separated Data Engine](../../../adr/ADR-0045-authority-separated-data-engine.md) (`ADR-0045-authority-separated-data-engine`)
+- [Refactor Decisions in Git](../../../adr/ADR-0046-refactor-decisions-in-git.md) (`ADR-0046-refactor-decisions-in-git`)
+- [Projection Manifest v3 and Per-Target Identity](../../../adr/ADR-0047-projection-manifest-v3.md) (`ADR-0047-projection-manifest-v3`)
+- [Projection Writer Mode and the Rolling Generated-Only Pull Request](../../../adr/ADR-0048-projection-writer-rolling-pr.md) (`ADR-0048-projection-writer-rolling-pr`)
+- [Architecture Layers and the Runtime Topology View](../../../adr/ADR-0049-architecture-layers-and-runtime-topology.md) (`ADR-0049-architecture-layers-and-runtime-topology`)
+- [Architecture Ledger Authority Matrix](../../../adr/ADR-0050-architecture-ledger-authority-matrix.md) (`ADR-0050-architecture-ledger-authority-matrix`)
+- [Script Surface Policy](../../../adr/ADR-0051-script-surface-policy.md) (`ADR-0051-script-surface-policy`)
+- [Retire the GitHub App Governance Bridge](../../../adr/ADR-0053-retire-github-app-governance-bridge.md) (`ADR-0053-retire-github-app-governance-bridge`)
+- [State Machine Model Kind and Statechart Projection](../../../adr/ADR-0054-state-machine-model-kind.md) (`ADR-0054-state-machine-model-kind`)
+- [Governance Receipt Spans the Run Attempts of One SHA](../../../adr/ADR-0055-governance-receipt-spans-run-attempts.md) (`ADR-0055-governance-receipt-spans-run-attempts`)
+- [Render-Equivalent Projection Freshness and the Complete Projection Manifest](../../../adr/ADR-0056-render-equivalent-freshness-history-target.md) (`ADR-0056-render-equivalent-freshness-history-target`)
+- [The Default Layout Drops the Architecture Changelog Target](../../../adr/ADR-0057-default-layout-drops-architecture-changelog.md) (`ADR-0057-default-layout-drops-architecture-changelog`)
+- [Built-In Content-Addressed Code Facts Engine with web-tree-sitter](../../../adr/ADR-0059-builtin-blob-code-facts-engine.md) (`ADR-0059-builtin-blob-code-facts-engine`)
+
 ## 2. P2:端到端數據流
 
-> **Proof**: `proven` (`sha256:b15c52923e9ed7e986699ba491429249854816591f919c853c438fe62eefe398`); selectors `2/2`.
+> **Proof**: `proven` (`sha256:78388fd97e86b2740a7c2411292f445bd99ca8f8e3f90bf4167f01eca28ede8a`); selectors `2/2`.
 
 ```mermaid
 %%{init: {"theme":"base","themeVariables":{"background":"#0d1117","actorBkg":"#312e81","actorBorder":"#c4b5fd","actorTextColor":"#ffffff","signalColor":"#e5e7eb","signalTextColor":"#e5e7eb","labelBoxBkgColor":"#4c1d95","labelBoxBorderColor":"#c4b5fd","labelTextColor":"#ffffff","noteBkgColor":"#78350f","noteBorderColor":"#fcd34d","noteTextColor":"#ffffff","sequenceNumberColor":"#ffffff"}}}%%
