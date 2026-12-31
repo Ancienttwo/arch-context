@@ -35,6 +35,13 @@
       "paths": ["packages/surfaces/**"],
       "tests": ["packages/surfaces/**/*.test.ts"],
       "dependsOn": ["@archcontext/contracts", "@archcontext/core", "@archcontext/local-runtime"]
+    },
+    {
+      "name": "@archcontext/sdk",
+      "dir": "packages/sdk",
+      "paths": ["packages/sdk/**"],
+      "tests": ["packages/sdk/**/*.test.ts"],
+      "dependsOn": ["@archcontext/contracts"]
     }
   ]
 }

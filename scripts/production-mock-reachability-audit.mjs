@@ -1,8 +1,9 @@
 import { builtinModules } from "node:module";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
+import { CONTRACTS_PUBLIC_EXPORTS, CONTRACTS_SOURCE_PACKAGE_NAME } from "./contracts-release-stage.mjs";
 
 const root = process.cwd();
 const sourceExtensions = [".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".json"];
@@ -133,6 +134,18 @@ function resolveImport(fromFile, specifier) {
   const workspace = workspaceByName.get(packageName);
   if (!workspace) return undefined;
   const subpath = specifier === packageName ? "." : `.${specifier.slice(packageName.length)}`;
+  if (
+    workspace.name === CONTRACTS_SOURCE_PACKAGE_NAME
+    && CONTRACTS_PUBLIC_EXPORTS["./schemas/*"] === "./schemas/*"
+    && subpath.startsWith("./schemas/")
+  ) {
+    const schemasRoot = resolve(root, "schemas");
+    const candidate = resolve(root, subpath.slice(2));
+    const rel = relative(schemasRoot, candidate);
+    const resolved = !rel.startsWith("..") && !isAbsolute(rel) ? resolveFile(candidate) : undefined;
+    if (!resolved) findings.push(`${display(fromFile)} imports unresolved workspace specifier ${specifier}`);
+    return resolved;
+  }
   const exported = exportEntries(workspace.packageJson.exports).find((entry) => entry.key === subpath);
   if (!exported) {
     findings.push(`${display(fromFile)} imports non-exported workspace subpath ${specifier}`);

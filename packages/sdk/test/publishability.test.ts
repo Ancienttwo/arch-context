@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { preparePublicContractsReleaseStage, cleanupPublicContractsReleaseStage, readSingleNpmPackEntry } from "../../../scripts/contracts-release-stage.mjs";
 import { preparePublicSdkReleaseStage } from "../../../scripts/sdk-release-stage.mjs";
 
@@ -24,8 +25,8 @@ test("public SDK stage and contracts tarballs install together, with no backend 
     const typeboxTarball = pack(existsSync(isolatedTypebox) ? isolatedTypebox : resolve(root, "node_modules/@sinclair/typebox"));
     expect(sdk.manifest.dependencies).toEqual({ "archctx-contracts": contracts.packageJson.version });
     writeFileSync(join(consumer, "package.json"), JSON.stringify({
-      private: true, dependencies: { "archctx-contracts": `file:${contractTarball}`, "archctx-sdk": `file:${sdkTarball}` },
-      overrides: { "archctx-contracts": `file:${contractTarball}`, "@sinclair/typebox": `file:${typeboxTarball}` }
+      private: true, dependencies: { "archctx-contracts": pathToFileURL(contractTarball).href, "archctx-sdk": pathToFileURL(sdkTarball).href },
+      overrides: { "archctx-contracts": pathToFileURL(contractTarball).href, "@sinclair/typebox": pathToFileURL(typeboxTarball).href }
     }));
     execFileSync(process.execPath, ["install", "--ignore-scripts", "--offline"], { cwd: consumer, stdio: "pipe" });
     const result = execFileSync(process.execPath, ["-e", 'import { readNativeContext } from "archctx-sdk"; import { nativeCliTransport } from "archctx-sdk/node"; console.log(typeof readNativeContext, typeof nativeCliTransport)'], { cwd: consumer, encoding: "utf8" });
