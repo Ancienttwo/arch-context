@@ -511,7 +511,7 @@ test("the impact and gate commands plan each event from its base and gate the sa
     mkdirSync(docs); mkdirSync(platform);
     mergeRepo(docs, ["docs/a.md"], ["docs/old.md", "docs/new.md"]);
     // Every workspace has a check in this fixture, so a release plan may select them all.
-    mergeRepo(platform, ["packages/local-runtime/host/runtime-daemon/src/projection-writer.ts", ...["contracts", "core", "local-runtime", "surfaces"].map(name => `packages/${name}/a.test.ts`), "scripts/a.test.ts"]);
+    mergeRepo(platform, ["packages/local-runtime/host/runtime-daemon/src/projection-writer.ts", ...["contracts", "core", "local-runtime", "surfaces", "sdk"].map(name => `packages/${name}/a.test.ts`), "scripts/a.test.ts"]);
     const pr = (cwd: string) => ({ GITHUB_EVENT_NAME: "pull_request", GITHUB_REF: "refs/pull/7/merge", GITHUB_SHA: head(cwd), VERIFY_DISPATCH_SHA: "" });
     const docsPlan = run(docs, "impact", pr(docs)).outputs!;
     // Renames count both sides, as `--no-renames` lists them.
@@ -792,7 +792,7 @@ test("the reviewed workspace graph equals the workspace manifests: every workspa
     .filter(([, spec]) => String(spec).startsWith("workspace:")).map(([name]) => name).sort();
   const byName = (a: any, b: any) => a.name.localeCompare(b.name);
   const manifests = [{ dir: ".", manifest: root }, ...root.workspaces.map((dir: string) => ({ dir, manifest: JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) }))];
-  expect(manifests).toHaveLength(5);
+  expect(manifests).toHaveLength(6);
   expect(WORKSPACES.map(workspace => ({ name: workspace.name, dir: workspace.dir, dependsOn: [...workspace.dependsOn].sort() })).sort(byName))
     .toEqual(manifests.map(({ dir, manifest }) => ({ name: manifest.name, dir, dependsOn: localEdges(manifest) })).sort(byName));
   for (const workspace of WORKSPACES.filter(candidate => candidate.dir !== ".")) {
