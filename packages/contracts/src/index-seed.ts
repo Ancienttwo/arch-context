@@ -1,3 +1,5 @@
+export { INDEX_SEED_SCHEMA_VERSION } from "./browser";
+import { INDEX_SEED_SCHEMA_VERSION } from "./browser";
 import {
   Const,
   CountSchema,
@@ -8,12 +10,6 @@ import {
   Type,
   type Static
 } from "./schema-kit";
-
-/**
- * Multi-worktree built-in code facts store seeding contract (#641), decoupled from `archctx sync`
- * (architecture documentation projection).
- */
-export const INDEX_SEED_SCHEMA_VERSION = "archcontext.index-seed/v1" as const;
 
 export const INDEX_SEED_MODES = ["primary-refresh", "worktree-seed", "already-present"] as const;
 export type IndexSeedMode = (typeof INDEX_SEED_MODES)[number];

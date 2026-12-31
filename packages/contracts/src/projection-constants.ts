@@ -1,3 +1,4 @@
+export { ARCHCTX_CAPABILITIES_SCHEMA_VERSION } from "./browser";
 export const PROJECTION_REQUEST_SCHEMA_VERSION = "archcontext.projection-request/v1" as const;
 export const PROJECTION_RESULT_SCHEMA_VERSION = "archcontext.projection-result/v4" as const;
 export const PROJECTION_APPLY_IDENTITY_SCHEMA_VERSION = "archcontext.projection-apply-identity/v1" as const;
@@ -8,7 +9,6 @@ export const PROJECTION_APPLY_RECOVERY_PROOF_SCHEMA_VERSION = "archcontext.proje
 export const PROJECTION_APPLY_RECOVERY_RESULT_SCHEMA_VERSION = "archcontext.projection-apply-recovery-result/v3" as const;
 export const PROJECTION_APPLY_READBACK_RESULT_SCHEMA_VERSION = "archcontext.projection-apply-readback-result/v3" as const;
 export const ARCHITECTURE_REFRESH_SIGNAL_SCHEMA_VERSION = "archcontext.architecture-refresh-signal/v2" as const;
-export const ARCHCTX_CAPABILITIES_SCHEMA_VERSION = "archcontext.capabilities/v1" as const;
 export const ARCHITECTURE_DOCS_RENDERER_VERSION = "archcontext.docs-renderer/v6" as const;
 /**
  * The committed projection manifest's path. `projection-manifest.ts` owns its shape and byte layout;

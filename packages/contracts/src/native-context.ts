@@ -1,11 +1,11 @@
+export { NATIVE_CONTEXT_SCHEMA_VERSION, NATIVE_CONTEXT_PROFILE } from "./browser";
+import { NATIVE_CONTEXT_SCHEMA_VERSION, NATIVE_CONTEXT_PROFILE } from "./browser";
 import { FailureError, knownFailure, toEnvelope, unclassifiedFailure } from "./failure";
 import { canonicalize, errorEnvelope, type ArchContextErrorCode, type Json, type JsonEnvelope } from "./schema";
 import { orderedLayerIssues } from "./layers";
 import { runtimeTopologyModelIssues } from "./runtime-topology";
 import { jsonSchemaResolver, validateJsonSchema, type JsonSchemaResolver } from "./validator";
 
-export const NATIVE_CONTEXT_SCHEMA_VERSION = "archcontext.native-context-export/v1" as const;
-export const NATIVE_CONTEXT_PROFILE = "repo-harness/v1" as const;
 export const NATIVE_CONTEXT_LIMITS = Object.freeze({
   inputFiles: 10_000,
   fileBytes: 8 * 1024 * 1024,

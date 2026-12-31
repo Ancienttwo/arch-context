@@ -347,7 +347,7 @@ describe("fg6 npm release dry-run", () => {
         type: "module",
         license: "Apache-2.0",
         files: ["src", "fixtures"],
-        exports: { ".": "./src/index.ts" }
+        exports: { ".": "./src/index.ts", "./browser": "./src/browser.ts" }
       },
       packageJson: {
         name: "archctx-contracts",
@@ -357,7 +357,7 @@ describe("fg6 npm release dry-run", () => {
         license: "Apache-2.0",
         files: ["src", "fixtures", "schemas"],
         publishConfig: { access: "public" },
-        exports: { ".": "./src/index.ts", "./schemas/*": "./schemas/*" }
+        exports: { ".": "./src/index.ts", "./browser": "./src/browser.ts", "./schemas/*": "./schemas/*" }
       },
       pack: {
         "archctx-contracts": {
@@ -434,7 +434,7 @@ function createPublicContractsDryRunFixture(sourceOverrides: Record<string, unkn
       type: "module",
       license: "Apache-2.0",
       files: ["src", "fixtures"],
-      exports: { ".": "./src/index.ts" },
+      exports: { ".": "./src/index.ts", "./browser": "./src/browser.ts" },
       ...sourceOverrides
     },
     packageJson: {
@@ -447,6 +447,7 @@ function createPublicContractsDryRunFixture(sourceOverrides: Record<string, unkn
       publishConfig: { access: "public" },
       exports: {
         ".": "./src/index.ts",
+        "./browser": "./src/browser.ts",
         "./schemas/*": "./schemas/*"
       }
     },

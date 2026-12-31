@@ -8,6 +8,7 @@ export const CONTRACTS_SOURCE_FILES = ["src", "fixtures"];
 export const CONTRACTS_PUBLIC_FILES = ["src", "fixtures", "schemas"];
 export const CONTRACTS_PUBLIC_EXPORTS = {
   ".": "./src/index.ts",
+  "./browser": "./src/browser.ts",
   "./schemas/*": "./schemas/*"
 };
 
@@ -56,8 +57,9 @@ export function publicContractsReleaseManifestIssues(sourceManifest, packageJson
   if (JSON.stringify(sourceManifest.files ?? []) !== JSON.stringify(CONTRACTS_SOURCE_FILES)) {
     issues.push("source contracts files must remain src and fixtures");
   }
-  if (sourceManifest.exports?.["."] !== CONTRACTS_PUBLIC_EXPORTS["."]) {
-    issues.push("source contracts root export is invalid");
+  if (sourceManifest.exports?.["."] !== CONTRACTS_PUBLIC_EXPORTS["."] ||
+      sourceManifest.exports?.["./browser"] !== CONTRACTS_PUBLIC_EXPORTS["./browser"]) {
+    issues.push("source contracts root or browser export is invalid");
   }
   if (packageJson.name !== packageName || packageName !== CONTRACTS_PUBLIC_PACKAGE_NAME) {
     issues.push("public contracts package must be unscoped archctx-contracts");
@@ -70,7 +72,7 @@ export function publicContractsReleaseManifestIssues(sourceManifest, packageJson
     issues.push("public contracts files must include src fixtures and schemas");
   }
   if (JSON.stringify(packageJson.exports ?? {}) !== JSON.stringify(CONTRACTS_PUBLIC_EXPORTS)) {
-    issues.push("public contracts exports must expose root and schemas");
+    issues.push("public contracts exports must expose root, browser and schemas");
   }
   if (packageJson.publishConfig?.access !== "public") issues.push("public contracts package must declare public access");
   if (JSON.stringify(packageJson.dependencies ?? null) !== JSON.stringify(sourceManifest.dependencies ?? null)) {

@@ -1,3 +1,5 @@
+export { INTENT_SEVERITIES, DRIFT_LIGHTS, DRIFT_FINDING_KINDS, DRIFT_VISUAL_LENS_KINDS, DRIFT_COMPARISON_SCOPES } from "./browser";
+import { INTENT_SEVERITIES, DRIFT_LIGHTS, DRIFT_FINDING_KINDS, DRIFT_VISUAL_LENS_KINDS, DRIFT_COMPARISON_SCOPES } from "./browser";
 import { digestJson, type Json } from "./schema";
 import {
   BoundedStringSchema,
@@ -34,31 +36,14 @@ export const INTENT_INVARIANT_KINDS = [
 ] as const;
 export type IntentInvariantKind = (typeof INTENT_INVARIANT_KINDS)[number];
 
-export const INTENT_SEVERITIES = ["notice", "warning", "error", "critical"] as const;
 export type IntentSeverity = (typeof INTENT_SEVERITIES)[number];
 
-export const DRIFT_LIGHTS = ["green", "yellow", "red"] as const;
 export type DriftLight = (typeof DRIFT_LIGHTS)[number];
 
-export const DRIFT_FINDING_KINDS = [
-  "intent-forbidden-runtime-import",
-  "layer-direction",
-  "new-cycle",
-  "flow-contract-break",
-  "projection-stale",
-  "model-parse-failure"
-] as const;
 export type DriftFindingKind = (typeof DRIFT_FINDING_KINDS)[number];
 
-export const DRIFT_VISUAL_LENS_KINDS = ["topology", "layers", "sequence"] as const;
 export type DriftVisualLensKind = (typeof DRIFT_VISUAL_LENS_KINDS)[number];
 
-export const DRIFT_COMPARISON_SCOPES = [
-  "base-to-worktree",
-  "head-to-worktree",
-  "changed-paths",
-  "repository"
-] as const;
 export type DriftComparisonScope = (typeof DRIFT_COMPARISON_SCOPES)[number];
 
 export const INTENT_PROFILE_ID_PATTERN = "^[a-z][a-z0-9-]*(?:[.-][a-z0-9-]+)*$";
