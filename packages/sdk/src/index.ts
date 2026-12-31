@@ -36,6 +36,25 @@ function isImmutableSelector(selector: NativeContextSelector): boolean {
   return selector.source === "worktree" || (selector.source === "ref" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(selector.ref));
 }
 
+/** A canonical stateless CLI request; the trusted host controls execution, cwd and deadline. */
+export interface StatelessReadRequest { readonly args: readonly string[]; readonly stdin?: string }
+export interface StatelessReadTransportSync {
+  run(request: StatelessReadRequest): { stdout: string; exitCode: number };
+}
+
+export function nativeContextReadRequest(selector: NativeContextSelector): StatelessReadRequest {
+  if (!isImmutableSelector(selector)) throw new Error("Invalid immutable selector");
+  return { args: ["export", "native", "--profile", NATIVE_CONTEXT_PROFILE, "--json",
+    ...(selector.source === "worktree" ? ["--worktree"] : ["--ref", selector.ref])] };
+}
+
+export function modelSnapshotReadRequest(selector: NativeContextSelector, paths: readonly string[]): StatelessReadRequest {
+  if (!isImmutableSelector(selector) || !isModelSnapshotOwnerBatch(paths)) throw new Error("Invalid bounded ownership selector");
+  return { args: ["model", "snapshot", "--json",
+    ...(selector.source === "worktree" ? ["--worktree"] : ["--ref", selector.ref]), "--paths-from", "-"],
+    stdin: paths.join("\n") + "\n" };
+}
+
 /** This checks the published native profile, not the broader model validation authority. */
 export function decodeNativeRead(
   selector: NativeContextSelector,
@@ -75,6 +94,16 @@ export async function readNativeContext(transport: NativeReadTransport, selector
   catch { return { status: "unavailable", reason: "invalid-response" }; }
 }
 
+/** Same stateless native receipt decoder, with a synchronous transport supplied by the host. */
+export function readNativeContextSync(transport: StatelessReadTransportSync, selector: NativeContextSelector): NativeReadResult {
+  if (!isImmutableSelector(selector)) return { status: "unavailable", reason: "invalid-selector" };
+  let response: { stdout: string; exitCode: number };
+  try { response = transport.run(nativeContextReadRequest(selector)); }
+  catch { return { status: "unavailable", reason: "transport" }; }
+  try { return decodeNativeRead(selector, response); }
+  catch { return { status: "unavailable", reason: "invalid-response" }; }
+}
+
 /** Compare two successful native-profile observations, never an unavailable observation with a cached value.
  * A caller must supply a fresh observation through the same trusted, project-bound transport.
  * This is profile equality only, not authority proof: it does not lock the filesystem or attest
@@ -100,11 +129,21 @@ export type ModelSnapshotReadResult =
   | Extract<NativeReadResult, {status: "unavailable"}>;
 
 export async function readModelSnapshot(transport: ModelSnapshotTransport, selector: NativeContextSelector, paths: readonly string[] = []): Promise<ModelSnapshotReadResult> {
-  const invalid: ModelSnapshotReadResult = { status: "unavailable", reason: "invalid-response" };
   if (!isImmutableSelector(selector) || !isModelSnapshotOwnerBatch(paths)) return { status: "unavailable", reason: "invalid-selector" };
   let response: Awaited<ReturnType<ModelSnapshotTransport["readModelSnapshot"]>>;
   try { response = await transport.readModelSnapshot(selector, paths); }
   catch { return { status: "unavailable", reason: "transport" }; }
+  return decodeModelSnapshotRead(selector, paths, response);
+}
+
+/** Same canonical model validation and ownership decoder for synchronous and asynchronous reads. */
+export function decodeModelSnapshotRead(
+  selector: NativeContextSelector,
+  paths: readonly string[],
+  response: { stdout: string; exitCode: number }
+): ModelSnapshotReadResult {
+  const invalid: ModelSnapshotReadResult = { status: "unavailable", reason: "invalid-response" };
+  if (!isImmutableSelector(selector) || !isModelSnapshotOwnerBatch(paths)) return { status: "unavailable", reason: "invalid-selector" };
   try {
     if (Buffer.byteLength(response.stdout, "utf8") > NATIVE_CONTEXT_LIMITS.responseBytes) return invalid;
     const envelope = JSON.parse(response.stdout);
@@ -133,6 +172,15 @@ export async function readModelSnapshot(transport: ModelSnapshotTransport, selec
       || (value.valid ? value.resolutions.length !== paths.length || value.resolutions.some((item, index) => item.path !== paths[index]) : value.resolutions.length !== 0)) return invalid;
     return { status: "observed", value };
   } catch { return invalid; }
+}
+
+/** A stateless synchronous read; the supplied transport owns process lifetime and authorization. */
+export function readModelSnapshotSync(transport: StatelessReadTransportSync, selector: NativeContextSelector, paths: readonly string[] = []): ModelSnapshotReadResult {
+  if (!isImmutableSelector(selector) || !isModelSnapshotOwnerBatch(paths)) return { status: "unavailable", reason: "invalid-selector" };
+  let response: { stdout: string; exitCode: number };
+  try { response = transport.run(modelSnapshotReadRequest(selector, paths)); }
+  catch { return { status: "unavailable", reason: "transport" }; }
+  return decodeModelSnapshotRead(selector, paths, response);
 }
 
 /** Current complete accepted observation only, from the same trusted project transport.

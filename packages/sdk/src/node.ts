@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { isAbsolute } from "node:path";
-import { NATIVE_CONTEXT_LIMITS, NATIVE_CONTEXT_PROFILE, isModelSnapshotOwnerBatch } from "@archcontext/contracts";
-import type { ModelSnapshotTransport, NativeReadTransport } from "./index";
+import { NATIVE_CONTEXT_LIMITS } from "@archcontext/contracts";
+import { nativeContextReadRequest, modelSnapshotReadRequest, type ModelSnapshotTransport, type NativeReadTransport } from "./index";
 
 /** Use an explicitly selected installed ArchContext executable and repository directory.
  * With an explicit runtime executable (e.g. on Windows), supply the absolute ArchContext CLI
@@ -10,7 +10,7 @@ import type { ModelSnapshotTransport, NativeReadTransport } from "./index";
 export function nativeCliTransport(options: { executable: string; cwd: string; entrypoint?: string }): NativeReadTransport & ModelSnapshotTransport {
   const { executable, cwd, entrypoint } = options;
   if (!isAbsolute(executable) || !isAbsolute(cwd) || (entrypoint !== undefined && !isAbsolute(entrypoint))) throw new Error("ArchContext executable, cwd and optional entrypoint must be absolute");
-  function run(args: string[], stdin?: string) {
+  function run(args: readonly string[], stdin?: string) {
     return new Promise<{stdout: string; exitCode: number}>((resolve, reject) => {
       const child = execFile(executable, [...(entrypoint === undefined ? [] : [entrypoint]), ...args], {
         cwd, shell: false, encoding: "utf8", timeout: 60_000, maxBuffer: NATIVE_CONTEXT_LIMITS.responseBytes
@@ -29,19 +29,13 @@ export function nativeCliTransport(options: { executable: string; cwd: string; e
     });
   }
   return {
-    readNativeContext(selector) {
-      const args = ["export", "native", "--profile", NATIVE_CONTEXT_PROFILE, "--json"];
-      if (selector.source === "worktree") args.push("--worktree");
-      else args.push("--ref", selector.ref);
-      return run(args);
+    async readNativeContext(selector) {
+      const request = nativeContextReadRequest(selector);
+      return run(request.args, request.stdin);
     },
-    readModelSnapshot(selector, paths) {
-      const args = ["model", "snapshot", "--json"];
-      if (selector.source === "worktree") args.push("--worktree");
-      else args.push("--ref", selector.ref);
-      if (!isModelSnapshotOwnerBatch(paths)) return Promise.reject(new Error("Invalid bounded ownership batch"));
-      args.push("--paths-from", "-");
-      return run(args, paths.join("\n") + "\n");
+    async readModelSnapshot(selector, paths) {
+      const request = modelSnapshotReadRequest(selector, paths);
+      return run(request.args, request.stdin);
     }
   };
 }
