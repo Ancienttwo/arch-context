@@ -1,8 +1,8 @@
+export { ALL_REFACTOR_DECISION_KINDS } from "./browser";
+import { ALL_REFACTOR_DECISION_KINDS } from "./browser";
 import {
   REFACTOR_NAMESPACE_PATTERN,
   REFACTOR_OBSERVATION_EVIDENCE_LIMIT,
-  REFACTOR_OBSERVATION_KINDS,
-  REFACTOR_DETECTOR_EXTRA_KINDS,
   REFACTOR_KILL_LIST_SYMBOL_TARGET_REGEX,
   formatRefactorKillListSymbolTarget,
   parseRefactorKillListSymbolTarget,
@@ -68,14 +68,6 @@ export const V2_REFACTOR_DETECTOR_KINDS = [
   "co-change-coupling"
 ] as const;
 export type V2RefactorDetectorKind = (typeof V2_REFACTOR_DETECTOR_KINDS)[number];
-
-export const ALL_REFACTOR_DECISION_KINDS = [
-  ...REFACTOR_OBSERVATION_KINDS,
-  ...REFACTOR_DETECTOR_EXTRA_KINDS
-].sort() as readonly (
-  | (typeof REFACTOR_OBSERVATION_KINDS)[number]
-  | (typeof REFACTOR_DETECTOR_EXTRA_KINDS)[number]
-)[];
 
 const RefactorDecisionScopeSchema = OneOf([
   StrictObject({ kind: Const("repository") }),

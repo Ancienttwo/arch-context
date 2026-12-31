@@ -1,3 +1,5 @@
+export { REF_IMPACT_BATCH_UNAVAILABLE_REASONS } from "./browser";
+import { REF_IMPACT_BATCH_UNAVAILABLE_REASONS } from "./browser";
 import { isRepoRelativePosixPath } from "./schema";
 import {
   ArchContextErrorSchema,
@@ -192,15 +194,6 @@ export const RefImpactBatchRequestSchema = SchemaDocument({
 });
 export type RefImpactBatchRequestV1 = Static<typeof RefImpactBatchRequestSchema>;
 
-export const REF_IMPACT_BATCH_UNAVAILABLE_REASONS = [
-  "batch-response-bytes",
-  "head-ref-unavailable",
-  "base-ref-unavailable",
-  "diff-limit-exceeded",
-  "model-invalid",
-  "path-invalid",
-  "worktree-error"
-] as const;
 export type RefImpactBatchUnavailableReason = (typeof REF_IMPACT_BATCH_UNAVAILABLE_REASONS)[number];
 
 export const RefImpactBatchItemSchema = OneOf([

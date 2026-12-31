@@ -1,3 +1,5 @@
+export { REFACTOR_OBSERVATION_KINDS, REFACTOR_DETECTOR_EXTRA_KINDS, REFACTOR_DECISION_STATUSES } from "./browser";
+import { REFACTOR_OBSERVATION_KINDS, REFACTOR_DECISION_STATUSES } from "./browser";
 import type {
   ArchitectureActorKind,
   ArchitectureSubjectSelectorKind,
@@ -73,32 +75,6 @@ export const REFACTOR_SCALE_REASON_CODES = [
   "single-node-scope",
   "target-unresolved",
   "unowned-paths"
-] as const;
-/**
- * `cycle` is one bidirectional module pair; `residual-cycle` is a strongly connected component that
- * survives cutting the thin direction of every pair (ADR-0046).
- */
-export const REFACTOR_OBSERVATION_KINDS = [
-  "co-change-coupling",
-  "cycle",
-  "direction-violation",
-  "entrypoint-bypass",
-  "evidence-gap",
-  "low-cohesion-god-file",
-  "ownership-ambiguous",
-  "residual-cycle",
-  "undeclared-footprint",
-  "unowned-paths",
-  "unstable-dependency"
-] as const;
-export const REFACTOR_DETECTOR_EXTRA_KINDS = [
-  "component-cycle",
-  "dead-public-export",
-  "file-cycle",
-  "god-file",
-  "purity-violation",
-  "shotgun-surgery-hotspot",
-  "undeclared-dependency"
 ] as const;
 export const REFACTOR_RESOLUTION_DISPOSITIONS = [
   "not_improved",
@@ -201,8 +177,6 @@ export function parseRefactorKillListSymbolTarget(target: string): { path: strin
 export function isValidRefactorKillListSymbolTarget(target: string): boolean {
   return parseRefactorKillListSymbolTarget(target) !== undefined;
 }
-/** The six human statuses. `open` is a machine status and is never a decision. */
-export const REFACTOR_DECISION_STATUSES = ["acknowledged", "accepted", "deferred", "rejected", "resolved", "waived"] as const;
 export const REFACTOR_DECISION_REASON_MAX_LENGTH = 1024;
 export const REFACTOR_DECISION_ACTOR_ID_MAX_LENGTH = 128;
 export const REFACTOR_DECISION_STABLE_KEY_MAX_LENGTH = 512;

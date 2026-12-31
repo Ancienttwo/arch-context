@@ -1,3 +1,4 @@
+export { PROJECTION_WRITER_DEFAULT_BRANCH } from "./browser";
 import type { ProjectionHumanActionReasonCode } from "./projection";
 import type { Json } from "./schema";
 
@@ -13,7 +14,6 @@ export const PROJECTION_PR_VERIFICATION_SCHEMA_VERSION = "archcontext.projection
 
 /** The only ref namespace the writer ever pushes to. */
 export const PROJECTION_WRITER_BRANCH_PREFIX = "archctx/";
-export const PROJECTION_WRITER_DEFAULT_BRANCH = "archctx/projection";
 
 export const PROJECTION_PUBLISH_RESULTS = [
   "already-processed",

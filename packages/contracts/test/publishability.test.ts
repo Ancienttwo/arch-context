@@ -30,6 +30,7 @@ describe("@archcontext/contracts source package", () => {
     expect(manifest.publishConfig).toBeUndefined();
     expect(manifest.files).toEqual(["src", "fixtures"]);
     expect(manifest.exports?.["."]).toBe("./src/index.ts");
+    expect(manifest.exports?.["./browser"]).toBe("./src/browser.ts");
   });
 
   test("public staging from private source packs contracts and schemas without tests", () => {
@@ -41,6 +42,7 @@ describe("@archcontext/contracts source package", () => {
       expect(stage.packageJson.version).toBe(sourceManifest.version);
       expect(stage.packageJson.publishConfig.access).toBe("public");
       expect(stage.packageJson.dependencies).toEqual(sourceManifest.dependencies);
+      expect(stage.packageJson.exports["./browser"]).toBe("./src/browser.ts");
       const raw = execFileSync("npm", ["pack", "--dry-run", "--json"], {
         cwd: stage.workspace,
         encoding: "utf8"
@@ -63,6 +65,7 @@ describe("@archcontext/contracts source package", () => {
         expect(files).toContain(`fixtures/valid/${name}.json`);
       }
       expect(files).toContain("schemas/runtime/structural-observation-payload.schema.json");
+      expect(files).toContain("src/browser.ts");
       expect(files).toContain("src/native-context.ts");
       expect(files).toContain("src/ref-impact.ts");
       expect(files).toContain("src/runtime-verify.ts");

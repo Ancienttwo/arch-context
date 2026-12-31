@@ -9,7 +9,8 @@
     "fixtures"
   ],
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./browser": "./src/browser.ts"
   },
   "dependencies": {
     "@sinclair/typebox": "^0.34.52"
