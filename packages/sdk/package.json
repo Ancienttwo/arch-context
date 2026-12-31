@@ -1,0 +1,17 @@
+{
+  "name": "@archcontext/sdk",
+  "version": "0.22.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "files": [
+    "src"
+  ],
+  "exports": {
+    ".": "./src/index.ts",
+    "./node": "./src/node.ts"
+  },
+  "dependencies": {
+    "@archcontext/contracts": "workspace:*"
+  }
+}

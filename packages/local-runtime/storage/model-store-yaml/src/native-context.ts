@@ -3,7 +3,7 @@ import { constants, closeSync, fstatSync, lstatSync, openSync, readSync, realpat
 import { join, resolve } from "node:path";
 import {
   FailureError, toEnvelope, NATIVE_CONTEXT_LIMITS, NATIVE_CONTEXT_PROFILE, NATIVE_CONTEXT_SCHEMA_VERSION, NativeContextError, assertNativeContextLimit,
-  assertNativeContextPath, canonicalize, digestJson, nativeAllowedNodeKinds, nativeByteCompare,
+  assertNativeContextPath, canonicalize, nativeContextInputDigest, nativeAllowedNodeKinds, nativeByteCompare,
   nativeContextModelIssues, okEnvelope, type Json, type NativeCapabilityProfile, type NativeContextContract,
   type NativeContextDocument, type NativeContextExportV1, type NativeContextInput, type NativeContextModel,
   type NativeContextSchemas, type NativeContextSnapshot, type NativeModelRecord
@@ -391,7 +391,7 @@ function capture(source: CapturedSource, snapshot: NativeContextSnapshot): Nativ
       : { path: target.path, targetId: target.targetId, capabilityNodeIds, presence: "present", ...analyzeNativeDocument(body, target.path, target.targetId) };
   }).sort((a, b) => nativeByteCompare(a.path, b.path));
   const inputs = [...source.captured.values()].map(value => value.input).sort((a, b) => nativeByteCompare(a.path, b.path));
-  const inputDigest = digestJson({ protocol: NATIVE_CONTEXT_SCHEMA_VERSION, profile: NATIVE_CONTEXT_PROFILE, inputs: inputs as unknown as Json });
+  const inputDigest = nativeContextInputDigest(inputs);
   return { schemaVersion: NATIVE_CONTEXT_SCHEMA_VERSION, profile: NATIVE_CONTEXT_PROFILE, snapshot, inputDigest, inputs, allowedNodeKinds: nativeAllowedNodeKinds(SCHEMAS), contextBudgetBytes: budget, model, capabilityProfiles, contracts, documents, decisions };
 }
 

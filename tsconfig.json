@@ -135,6 +135,9 @@
       ],
       "@archcontext/surfaces/cli": [
         "./packages/surfaces/cli/src/main.ts"
+      ],
+      "@archcontext/contracts/schemas/*": [
+        "./schemas/*"
       ]
     },
     "strict": true,

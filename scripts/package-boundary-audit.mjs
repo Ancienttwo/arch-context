@@ -7,7 +7,8 @@ const REQUIRED_BOUNDARIES = new Set([
   "@archcontext/contracts",
   "@archcontext/core",
   "@archcontext/local-runtime",
-  "@archcontext/surfaces"
+  "@archcontext/surfaces",
+  "@archcontext/sdk"
 ]);
 
 const workspaces = discoverWorkspaces();
@@ -54,7 +55,7 @@ function discoverWorkspaces() {
     if (!names.has(boundary)) findings.push(`root workspaces must include ${boundary}`);
   }
   if (out.length !== REQUIRED_BOUNDARIES.size) {
-    findings.push(`root workspaces must collapse to ${REQUIRED_BOUNDARIES.size} packages, got ${out.length}`);
+    findings.push(`root workspaces must have ${REQUIRED_BOUNDARIES.size} packages, got ${out.length}`);
   }
   return out.sort((a, b) => b.dir.length - a.dir.length);
 }
@@ -113,6 +114,9 @@ function checkWorkspaceImport(owner, file, specifier) {
     findings.push(`${display(file)} imports test-only factory ${specifier}`);
   }
 
+  if (!testImport && owner.name === "@archcontext/sdk" && imported.name !== "@archcontext/contracts") {
+    findings.push(`${display(file)} is SDK importing ${imported.name}; client must depend only on contracts`);
+  }
   if (!testImport && owner.name === "@archcontext/contracts") {
     findings.push(`${display(file)} is in contracts and must not import ${imported.name}`);
   }

@@ -8,7 +8,8 @@
     "packages/contracts",
     "packages/core",
     "packages/local-runtime",
-    "packages/surfaces"
+    "packages/surfaces",
+    "packages/sdk"
   ],
   "engines": {
     "node": ">=22.22 <27"

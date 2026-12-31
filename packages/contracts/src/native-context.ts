@@ -1,7 +1,7 @@
 export { NATIVE_CONTEXT_SCHEMA_VERSION, NATIVE_CONTEXT_PROFILE } from "./browser";
 import { NATIVE_CONTEXT_SCHEMA_VERSION, NATIVE_CONTEXT_PROFILE } from "./browser";
 import { FailureError, knownFailure, toEnvelope, unclassifiedFailure } from "./failure";
-import { canonicalize, errorEnvelope, type ArchContextErrorCode, type Json, type JsonEnvelope } from "./schema";
+import { canonicalize, digestJson, errorEnvelope, type ArchContextErrorCode, type Json, type JsonEnvelope } from "./schema";
 import { orderedLayerIssues } from "./layers";
 import { runtimeTopologyModelIssues } from "./runtime-topology";
 import { jsonSchemaResolver, validateJsonSchema, type JsonSchemaResolver } from "./validator";
@@ -42,6 +42,10 @@ export interface NativeContextInput {
   mode: "100644" | "100755" | null;
   byteLength: number | null;
   contentDigest: string | null;
+}
+/** Canonical digest of the selected native profile's exact input descriptors, not modelDigest. */
+export function nativeContextInputDigest(inputs: NativeContextInput[]): string {
+  return digestJson({ protocol: NATIVE_CONTEXT_SCHEMA_VERSION, profile: NATIVE_CONTEXT_PROFILE, inputs: inputs as unknown as Json });
 }
 export interface NativeTextRange {
   startByte: number;
