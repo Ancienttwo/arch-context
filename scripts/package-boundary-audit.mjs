@@ -11,9 +11,9 @@ const REQUIRED_BOUNDARIES = new Set([
   "@archcontext/sdk"
 ]);
 
+const findings = [];
 const workspaces = discoverWorkspaces();
 const workspaceByName = new Map(workspaces.map((workspace) => [workspace.name, workspace]));
-const findings = [];
 
 
 for (const file of listFiles(root)) {

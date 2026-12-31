@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 
-test("core and local-runtime cannot import higher architectural layers", () => {
+test("core, local-runtime, and sdk cannot import forbidden architectural layers", () => {
   const root = mkdtempSync(join(tmpdir(), "archctx-boundaries-"));
-  const names = ["contracts", "core", "local-runtime", "surfaces"];
+  const names = ["contracts", "core", "local-runtime", "surfaces", "sdk"];
   const audit = () => execFileSync("node", [fileURLToPath(new URL("./package-boundary-audit.mjs", import.meta.url))], { cwd: root, stdio: "pipe" });
   try {
     writeFileSync(join(root, "package.json"), JSON.stringify({ workspaces: names.map((name) => `packages/${name}`) }));
@@ -26,6 +26,12 @@ test("core and local-runtime cannot import higher architectural layers", () => {
     writeFileSync(join(root, "packages/local-runtime/package.json"), JSON.stringify({ name: "@archcontext/local-runtime", dependencies: { "@archcontext/surfaces": "workspace:*" } }));
     writeFileSync(join(root, "packages/local-runtime/src/index.ts"), 'import "@archcontext/surfaces/cli";\n');
     expect(() => audit()).toThrow("runtime must not depend on surfaces");
+
+    writeFileSync(join(root, "packages/local-runtime/package.json"), JSON.stringify({ name: "@archcontext/local-runtime" }));
+    writeFileSync(join(root, "packages/local-runtime/src/index.ts"), "");
+    writeFileSync(join(root, "packages/sdk/package.json"), JSON.stringify({ name: "@archcontext/sdk", dependencies: { "@archcontext/core": "workspace:*" } }));
+    writeFileSync(join(root, "packages/sdk/src/index.ts"), 'import "@archcontext/core";\n');
+    expect(() => audit()).toThrow("client must depend only on contracts");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
