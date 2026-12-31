@@ -57,8 +57,8 @@ test("public SDK stage and contracts tarballs install together, with no backend 
       overrides: { "archctx-contracts": pathToFileURL(contractTarball).href, "@sinclair/typebox": pathToFileURL(typeboxTarball).href }
     }));
     execFileSync(process.execPath, ["install", "--ignore-scripts", "--offline"], { cwd: consumer, stdio: "pipe" });
-    const result = execFileSync(process.execPath, ["-e", 'import { readNativeContext } from "archctx-sdk"; import { nativeCliTransport } from "archctx-sdk/node"; console.log(typeof readNativeContext, typeof nativeCliTransport)'], { cwd: consumer, encoding: "utf8" });
-    expect(result.trim()).toBe("function function");
+    const result = execFileSync(process.execPath, ["-e", 'import { readNativeContext, readModelSnapshot } from "archctx-sdk"; import { nativeCliTransport } from "archctx-sdk/node"; console.log(typeof readNativeContext, typeof readModelSnapshot, typeof nativeCliTransport)'], { cwd: consumer, encoding: "utf8" });
+    expect(result.trim()).toBe("function function function");
   } finally {
     sdk.cleanup(); cleanupPublicContractsReleaseStage(contracts.workspace);
     rmSync(consumer, { recursive: true, force: true });

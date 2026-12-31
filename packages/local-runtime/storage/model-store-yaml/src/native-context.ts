@@ -1,16 +1,17 @@
 import { createHash } from "node:crypto";
-import { constants, closeSync, fstatSync, lstatSync, openSync, readSync, realpathSync, type BigIntStats } from "node:fs";
+import { constants, closeSync, fstatSync, lstatSync, openSync, opendirSync, readSync, realpathSync, type BigIntStats } from "node:fs";
 import { join, resolve } from "node:path";
 import {
-  FailureError, toEnvelope, NATIVE_CONTEXT_LIMITS, NATIVE_CONTEXT_PROFILE, NATIVE_CONTEXT_SCHEMA_VERSION, NativeContextError, assertNativeContextLimit,
+  ARCHCONTEXT_PRODUCT_VERSION, ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH, MODEL_SNAPSHOT_SCHEMA_VERSION, modelSnapshotInputDigest, isModelSnapshotOwnerQuery, type ModelSnapshotV1, type ModelSnapshotInput, FailureError, toEnvelope, NATIVE_CONTEXT_LIMITS, NATIVE_CONTEXT_PROFILE, NATIVE_CONTEXT_SCHEMA_VERSION, NativeContextError, assertNativeContextLimit,
   assertNativeContextPath, canonicalize, nativeContextInputDigest, nativeAllowedNodeKinds, nativeByteCompare,
   nativeContextModelIssues, okEnvelope, type Json, type NativeCapabilityProfile, type NativeContextContract,
   type NativeContextDocument, type NativeContextExportV1, type NativeContextInput, type NativeContextModel,
   type NativeContextSchemas, type NativeContextSnapshot, type NativeModelRecord
 } from "@archcontext/contracts";
-import { ADR_FILE_PATH, DuplicateModelKeyError, parseArchitectureDecisionRecord, readAdrAppliesTo, parseJsonOrStableYaml } from "@archcontext/core/architecture-domain";
-import { analyzeNativeDocument, absentNativeSection, parseRepoHarnessNodeProfile, repoHarnessIncludeAnchors, resolveArchitectureDocumentationLayout, type ProjectionLayoutNode } from "@archcontext/core/projection-engine";
+import { ADR_FILE_PATH, DuplicateModelKeyError, parseArchitectureDecisionRecord, readAdrAppliesTo, parseJsonOrStableYaml, resolveArchitectureOwnersForPaths, resolveResultData, type NativeNode } from "@archcontext/core/architecture-domain";
+import { analyzeNativeDocument, absentNativeSection, parseRepoHarnessNodeProfile, parseArchitectureDocumentationProfile, repoHarnessIncludeAnchors, resolveArchitectureDocumentationLayout, type ProjectionLayoutNode } from "@archcontext/core/projection-engine";
 import { assertNativeGitRevision, decodeUtf8, readGitBlobTree, readGitBlobs, readNativeGitRoot, readOnlyGit, resolveNativeGitSnapshot, type GitBlobTreeEntry } from "../../git-adapter/src/blob-reader";
+import { MODEL_VALIDATION_ENTRIES, isCollectableModelFile, modelFileFromBody, validateModelFiles, type ModelFile } from "./index";
 import nodeSchema from "../../../../../schemas/repo/architecture-node.schema.json";
 import relationSchema from "../../../../../schemas/repo/architecture-relation.schema.json";
 import flowSchema from "../../../../../schemas/repo/architecture-flow.schema.json";
@@ -37,6 +38,7 @@ abstract class CapturedSource {
   constructor(readonly root: string, readonly hooks: NativeContextReadHooks, readonly observation: number) {}
   abstract modelEntries(): string[];
   abstract decisionEntries(): string[];
+  abstract authorityEntries(): string[];
   abstract assertModelDirectories(): void;
   abstract readUncached(specs: InputSpec[]): CapturedInput[];
   read(specs: InputSpec[]): void {
@@ -106,6 +108,25 @@ class RefSource extends CapturedSource {
       return entry.path;
     }).sort(nativeByteCompare);
   }
+  authorityEntries(): string[] {
+    const paths = new Set<string>();
+    for (const root of MODEL_VALIDATION_ENTRIES) {
+      const top = this.byPath.get(root);
+      if (!top?.length) { this.lookup(root); continue; }
+      const entry = top[0]!;
+      if (entry.type !== "tree") { this.lookup(root); paths.add(root); continue; }
+      this.lookup(root, true);
+      for (const child of this.entries) {
+        if (!child.path.startsWith(root + "/")) continue;
+        if (!child.utf8Valid) throw new NativeContextError("native-context-path-unsafe", { path: root, category: "model-path-encoding" });
+        if (child.type === "tree") { this.lookup(child.path, true); continue; }
+        if (child.type !== "blob" || !["100644", "100755"].includes(child.mode)) this.lookup(child.path);
+        if (isCollectableModelFile(child.path)) { this.lookup(child.path); paths.add(child.path); }
+        assertNativeContextLimit("inputFiles", paths.size);
+      }
+    }
+    return [...paths].sort();
+  }
   readUncached(specs: InputSpec[]): CapturedInput[] {
     const entries = specs.map(spec => this.lookup(spec.path));
     const requests = entries.flatMap(entry => entry ? [entry] : []);
@@ -165,6 +186,7 @@ function observePath(root: string, path: string, directory = false): PathObserva
 class WorktreeSource extends CapturedSource {
   private membership: string[] | undefined;
   private decisionMembership: string[] | undefined;
+  private authorityMembership: string[] | undefined;
   private readonly windowsModes: Map<string, NativeContextInput["mode"]> | undefined;
   private readonly gitlinks: string[];
   constructor(root: string, hooks: NativeContextReadHooks, observation: number, treeOid: string) {
@@ -197,6 +219,40 @@ class WorktreeSource extends CapturedSource {
     observePath(this.root, "docs/adr", true);
     this.decisionMembership = this.enumerate(true);
     return this.decisionMembership;
+  }
+  private enumerateAuthority(): string[] {
+    const paths = new Set<string>();
+    let visited = 0;
+    const walk = (path: string) => {
+      assertNativeContextPath(path);
+      assertNativeContextLimit("inputFiles", ++visited);
+      let stat: BigIntStats;
+      try { stat = lstatSync(join(this.root, path), { bigint: true }); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") { observePath(this.root, path); return; }
+        throw new NativeContextError("native-context-input-unreadable", { path, category: "stat" });
+      }
+      if (!stat.isDirectory()) { observePath(this.root, path); paths.add(path); return; }
+      const before = observePath(this.root, path, true);
+      const directory = opendirSync(join(this.root, path));
+      try {
+        for (let entry = directory.readSync(); entry !== null; entry = directory.readSync()) {
+          const child = path + "/" + entry.name;
+          assertNativeContextLimit("inputFiles", ++visited);
+          if (entry.isDirectory()) walk(child);
+          else if (entry.isSymbolicLink() || !entry.isFile()) observePath(this.root, child);
+          else if (isCollectableModelFile(child)) { observePath(this.root, child); paths.add(child); }
+        }
+      } finally { directory.closeSync(); }
+      if (observePath(this.root, path, true).identity !== before.identity) changed("model-membership", [path]);
+    };
+    for (const path of MODEL_VALIDATION_ENTRIES) walk(path);
+    return [...paths].sort();
+  }
+  authorityEntries(): string[] {
+    this.authorityMembership = this.enumerateAuthority();
+    this.hooks.onBoundary?.("after-authority-enumeration", { observation: this.observation });
+    return this.authorityMembership;
   }
   readUncached(specs: InputSpec[]): CapturedInput[] {
     let batchBytes = this.byteCount;
@@ -239,8 +295,9 @@ class WorktreeSource extends CapturedSource {
     });
   }
   assertStable(): void {
-    if (canonicalize(this.enumerate()) !== canonicalize(this.membership!)) changed("model-membership");
-    if (canonicalize(this.enumerate(true)) !== canonicalize(this.decisionMembership!)) changed("decision-membership");
+    if (this.authorityMembership !== undefined && canonicalize(this.enumerateAuthority()) !== canonicalize(this.authorityMembership)) changed("model-membership");
+    if (this.membership !== undefined && canonicalize(this.enumerate()) !== canonicalize(this.membership)) changed("model-membership");
+    if (this.decisionMembership !== undefined && canonicalize(this.enumerate(true)) !== canonicalize(this.decisionMembership)) changed("decision-membership");
     const gitlinks = this.readGitlinks();
     const paths: string[] = [];
     for (const [path, captured] of this.captured) {
@@ -331,14 +388,7 @@ function profiles(model: NativeContextModel): NativeCapabilityProfile[] {
   }).sort((a, b) => nativeByteCompare(a.nodeId, b.nodeId));
 }
 
-function capture(source: CapturedSource, snapshot: NativeContextSnapshot): NativeContextExportV1 {
-  const specs = modelSpecs(source);
-  source.read(specs);
-  source.hooks.onBoundary?.("after-model-batch", { observation: source.observation });
-  const manifest = record(parseInput(source, MANIFEST));
-  if (!manifest || manifest.schemaVersion !== "archcontext.manifest/v1" || record(manifest.model ?? null)?.layout !== "split" || record(manifest.model ?? null)?.root !== ".archcontext/model") throw new NativeContextError("native-context-model-invalid", { path: MANIFEST, invariant: "supported-manifest-layout" });
-  const budget = record(manifest.runtime ?? null)?.contextBudgetBytes;
-  if (typeof budget !== "number" || !Number.isSafeInteger(budget) || budget <= 0) throw new NativeContextError("native-context-budget-invalid", { path: MANIFEST, field: "runtime.contextBudgetBytes" });
+function parseCapturedGraph(source: CapturedSource, specs: InputSpec[], manifest: NativeModelRecord): NativeContextModel {
   const layers = record(manifest.model ?? null)?.layers;
   const model: NativeContextModel = { ...(layers === undefined ? {} : { layers: layers as string[] }), nodes: [], relations: [], flows: [], sourcePaths: { nodes: {}, relations: {}, flows: {} } };
   const recordPaths = new Map<NativeModelRecord, string>();
@@ -353,6 +403,18 @@ function capture(source: CapturedSource, snapshot: NativeContextSnapshot): Nativ
   const issues = nativeContextModelIssues(model, SCHEMAS, recordPaths);
   if (issues.length > 0) throw new NativeContextError(issues.some(issue => issue.invariant === "path-unsafe") ? "native-context-path-unsafe" : "native-context-model-invalid", { issues: issues.slice(0, 32) as unknown as Json, omittedDiagnosticCount: Math.max(0, issues.length - 32) });
   for (const kind of MODEL_KINDS) model[kind].sort((a, b) => nativeByteCompare(a.id as string, b.id as string));
+  return model;
+}
+
+function capture(source: CapturedSource, snapshot: NativeContextSnapshot): NativeContextExportV1 {
+  const specs = modelSpecs(source);
+  source.read(specs);
+  source.hooks.onBoundary?.("after-model-batch", { observation: source.observation });
+  const manifest = record(parseInput(source, MANIFEST));
+  if (!manifest || manifest.schemaVersion !== "archcontext.manifest/v1" || record(manifest.model ?? null)?.layout !== "split" || record(manifest.model ?? null)?.root !== ".archcontext/model") throw new NativeContextError("native-context-model-invalid", { path: MANIFEST, invariant: "supported-manifest-layout" });
+  const budget = record(manifest.runtime ?? null)?.contextBudgetBytes;
+  if (typeof budget !== "number" || !Number.isSafeInteger(budget) || budget <= 0) throw new NativeContextError("native-context-budget-invalid", { path: MANIFEST, field: "runtime.contextBudgetBytes" });
+  const model = parseCapturedGraph(source, specs, manifest);
   const decisionPaths = source.decisionEntries();
   source.read(decisionPaths.map(path => ({ path, role: "decision", requirement: "required" })));
   const nodeIds = new Set(model.nodes.map(node => node.id));
@@ -408,6 +470,10 @@ export function exportNativeContext(start: string, selector: NativeContextSelect
 }
 
 function readNativeContext(start: string, selector: NativeContextSelector, hooks: NativeContextReadHooks): NativeContextExportV1 {
+  return readCapturedSnapshot(start, selector, hooks, capture, "export.native");
+}
+
+function readCapturedSnapshot<T extends {inputDigest: string}>(start: string, selector: NativeContextSelector, hooks: NativeContextReadHooks, capture: (source: CapturedSource, snapshot: NativeContextSnapshot) => T, requestId: string): T {
   if (selector.source === "ref") assertNativeGitRevision(selector.ref);
   const root = readNativeGitRoot(start);
   if (selector.source === "ref") {
@@ -415,7 +481,7 @@ function readNativeContext(start: string, selector: NativeContextSelector, hooks
     hooks.onBoundary?.("after-ref-resolution", {});
     const source = new RefSource(root, fixed.treeOid, hooks);
     const data = capture(source, { source: "ref", ...fixed, validation: "immutable-tree" });
-    assertNativeContextLimit("responseBytes", Buffer.byteLength(JSON.stringify(okEnvelope("export.native", data as unknown as Json)) + "\n", "utf8"));
+    assertNativeContextLimit("responseBytes", Buffer.byteLength(JSON.stringify(okEnvelope(requestId, data as unknown as Json)) + "\n", "utf8"));
     return data;
   }
   const worktreeRoot = realpathSync.native(root);
@@ -424,10 +490,10 @@ function readNativeContext(start: string, selector: NativeContextSelector, hooks
   const first = new WorktreeSource(worktreeRoot, hooks, 1, head.treeOid);
   const data = capture(first, snapshot);
   first.assertStable();
-  assertNativeContextLimit("responseBytes", Buffer.byteLength(JSON.stringify(okEnvelope("export.native", data as unknown as Json)) + "\n", "utf8"));
+  assertNativeContextLimit("responseBytes", Buffer.byteLength(JSON.stringify(okEnvelope(requestId, data as unknown as Json)) + "\n", "utf8"));
   hooks.onBoundary?.("after-first-observation", { observation: 1 });
   const second = new WorktreeSource(worktreeRoot, hooks, 2, head.treeOid);
-  let observed: NativeContextExportV1;
+  let observed: T;
   try {
     observed = capture(second, snapshot);
     second.assertStable();
@@ -443,4 +509,58 @@ function readNativeContext(start: string, selector: NativeContextSelector, hooks
   const finalHead = resolveNativeGitSnapshot(worktreeRoot, "HEAD");
   if (canonicalize(head) !== canonicalize(finalHead)) changed("head-or-tree");
   return data;
+}
+
+/** Full canonical validation and stricter graph/ownership from one source observation. */
+export function readModelSnapshot(start: string, selector: NativeContextSelector, paths: readonly string[], hooks: NativeContextReadHooks = {}): ModelSnapshotV1 {
+  if (selector.source === "ref" && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(selector.ref)) throw new NativeContextError("native-context-arguments-invalid", { category: "full-commit-required" });
+  assertNativeContextLimit("inputFiles", paths.length);
+  for (const path of paths) if (!isModelSnapshotOwnerQuery(path)) throw new NativeContextError("native-context-arguments-invalid", { category: "ownership-query-path" });
+  return readCapturedSnapshot(start, selector, hooks, (source, snapshot) => {
+    const modelPaths = source.authorityEntries();
+    const profilePath = ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH;
+    const specs = modelPaths.map(path => ({ path, role: "document" as const, requirement: "required" as const }));
+    source.read([...specs, { path: profilePath, role: "document", requirement: "optional" }]);
+    const files: ModelFile[] = modelPaths.map(path => modelFileFromBody(path, source.text(path)!));
+    const profileBody = source.text(profilePath);
+    let validationProfile: ModelSnapshotV1["validationProfile"] = "default";
+    // A present malformed profile names no trustworthy complete validation observation.
+    if (profileBody !== null) validationProfile = parseArchitectureDocumentationProfile(profileBody);
+    const result = validateModelFiles(files, validationProfile);
+    const modelInputs: ModelSnapshotInput[] = files.map(file => ({ path: file.path, kind: "model-file", presence: "present",
+      contentDigest: source.input(file.path).input.contentDigest, modelFileDigest: file.digest }));
+    const profileInput: ModelSnapshotInput = { path: profilePath, kind: "projection-profile", presence: profileBody === null ? "missing" : "present",
+      contentDigest: source.input(profilePath).input.contentDigest, modelFileDigest: null };
+    const inputs = [...modelInputs, profileInput].sort((a,b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+    let graphValid: boolean | null = null;
+    let resolutions: ModelSnapshotV1["resolutions"] = [];
+    if (result.valid) {
+      try {
+        const manifest = record(parseInput(source, MANIFEST));
+        if (!manifest || manifest.schemaVersion !== "archcontext.manifest/v1" || record(manifest.model ?? null)?.layout !== "split" || record(manifest.model ?? null)?.root !== ".archcontext/model") throw new NativeContextError("native-context-model-invalid", { path: MANIFEST, invariant: "supported-manifest-layout" });
+        const graphSpecs: InputSpec[] = [{ path: MANIFEST, role: "manifest", requirement: "required" }];
+        for (const path of modelPaths) {
+          const kind = MODEL_KINDS.find(kind => path.startsWith(`.archcontext/model/${kind}/`));
+          if (!kind || !/\.ya?ml$/.test(path)) continue;
+          if (path.slice(`.archcontext/model/${kind}/`.length).includes("/")) throw new NativeContextError("native-context-model-invalid", { path, invariant: "model-layout" });
+          graphSpecs.push({ path, role: kind === "nodes" ? "node" : kind === "relations" ? "relation" : "flow", requirement: "required" });
+        }
+        if (!graphSpecs.some(spec => spec.role === "node")) throw new NativeContextError("native-context-model-invalid", { path: MANIFEST, invariant: "no-native-nodes" });
+        const graph = parseCapturedGraph(source, graphSpecs, manifest);
+        resolutions = resolveArchitectureOwnersForPaths(graph.nodes as unknown as NativeNode[], paths)
+          .map((outcome, index) => resolveResultData(paths[index]!, outcome) as ModelSnapshotV1["resolutions"][number]);
+        graphValid = true;
+      } catch (error) {
+        if (!(error instanceof NativeContextError)) throw error;
+        graphValid = false;
+      }
+    }
+    const data: Omit<ModelSnapshotV1, "inputDigest"> = {
+      schemaVersion: MODEL_SNAPSHOT_SCHEMA_VERSION, producerVersion: ARCHCONTEXT_PRODUCT_VERSION,
+      snapshot, completeness: "complete", modelDigest: result.modelDigest, inputs, validationProfile,
+      modelValid: result.valid, graphValid, valid: result.valid && graphValid === true,
+      issueCount: result.errors.length + (graphValid === false ? 1 : 0), resolutions
+    };
+    return { ...data, inputDigest: modelSnapshotInputDigest(data) };
+  }, "model.snapshot");
 }

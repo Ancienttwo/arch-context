@@ -137,6 +137,7 @@ export const CLI_HELP_EXAMPLES = [
   "archctx sync --json",
   "archctx sync --check --no-instructions --json",
   "archctx model validate --json",
+  "archctx model snapshot --worktree --path packages/core/projection/src/index.ts --json",
   "archctx model resolve --path packages/core/projection/src/index.ts",
   "archctx model export native --worktree --json",
   "archctx context --path src/app.ts --json",
@@ -243,7 +244,7 @@ export function cliHelpEnvelope(command: string, args: string[]): JsonEnvelope {
   case "model":
     return okEnvelope("help", {
       command: "archctx model",
-      usage: "archctx model <validate|resolve|export|history|show> [options] [--json]",
+      usage: "archctx model <validate|snapshot|resolve|export|history|show> [options] [--json]",
       description: "Read-only model query and validation namespace."
     });
   case "daemon":

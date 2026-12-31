@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH, digestJson, FailureError, runtimeTopologyModelIssues, validateJsonSchema, type Json, type ModelStorePort, type ModelValidationResult, type WorkspaceRef } from "@archcontext/contracts";
+import { ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH, digestJson, modelDigestFromFileDigests, FailureError, runtimeTopologyModelIssues, validateJsonSchema, type Json, type ModelStorePort, type ModelValidationResult, type WorkspaceRef } from "@archcontext/contracts";
 import { manifestDecisionDiagnostics, parseJsonOrStableYaml, readDependencyConstraints, readReviewPolicy, validateAdrAppliesTo } from "@archcontext/core/architecture-domain";
 import { entitySummaryTargetNodes, loadArchitectureDocumentationProfile, parseRepoHarnessNodeProfile, REPO_HARNESS_PROJECTION_PROFILE, type ArchitectureProjectionProfile, type ProjectionLayoutNode } from "@archcontext/core/projection-engine";
 import { isStateMachineModelPath, STATE_MACHINES_MODEL_DIRECTORY, stateMachinesFromModelFiles } from "@archcontext/core/state-machine-engine";
@@ -129,7 +129,7 @@ export function validateModelFiles(input: ModelFile[], profile: ArchitectureProj
   errors.push(...adr.errors, ...constraints.errors, ...reviewPolicy.errors);
   const referenceErrors = [...adr.referenceErrors, ...constraints.referenceErrors];
   const warnings = [...constraints.warnings, ...reviewPolicy.warnings, ...manifestDecisionDiagnostics(files)];
-  const modelDigest = digestJson(files.map((file) => ({ path: file.path, digest: file.digest })));
+  const modelDigest = modelDigestFromFileDigests(files);
   return {
     valid: errors.length === 0,
     errors,
@@ -185,27 +185,19 @@ export function listNativeModelPaths(root: string): string[] {
   return collectArchContextFiles(root, nativeModelEntries);
 }
 
+/** Exact canonical validation inventory, also used by stable/immutable capture. */
+export const MODEL_VALIDATION_ENTRIES = [
+  ...nativeModelEntries, ".archcontext/product.yaml", ".archcontext/decisions", ".archcontext/policies",
+  ".archcontext/practices", ".archcontext/projections", ".archcontext/generated", "docs/adr"
+];
+export function modelFileFromBody(path: string, body: string): ModelFile {
+  return { path, body, schemaVersion: extractSchemaVersion(body, path), digest: digestJson({ path, body }) };
+}
+
 /** A preview overlays complete bodies and deletions (null) on the same inputs as a disk read. */
 export function listModelFiles(root: string, changes?: ReadonlyMap<string, string | null>): ModelFile[] {
-  const paths = collectArchContextFiles(root, [
-    ...nativeModelEntries,
-    ".archcontext/product.yaml",
-    ".archcontext/decisions",
-    ".archcontext/policies",
-    ".archcontext/practices",
-    ".archcontext/projections",
-    ".archcontext/generated",
-    "docs/adr"
-  ], changes);
-  return paths.map((path) => {
-    const body = changes?.get(path) ?? readFileSync(resolve(root, path), "utf8");
-    return {
-      path,
-      body,
-      schemaVersion: extractSchemaVersion(body, path),
-      digest: digestJson({ path, body })
-    };
-  });
+  const paths = collectArchContextFiles(root, MODEL_VALIDATION_ENTRIES, changes);
+  return paths.map(path => modelFileFromBody(path, changes?.get(path) ?? readFileSync(resolve(root, path), "utf8")));
 }
 
 /** The one model file order: by path in UTF-16 code unit order, as `Array.prototype.sort` orders strings. */
@@ -247,7 +239,7 @@ function collectArchContextFiles(root: string, entries: string[], changes?: Read
   }
 }
 
-function isCollectableModelFile(path: string): boolean {
+export function isCollectableModelFile(path: string): boolean {
   if (path.startsWith("docs/adr/")) return /^docs\/adr\/ADR-\d{4}-.+\.md$/.test(path);
   return /\.(ya?ml|md)$/.test(path);
 }

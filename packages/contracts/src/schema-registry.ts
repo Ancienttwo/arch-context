@@ -14,6 +14,7 @@ import {
   SyncCheckOutputSchema
 } from "./cli-read";
 import { DocsAnchorsReportSchema } from "./docs-anchors";
+import { ModelSnapshotSchema } from "./model-snapshot";
 import { IndexSeedResultSchema } from "./index-seed";
 import { ContractDriftPacketV1Schema, IntentProfileV1Schema } from "./intent-drift";
 import { CapabilityDependenciesSchema } from "./ownership-dependencies";
@@ -46,6 +47,7 @@ import { StateMachineCheckReportSchema } from "./state-machine";
 export const CONTRACT_SCHEMA_REGISTRY: Readonly<Record<string, TSchema>> = {
   "schemas/repo/intent-profile.schema.json": IntentProfileV1Schema,
   "schemas/repo/refactor-decision.schema.json": RefactorDecisionFileSchema,
+  "schemas/runtime/model-snapshot.schema.json": ModelSnapshotSchema,
   "schemas/runtime/archctx-capabilities.schema.json": ArchctxCapabilitiesSchema,
   "schemas/runtime/architecture-debt-delta.schema.json": ArchitectureDebtDeltaReportSchema,
   "schemas/runtime/architecture-debt.schema.json": ArchitectureDebtReportSchema,

@@ -30,3 +30,5 @@ export * from "./validator";
 
 export * from "./layers";
 export * from "./intent-drift";
+
+export * from "./model-snapshot";

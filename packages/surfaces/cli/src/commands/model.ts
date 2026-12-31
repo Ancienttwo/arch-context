@@ -18,8 +18,7 @@ import {
 } from "@archcontext/contracts";
 import {
   resolveArchitectureOwnerForPath,
-  resolveArchitectureOwnersForPaths,
-  type ResolveArchitectureOwnerResult
+  resolveArchitectureOwnersForPaths, resolveResultData
 } from "@archcontext/core/architecture-domain";
 import { compileIntentProfiles, hasIntentConfiguration } from "@archcontext/core/practice-catalog";
 import { exportMermaidModel, loadNativeModelFromArchContext } from "@archcontext/core/projection-engine";
@@ -264,27 +263,6 @@ export function loadResolveModel(cwd: string) {
     }
   }
   return model;
-}
-
-function resolveResultData(path: string, outcome: ResolveArchitectureOwnerResult): Record<string, Json> {
-  if (outcome.status === "matched") {
-    const node = outcome.node;
-    return {
-      path,
-      matched: true,
-      ambiguous: false,
-      stableId: node.id,
-      kind: node.kind,
-      name: node.name,
-      owningCapabilityId: outcome.owningCapabilityId,
-      ...(node.source ? { source: node.source } : {}),
-      ...(node.extensions ? { extensions: node.extensions } : {})
-    };
-  }
-  if (outcome.status === "ambiguous") {
-    return { path, matched: false, ambiguous: true, candidates: outcome.candidates.map((node) => node.id), owningCapabilityId: outcome.owningCapabilityId };
-  }
-  return { path, matched: false, ambiguous: false, owningCapabilityId: null };
 }
 
 /** `resolve --paths-from <file>` or `--paths-from -` (stdin): one path per line, blank lines ignored. */

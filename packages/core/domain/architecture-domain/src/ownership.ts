@@ -1,4 +1,4 @@
-import { isRuntimeTopologyNodeKind } from "@archcontext/contracts";
+import { isRuntimeTopologyNodeKind, type Json } from "@archcontext/contracts";
 import { nativeNodeSource, type NativeNode } from "./native-model";
 import { globLiteralPrefixLength, globToRegExp } from "./source-globs";
 
@@ -120,4 +120,16 @@ export function ancestorChain(id: string, parents: ReadonlyMap<string, string | 
 export function nodeSubtreeIds(nodes: readonly NativeNode[], nodeId: string): Set<string> {
   const parents = new Map(nodes.map((node) => [node.id, node.parent]));
   return new Set(nodes.filter((node) => ancestorChain(node.id, parents).has(nodeId)).map((node) => node.id));
+}
+
+/** Shared public owner projection; CLI and snapshot use the same evaluator and shape. */
+export function resolveResultData(path: string, outcome: ResolveArchitectureOwnerResult): Record<string, Json> {
+  if (outcome.status === "matched") {
+    const node = outcome.node;
+    return { path, matched: true, ambiguous: false, stableId: node.id, kind: node.kind, name: node.name,
+      owningCapabilityId: outcome.owningCapabilityId,
+      ...(node.source ? { source: node.source } : {}), ...(node.extensions ? { extensions: node.extensions } : {}) };
+  }
+  if (outcome.status === "ambiguous") return { path, matched: false, ambiguous: true, candidates: outcome.candidates.map(node => node.id), owningCapabilityId: outcome.owningCapabilityId };
+  return { path, matched: false, ambiguous: false, owningCapabilityId: null };
 }
