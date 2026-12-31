@@ -1,6 +1,6 @@
 import {
   ArchContextErrorSchema, ARCHCONTEXT_PRODUCT_VERSION, ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH,
-  ModelSnapshotSchema, modelSnapshotInputDigest, modelDigestFromFileDigests,
+  ModelSnapshotSchema, isModelSnapshotOwnerBatch, modelSnapshotInputDigest, modelDigestFromFileDigests,
   type ModelSnapshotV1,
   ERROR_CATALOG,
   NATIVE_CONTEXT_LIMITS,
@@ -101,7 +101,7 @@ export type ModelSnapshotReadResult =
 
 export async function readModelSnapshot(transport: ModelSnapshotTransport, selector: NativeContextSelector, paths: readonly string[] = []): Promise<ModelSnapshotReadResult> {
   const invalid: ModelSnapshotReadResult = { status: "unavailable", reason: "invalid-response" };
-  if (!isImmutableSelector(selector)) return { status: "unavailable", reason: "invalid-selector" };
+  if (!isImmutableSelector(selector) || !isModelSnapshotOwnerBatch(paths)) return { status: "unavailable", reason: "invalid-selector" };
   let response: Awaited<ReturnType<ModelSnapshotTransport["readModelSnapshot"]>>;
   try { response = await transport.readModelSnapshot(selector, paths); }
   catch { return { status: "unavailable", reason: "transport" }; }
@@ -137,6 +137,8 @@ export async function readModelSnapshot(transport: ModelSnapshotTransport, selec
 
 /** Current complete accepted observation only, from the same trusted project transport.
  * Rejected and unavailable are never equivalent to a prior acceptable observation.
+ * Equality concerns only model/source/version identity, not query paths or ownership result sets.
+ * Cache ownership results separately by exact ordered requested paths; do not reuse one query for another.
  */
 export function sameModelObservation(a: ModelSnapshotReadResult, b: ModelSnapshotReadResult): boolean {
   return a.status === "observed" && b.status === "observed" && a.value.valid && b.value.valid

@@ -1,4 +1,5 @@
-import { digestJson, type Json } from "./schema";
+import { digestJson, isRepoRelativePosixPath, type Json } from "./schema";
+import { NATIVE_CONTEXT_LIMITS } from "./native-context";
 import { NativeContextSnapshotSchema } from "./ref-impact";
 import { ResolvePathResultSchema } from "./cli-read";
 import { Const, NullableType, OneOf, RawEnum, RepoPathSchema, SchemaDocument, Sha256DigestSchema, StrictObject, StrictSemverSchema, Type, type Static } from "./schema-kit";
@@ -44,4 +45,24 @@ export function modelDigestFromFileDigests(files: readonly {path: string; digest
 export function modelSnapshotInputDigest(value: Pick<ModelSnapshotV1, "producerVersion" | "snapshot" | "modelDigest" | "inputs" | "validationProfile">): string {
   return digestJson({ protocol: MODEL_SNAPSHOT_SCHEMA_VERSION, producerVersion: value.producerVersion,
     snapshot: value.snapshot as unknown as Json, modelDigest: value.modelDigest, inputs: value.inputs as unknown as Json, validationProfile: value.validationProfile });
+}
+
+/** Ownership queries are lexical, not filesystem reads: the old resolver accepts directory paths
+ * ending in a slash. Newline-delimited batch transport excludes control characters and surrounding
+ * whitespace from wire entries; no actual filesystem-path validation is relaxed.
+ */
+export function isModelSnapshotOwnerQuery(path: string): boolean {
+  return isRepoRelativePosixPath(path) && !/[\u0000-\u001f\u007f]/.test(path);
+}
+
+export function isModelSnapshotOwnerBatch(paths: readonly string[]): boolean {
+  if (paths.length > NATIVE_CONTEXT_LIMITS.inputFiles) return false;
+  const encoder = new TextEncoder();
+  let bytes = 0;
+  for (const path of paths) {
+    if (!isModelSnapshotOwnerQuery(path) || path.trim() !== path) return false;
+    bytes += encoder.encode(path).byteLength + 1;
+    if (bytes > NATIVE_CONTEXT_LIMITS.fileBytes) return false;
+  }
+  return true;
 }

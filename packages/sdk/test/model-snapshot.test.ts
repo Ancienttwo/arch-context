@@ -100,9 +100,36 @@ test("malformed producer version and wrong requested owner path cannot become tr
     const response = await transport.readModelSnapshot(selector, paths);
     const value = JSON.parse(response.stdout);
     expect(value.ok).toBe(true);
-    for (const patch of [{ producerVersion: "99.0.0" }, { completeness: "partial" }, { resolutions: [{...value.data.resolutions[0], path: "different.txt"}] }]) {
+    for (const patch of [{ producerVersion: "99.0.0" }, { completeness: "partial" }, { resolutions: [{...value.data.resolutions[0], path: "different.txt"}] }, { resolutions: [{...value.data.resolutions[0], ambiguous: true}] }, { resolutions: [{path: paths[0], matched: true, ambiguous: false, owningCapabilityId: null}] }, { resolutions: [{path: paths[0], matched: false, ambiguous: true, owningCapabilityId: null, candidates: ["one"]}] }, { resolutions: [{path: paths[0], matched: false, ambiguous: false, owningCapabilityId: "invented"}] }]) {
       const forged = { ...value, data: { ...value.data, ...patch } };
       expect(await readModelSnapshot({ async readModelSnapshot() { return { stdout: JSON.stringify(forged), exitCode: 0 }; } }, selector, paths)).toEqual({status: "unavailable", reason: "invalid-response"});
     }
+  } finally { fixture.cleanup(); }
+}, 60_000);
+
+test("ownership directory paths retain old resolver semantics, and large stdin batches use one observation", async () => {
+  const fixture = prepare();
+  try {
+    const executable = process.execPath, entrypoint = resolve(import.meta.dir, "../../surfaces/cli/src/main.ts");
+    const transport = nativeCliTransport({ executable, entrypoint, cwd: fixture.root });
+    const directory = "src/app/[locale]/";
+    const old = Bun.spawnSync([executable, entrypoint, "resolve", "--path", directory, "--json"], { cwd: fixture.root, stdout: "pipe", stderr: "pipe" });
+    const legacy = JSON.parse(old.stdout.toString());
+    expect(legacy.ok).toBe(true);
+    const direct = Bun.spawnSync([executable, entrypoint, "model", "snapshot", "--worktree", "--path", directory, "--json"], { cwd: fixture.root, stdout: "pipe", stderr: "pipe" });
+    const directReceipt = JSON.parse(direct.stdout.toString());
+    expect(directReceipt.ok).toBe(true);
+    expect(directReceipt.data.resolutions).toEqual([legacy.data]);
+    // >2 MiB argument payload; transport must use stdin rather than thousands of argv entries.
+    const paths = [directory, ...Array.from({ length: 8000 }, (_, i) => "src/" + "a".repeat(300) + "-" + i + ".txt")];
+    const receipt = await readModelSnapshot(transport, { source: "worktree" }, paths);
+    if (receipt.status !== "observed") throw new Error(JSON.stringify(receipt));
+    expect(receipt.value.valid).toBe(true);
+    expect(receipt.value.resolutions.length).toBe(paths.length);
+    expect(receipt.value.resolutions[0]).toEqual(legacy.data);
+    expect(receipt.value.resolutions.at(-1)?.path).toBe(paths.at(-1));
+    expect(receipt.value.inputDigest).toBe(directReceipt.data.inputDigest);
+    expect(await readModelSnapshot(transport, { source: "worktree" }, ["bad\npath"])).toEqual({ status: "unavailable", reason: "invalid-selector" });
+    expect(await readModelSnapshot(transport, { source: "worktree" }, Array.from({length: 10001}, () => directory))).toEqual({ status: "unavailable", reason: "invalid-selector" });
   } finally { fixture.cleanup(); }
 }, 60_000);

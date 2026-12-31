@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { constants, closeSync, fstatSync, lstatSync, openSync, opendirSync, readSync, realpathSync, type BigIntStats } from "node:fs";
 import { join, resolve } from "node:path";
 import {
-  ARCHCONTEXT_PRODUCT_VERSION, ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH, MODEL_SNAPSHOT_SCHEMA_VERSION, modelSnapshotInputDigest, type ModelSnapshotV1, type ModelSnapshotInput, FailureError, toEnvelope, NATIVE_CONTEXT_LIMITS, NATIVE_CONTEXT_PROFILE, NATIVE_CONTEXT_SCHEMA_VERSION, NativeContextError, assertNativeContextLimit,
+  ARCHCONTEXT_PRODUCT_VERSION, ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH, MODEL_SNAPSHOT_SCHEMA_VERSION, modelSnapshotInputDigest, isModelSnapshotOwnerQuery, type ModelSnapshotV1, type ModelSnapshotInput, FailureError, toEnvelope, NATIVE_CONTEXT_LIMITS, NATIVE_CONTEXT_PROFILE, NATIVE_CONTEXT_SCHEMA_VERSION, NativeContextError, assertNativeContextLimit,
   assertNativeContextPath, canonicalize, nativeContextInputDigest, nativeAllowedNodeKinds, nativeByteCompare,
   nativeContextModelIssues, okEnvelope, type Json, type NativeCapabilityProfile, type NativeContextContract,
   type NativeContextDocument, type NativeContextExportV1, type NativeContextInput, type NativeContextModel,
@@ -515,7 +515,7 @@ function readCapturedSnapshot<T extends {inputDigest: string}>(start: string, se
 export function readModelSnapshot(start: string, selector: NativeContextSelector, paths: readonly string[], hooks: NativeContextReadHooks = {}): ModelSnapshotV1 {
   if (selector.source === "ref" && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(selector.ref)) throw new NativeContextError("native-context-arguments-invalid", { category: "full-commit-required" });
   assertNativeContextLimit("inputFiles", paths.length);
-  for (const path of paths) assertNativeContextPath(path);
+  for (const path of paths) if (!isModelSnapshotOwnerQuery(path)) throw new NativeContextError("native-context-arguments-invalid", { category: "ownership-query-path" });
   return readCapturedSnapshot(start, selector, hooks, (source, snapshot) => {
     const modelPaths = source.authorityEntries();
     const profilePath = ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH;

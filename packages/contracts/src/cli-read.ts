@@ -70,18 +70,32 @@ export const CliHelpOutputSchema = SchemaDocument({
 export type CliHelpOutputV1 = Static<typeof CliHelpOutputSchema>;
 
 /** #640: `archctx resolve --path` & `archctx resolve --paths-from` per-path ownership result. */
-export const ResolvePathResultSchema = StrictObject({
-  path: Type.String({ minLength: 1 }),
-  matched: Type.Boolean(),
-  ambiguous: Type.Boolean(),
-  owningCapabilityId: NullableType("string", { minLength: 1 }),
-  stableId: Type.Optional(Type.String({ minLength: 1 })),
-  kind: Type.Optional(Type.String({ minLength: 1 })),
-  name: Type.Optional(Type.String()),
-  source: Type.Optional(JsonObjectSchema),
-  extensions: Type.Optional(JsonObjectSchema),
-  candidates: Type.Optional(Type.Array(Type.String({ minLength: 1 })))
-});
+export const ResolvePathResultSchema = OneOf([
+  StrictObject({
+    path: Type.String({ minLength: 1 }),
+    matched: Const(true),
+    ambiguous: Const(false),
+    owningCapabilityId: NullableType("string", { minLength: 1 }),
+    stableId: Type.String({ minLength: 1 }),
+    kind: Type.String({ minLength: 1 }),
+    name: Type.String(),
+    source: Type.Optional(JsonObjectSchema),
+    extensions: Type.Optional(JsonObjectSchema)
+  }),
+  StrictObject({
+    path: Type.String({ minLength: 1 }),
+    matched: Const(false),
+    ambiguous: Const(true),
+    owningCapabilityId: NullableType("string", { minLength: 1 }),
+    candidates: Type.Array(Type.String({ minLength: 1 }), { minItems: 2, uniqueItems: true })
+  }),
+  StrictObject({
+    path: Type.String({ minLength: 1 }),
+    matched: Const(false),
+    ambiguous: Const(false),
+    owningCapabilityId: Type.Null()
+  })
+]);
 export type ResolvePathResultV1 = Static<typeof ResolvePathResultSchema>;
 
 export const ResolvePathsBatchResultBodySchema = StrictObject({
