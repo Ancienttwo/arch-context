@@ -21,7 +21,9 @@ export function nativeCliTransport(options: { executable: string; cwd: string; e
       });
       if (stdin !== undefined) {
         if (!child.stdin) { child.kill(); reject(new Error("ArchContext stdin unavailable")); return; }
-        child.stdin.on("error", (error: NodeJS.ErrnoException) => { if (error.code !== "EPIPE") reject(error); });
+        child.stdin.on("error", (error: NodeJS.ErrnoException) => {
+          if (error.code !== "EPIPE" && error.code !== "ECONNRESET" && error.code !== "EOF") reject(error);
+        });
         child.stdin.end(stdin, "utf8");
       }
     });

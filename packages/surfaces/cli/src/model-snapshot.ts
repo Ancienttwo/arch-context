@@ -1,4 +1,3 @@
-import { readSync } from "node:fs";
 import {
   NativeContextError, NATIVE_CONTEXT_LIMITS, assertNativeContextLimit,
   isModelSnapshotOwnerQuery, isModelSnapshotOwnerBatch, nativeContextErrorEnvelope, okEnvelope, toEnvelope, type Json, type JsonEnvelope
@@ -6,7 +5,7 @@ import {
 import { readModelSnapshot, type NativeContextSelector } from "@archcontext/local-runtime/model-store-yaml";
 
 /** Stateless source observation. No runtime handle, project session, cache, or write operation. */
-export function runModelSnapshotCommand(args: string[], cwd: string): JsonEnvelope {
+export async function runModelSnapshotCommand(args: string[], cwd: string): Promise<JsonEnvelope> {
   try {
     if (args.includes("--help") || args.includes("-h")) return okEnvelope("model.snapshot", {
       usage: "archctx model snapshot --worktree|--ref <full commit SHA> [--path <repo-relative path>]... | --paths-from - (stdin) --json",
@@ -39,7 +38,7 @@ export function runModelSnapshotCommand(args: string[], cwd: string): JsonEnvelo
       throw new NativeContextError("native-context-arguments-invalid", { category: "unknown-or-duplicate-flag" });
     }
     if (!selector) throw new NativeContextError("native-context-arguments-invalid", { category: "exactly-one-selector-required" });
-    const requested = batch ? readOwnerPathsFromStdin() : paths;
+    const requested = batch ? await readOwnerPathsFromStdin() : paths;
     const value = readModelSnapshot(cwd, selector, requested);
     const result = okEnvelope("model.snapshot", value as unknown as Json);
     assertNativeContextLimit("responseBytes", Buffer.byteLength(JSON.stringify(result, null, 2) + "\n", "utf8"));
@@ -56,16 +55,17 @@ export function runModelSnapshotCommand(args: string[], cwd: string): JsonEnvelo
 /** The established newline batch convention: trim surrounding whitespace and ignore blank lines.
  * Only stdin, never an arbitrary local path; cap bytes during read, before parsing or model work.
  */
-function readOwnerPathsFromStdin(): string[] {
+async function readOwnerPathsFromStdin(): Promise<string[]> {
   const chunks: Buffer[] = [];
   let total = 0;
-  const buffer = Buffer.alloc(64 * 1024);
-  for (;;) {
-    const count = readSync(0, buffer, 0, Math.min(buffer.length, NATIVE_CONTEXT_LIMITS.fileBytes - total + 1), null);
-    if (count === 0) break;
-    total += count;
-    assertNativeContextLimit("fileBytes", total);
-    chunks.push(Buffer.from(buffer.subarray(0, count)));
+  for await (const raw of process.stdin) {
+    const chunk = typeof raw === "string" ? Buffer.from(raw, "utf8") : Buffer.from(raw);
+    total += chunk.length;
+    if (total > NATIVE_CONTEXT_LIMITS.fileBytes) {
+      process.stdin.destroy();
+      assertNativeContextLimit("fileBytes", total);
+    }
+    chunks.push(chunk);
   }
   let text: string;
   try { text = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)); }

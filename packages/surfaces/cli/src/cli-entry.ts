@@ -293,9 +293,11 @@ export async function runCliProcessEntry(argv: string[], cwd: string, versions: 
     process.exit(process.exitCode ?? 0);
   });
   const [, , command, ...args] = argv;
+  const forceJsonOutput = (command === "export" && args[0] === "native")
+    || (command === "model" && (args[0] === "snapshot" || (args[0] === "export" && args[1] === "native")));
   const nodeEngineError = nodeEngineErrorEnvelope(command ?? "help", versions);
   if (nodeEngineError) {
-    process.stdout.write(`${renderResult(nodeEngineError, command === "export" && args[0] === "native" ? "json" : readFlag(args, "--format") ?? "json")}\n`);
+    process.stdout.write(`${renderResult(nodeEngineError, forceJsonOutput ? "json" : readFlag(args, "--format") ?? "json")}\n`);
     process.exitCode = 1;
     return;
   }
@@ -314,7 +316,7 @@ export async function runCliProcessEntry(argv: string[], cwd: string, versions: 
     return;
   }
   const result = await runCli(command, args, cwd).catch(cliFailureEnvelope);
-  process.stdout.write(`${renderResult(result, command === "export" && args[0] === "native" ? "json" : readFlag(args, "--format") ?? "json")}\n`);
+  process.stdout.write(`${renderResult(result, forceJsonOutput ? "json" : readFlag(args, "--format") ?? "json")}\n`);
   if (result.ok === false) process.exitCode = 1;
   if ((command === "validate" || command === "sync" || (command === "model" && args[0] === "validate")) && result.ok && (result.data as { valid?: boolean } | undefined)?.valid === false) process.exitCode = 1;
   if (command === "resolve" || (command === "model" && args[0] === "resolve")) process.exitCode = resolveCommandExitCode(result);
