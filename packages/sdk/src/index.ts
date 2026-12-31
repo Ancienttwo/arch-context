@@ -1,4 +1,6 @@
 import {
+  ArchContextErrorSchema,
+  ERROR_CATALOG,
   NATIVE_CONTEXT_LIMITS,
   NATIVE_CONTEXT_PROFILE,
   NATIVE_CONTEXT_SCHEMA_VERSION,
@@ -13,6 +15,7 @@ import nodeSchema from "@archcontext/contracts/schemas/repo/architecture-node.sc
 import relationSchema from "@archcontext/contracts/schemas/repo/architecture-relation.schema.json";
 import flowSchema from "@archcontext/contracts/schemas/repo/architecture-flow.schema.json";
 
+/** Ref selectors must be resolved to a full immutable Git commit SHA by the trusted caller. */
 export type NativeContextSelector = { source: "worktree" } | { source: "ref"; ref: string };
 
 export interface NativeReadTransport {
@@ -22,16 +25,21 @@ export interface NativeReadTransport {
 
 export type NativeReadResult =
   | { status: "available"; value: NativeContextExportV1 }
-  | { status: "unavailable"; reason: "transport" | "backend" | "invalid-response"; code?: string; reasonCode?: string };
+  | { status: "unavailable"; reason: "transport" | "backend" | "invalid-response" | "invalid-selector"; code?: string; reasonCode?: string };
 
 type Schema = Parameters<typeof validateJsonSchema>[0];
 const resolver = nativeContextSchemaResolver({ node: nodeSchema as Schema, relation: relationSchema as Schema, flow: flowSchema as Schema });
+
+function isImmutableSelector(selector: NativeContextSelector): boolean {
+  return selector.source === "worktree" || (selector.source === "ref" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(selector.ref));
+}
 
 /** This checks the published native profile, not the broader model validation authority. */
 export function decodeNativeRead(
   selector: NativeContextSelector,
   response: { stdout: string; exitCode: number }
 ): NativeReadResult {
+  if (!isImmutableSelector(selector)) return { status: "unavailable", reason: "invalid-selector" };
   const invalid: NativeReadResult = { status: "unavailable", reason: "invalid-response" };
   if (Buffer.byteLength(response.stdout, "utf8") > NATIVE_CONTEXT_LIMITS.responseBytes) return invalid;
   let parsed: Json;
@@ -40,7 +48,7 @@ export function decodeNativeRead(
   const envelope = parsed;
   if (envelope.schemaVersion !== "archcontext.envelope/v1" || envelope.requestId !== "export.native") return invalid;
   const error = envelope.error;
-  if (envelope.ok === false && error !== null && typeof error === "object" && !Array.isArray(error) && typeof error.code === "string" && envelope.data === undefined) {
+  if (envelope.ok === false && error !== null && typeof error === "object" && !Array.isArray(error) && typeof error.code === "string" && Object.hasOwn(ERROR_CATALOG, error.code) && response.exitCode === 1 && envelope.data === undefined && validateJsonSchema(ArchContextErrorSchema as Schema, error).valid) {
     return { status: "unavailable", reason: "backend", code: error.code,
       ...(typeof error.reasonCode === "string" ? { reasonCode: error.reasonCode } : {}) };
   }
@@ -50,7 +58,6 @@ export function decodeNativeRead(
   const value = envelope.data as unknown as NativeContextExportV1;
   if (value.schemaVersion !== NATIVE_CONTEXT_SCHEMA_VERSION || value.profile !== NATIVE_CONTEXT_PROFILE || value.snapshot.source !== selector.source) return invalid;
   if (selector.source === "ref" && value.snapshot.source === "ref"
-    && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(selector.ref)
     && value.snapshot.commitSha.toLowerCase() !== selector.ref.toLowerCase()) return invalid;
   if (value.inputDigest !== nativeContextInputDigest(value.inputs)) return invalid;
   return { status: "available", value };
@@ -58,6 +65,7 @@ export function decodeNativeRead(
 
 /** No cached success, implicit retry, runtime start, or mutation. */
 export async function readNativeContext(transport: NativeReadTransport, selector: NativeContextSelector): Promise<NativeReadResult> {
+  if (!isImmutableSelector(selector)) return { status: "unavailable", reason: "invalid-selector" };
   let response: Awaited<ReturnType<NativeReadTransport["readNativeContext"]>>;
   try { response = await transport.readNativeContext(selector); }
   catch { return { status: "unavailable", reason: "transport" }; }

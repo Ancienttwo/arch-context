@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { resolve } from "node:path";
-import { stableYaml } from "@archcontext/contracts";
+import { errorEnvelope, stableYaml } from "@archcontext/contracts";
 import { createNativeFixture, fixtureModel, writeFixtureFile } from "../../local-runtime/storage/model-store-yaml/test/fixtures/native-context/fixture";
 import { nativeCliTransport } from "../src/node";
 import { readNativeContext, sameNativeObservation, type NativeReadTransport } from "../src/index";
@@ -53,3 +53,24 @@ test("transport failures and malformed or non-success receipts remain unavailabl
     expect(await readNativeContext({ async readNativeContext() { return { stdout, exitCode: 0 }; } }, { source: "worktree" })).toEqual({ status: "unavailable", reason: "invalid-response" });
   }
 });
+
+test("reject symbolic refs before transport, bind exact full SHA and reject inconsistent error receipts", async () => {
+  const fixture = createNativeFixture();
+  try {
+    const original = nativeCliTransport({ executable: process.execPath, entrypoint: resolve(import.meta.dir, "../../surfaces/cli/src/main.ts"), cwd: fixture.root });
+    let calls = 0;
+    const transport = { async readNativeContext() { calls++; return original.readNativeContext({ source: "ref", ref: fixture.commit }); } };
+    expect(await readNativeContext(transport, { source: "ref", ref: "main" })).toEqual({ status: "unavailable", reason: "invalid-selector" });
+    expect(calls).toBe(0);
+    expect(await readNativeContext(transport, { source: "ref", ref: "f".repeat(fixture.commit.length) })).toEqual({ status: "unavailable", reason: "invalid-response" });
+    expect((await readNativeContext(transport, { source: "ref", ref: fixture.commit })).status).toBe("available");
+    const failure = errorEnvelope("export.native", "AC_SCHEMA_INVALID", "invalid");
+    for (const [exitCode, envelope] of [
+      [0, failure],
+      [1, { ...failure, error: { ...failure.error, code: "AC_UNKNOWN_INVALID" } }],
+      [1, { ...failure, error: { code: "AC_SCHEMA_INVALID" } }]
+    ] as const) {
+      expect(await readNativeContext({ async readNativeContext() { return { exitCode, stdout: JSON.stringify(envelope) }; } }, { source: "worktree" })).toEqual({ status: "unavailable", reason: "invalid-response" });
+    }
+  } finally { fixture.cleanup(); }
+}, 60_000);
