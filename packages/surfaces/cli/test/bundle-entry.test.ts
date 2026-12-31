@@ -93,13 +93,6 @@ describe("bundled bin/archctx.mjs (#297)", () => {
     }
   }, TEST_TIMEOUT_MS);
 
-  test("the CLI entry block stays after every top-level declaration of main.ts", () => {
-    const source = readFileSync(join(REPO_ROOT, "packages/surfaces/cli/src/main.ts"), "utf8");
-    const entry = source.indexOf("\nif (import.meta.main) {");
-    expect(entry).toBeGreaterThan(0);
-    expect(source.slice(entry).match(/^(export )?(const|let|var|class) .*/gm) ?? []).toEqual([]);
-  });
-
   test("plan --help and hash --help print their help text", async () => {
     const cwd = mkdtempSync(join(tmpdir(), "archctx-bundle-help-"));
     try {

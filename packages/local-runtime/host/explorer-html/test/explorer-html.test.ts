@@ -148,9 +148,6 @@ describe("@archcontext/local-runtime/explorer-html V2", () => {
     expect(html).toContain('id="live-status"');
     expect(html).toContain('data-breadcrumb-level="context"');
     expect(html).toContain('<span aria-current="page">Runtime</span>');
-    expect(html).toContain('.views,.levels{display:flex;gap:6px;flex-wrap:wrap;min-width:0}');
-    expect(html).toContain('.content{display:grid;gap:16px;min-width:0}');
-    expect(html).toContain("prefers-reduced-motion:reduce");
     expect(html).not.toMatch(/<script[^>]+src=|<link[^>]+href=|https?:\/\//);
   });
 

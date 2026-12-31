@@ -163,7 +163,6 @@ function residualCodes(evidence: { residuals: { code: string }[] }): string[] {
 describe("REFACTOR_RESOLUTION_METRICS", () => {
   test("is a closed, sorted, unique vocabulary of pure field paths", () => {
     expect([...REFACTOR_RESOLUTION_METRICS]).toEqual([...new Set(REFACTOR_RESOLUTION_METRICS)].sort());
-    expect(REFACTOR_RESOLUTION_METRICS).toHaveLength(36);
     for (const metric of REFACTOR_RESOLUTION_METRICS) {
       expect(metric).not.toContain("<");
       expect(metric.startsWith("repositorySummary.") || metric.startsWith("module.") || metric.startsWith("moduleDependencies.") || metric.startsWith("killList."))

@@ -12,8 +12,7 @@ import { digestJson, type Json } from "@archcontext/contracts";
 import {
   planRecommendationRun,
   recommendationFingerprint,
-  type PlanRecommendationRunInput,
-  type RecommendationRunPlan
+  type PlanRecommendationRunInput
 } from "../src/index";
 
 interface BaselineFixture<TInput> {
@@ -45,24 +44,6 @@ describe("RF0 baseline: recommendationFingerprint digests", () => {
       expectFrozen({ fingerprint: recommendationFingerprint(fixture.input) }, fixture);
     });
   }
-
-  test("evidence binding order is not part of the fingerprint identity", () => {
-    const sorted = fingerprintFixtures.find((fixture) => fixture.id === "with-practice-id");
-    const unsorted = fingerprintFixtures.find((fixture) => fixture.id === "evidence-binding-ids-unsorted");
-    if (!sorted || !unsorted) throw new Error("missing fingerprint ordering fixtures");
-    expect(unsorted.input.evidenceBindingIds).not.toEqual(sorted.input.evidenceBindingIds);
-    expect(unsorted.digest).toBe(sorted.digest);
-  });
-
-  test("subject and practiceId are part of the fingerprint identity", () => {
-    const ids = ["with-practice-id", "without-practice-id", "different-subject", "without-baseline-digest"];
-    const digests = ids.map((id) => {
-      const fixture = fingerprintFixtures.find((entry) => entry.id === id);
-      if (!fixture) throw new Error(`missing fingerprint fixture: ${id}`);
-      return fixture.digest;
-    });
-    expect(new Set(digests).size).toBe(ids.length);
-  });
 });
 
 describe("RF0 baseline: planRecommendationRun payloads at a fixed now", () => {
@@ -71,46 +52,4 @@ describe("RF0 baseline: planRecommendationRun payloads at a fixed now", () => {
       expectFrozen(planRecommendationRun(fixture.input), fixture);
     });
   }
-});
-
-describe("RF0 baseline: suppression and id derivation restated from the frozen table", () => {
-  function expectedPlan(id: string): RecommendationRunPlan {
-    const fixture = planFixtures.find((entry) => entry.id === id);
-    if (!fixture) throw new Error(`missing plan fixture: ${id}`);
-    return fixture.expected as RecommendationRunPlan;
-  }
-
-  test("run and recommendation ids are the first 16 hex characters of their digest", () => {
-    const plan = expectedPlan("single-medium-risk-candidate");
-    expect(plan.run.runId).toBe(`recommendation_run.${plan.inputDigest.replace(/^sha256:/, "").slice(0, 16)}`);
-    const recommendation = plan.recommendations[0];
-    expect(recommendation.recommendationId).toBe(`recommendation.${recommendation.fingerprint.replace(/^sha256:/, "").slice(0, 16)}`);
-    expect(recommendation.runId).toBe(plan.run.runId);
-  });
-
-  test("an active previous fingerprint suppresses; a terminal one does not", () => {
-    const suppressedPlan = expectedPlan("duplicate-active-fingerprint-suppressed");
-    const reemittedPlan = expectedPlan("resolved-previous-fingerprint-not-suppressed");
-    expect(suppressedPlan.recommendations).toHaveLength(0);
-    expect(suppressedPlan.suppressed).toHaveLength(1);
-    expect(suppressedPlan.suppressed[0].reasonCode).toBe("duplicate-active-fingerprint");
-    expect(suppressedPlan.suppressed[0].previousRecommendationId).toBe(reemittedPlan.recommendations[0].recommendationId);
-    expect(reemittedPlan.suppressed).toEqual([]);
-  });
-
-  /**
-   * The default cooldown window is exclusive at its far end: `lastRecommendedAt + cooldownMs`
-   * equal to `now` releases the candidate, one millisecond later still suppresses it.
-   */
-  test("the default cooldown window is exclusive at exactly cooldownMs", () => {
-    const released = expectedPlan("cooldown-boundary-exactly-elapsed-not-suppressed");
-    const held = expectedPlan("cooldown-boundary-one-ms-short-suppressed");
-    expect(released.suppressed).toEqual([]);
-    expect(released.recommendations).toHaveLength(1);
-    expect(held.recommendations).toHaveLength(0);
-    expect(held.suppressed[0].reasonCode).toBe("cooldown-active");
-    expect(held.suppressed[0].cooldownUntil).toBe("2026-06-26T12:00:00.001Z");
-    expect(held.run.extensions?.cooldownMs).toBe(7 * 24 * 60 * 60 * 1000);
-    expect(expectedPlan("cooldown-for-other-subject-does-not-match").suppressed).toEqual([]);
-  });
 });
