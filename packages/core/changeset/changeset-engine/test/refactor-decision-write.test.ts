@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { toEnvelope, digestJson, refactorDecisionPath, serializeRefactorDecision, type RefactorDecisionV1 } from "@archcontext/contracts";
-import { initializeArchContextModel, listModelFiles, planGeneratedProjection, YamlModelStore } from "../../../../local-runtime/storage/model-store-yaml/src/index";
+import { initializeArchContextModel, listModelFiles, YamlModelStore } from "../../../../local-runtime/storage/model-store-yaml/src/index";
 import { ChangeSetEngine, isRefactorDecisionOnly, type ChangeOperation } from "../src/index";
 
 // The fixture is a committed file: a `core.autocrlf` checkout reads it with CRLF, so the body a
@@ -19,16 +19,8 @@ function tempModelRoot(): string {
   return dir;
 }
 
-function engineWith(projected: string[] = []) {
-  return new ChangeSetEngine({
-    modelStore: new YamlModelStore(),
-    projection: {
-      planGeneratedProjection: (root: string) => {
-        projected.push(root);
-        return planGeneratedProjection(root);
-      }
-    }
-  });
+function engineWith() {
+  return new ChangeSetEngine({ modelStore: new YamlModelStore() });
 }
 
 function decisionOperation(overrides: Partial<ChangeOperation> = {}): ChangeOperation {
@@ -91,8 +83,7 @@ describe("write_refactor_decision (ADR-0046)", () => {
   test("a decision-only apply writes the file, plans no projection and leaves docs and modelDigest unchanged", async () => {
     const root = tempModelRoot();
     try {
-      const projected: string[] = [];
-      const engine = engineWith(projected);
+      const engine = engineWith();
       const store = new YamlModelStore();
       const before = await store.validateModel({ root, repositoryId: "repo", headSha: "abc" });
       const docsBefore = treeSnapshot(root, "docs");
@@ -100,7 +91,7 @@ describe("write_refactor_decision (ADR-0046)", () => {
       const applied = await engine.apply(root, plan(engine, [decisionOperation()]), { approved: true });
       expect(applied.status).toBe("applied");
       expect(readFileSync(join(root, PATH), "utf8")).toBe(BODY);
-      expect(projected).toEqual([]);
+      expect(existsSync(join(root, ".archcontext/generated"))).toBe(false);
       expect(treeSnapshot(root, "docs")).toEqual(docsBefore);
       expect(listModelFiles(root).map((file) => file.digest)).toEqual(modelFilesBefore);
       const after = await store.validateModel({ root, repositoryId: "repo", headSha: "abc" });

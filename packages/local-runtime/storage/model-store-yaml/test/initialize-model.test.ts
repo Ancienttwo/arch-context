@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ArchContextInitRefusedError, initializeArchContextModel, rebuildGeneratedProjection, validateRepositoryModel } from "../src/index";
+import { ArchContextInitRefusedError, initializeArchContextModel, validateRepositoryModel } from "../src/index";
 
 const INIT_FILES = [
   ".archcontext/manifest.yaml",
@@ -172,11 +172,11 @@ describe("initializeArchContextModel is create-only (#167)", () => {
       // Model files are ordinary repository files: readable and writable under the process umask.
       if (process.platform !== "win32") {
         const expectedMode = 0o666 & ~process.umask();
-        for (const path of [...INIT_FILES, ".archcontext/generated/ARCHITECTURE.md"]) {
+        for (const path of INIT_FILES) {
           expect(statSync(join(root, path)).mode & 0o777).toBe(expectedMode);
         }
       }
-      expect(existsSync(join(root, ".archcontext/generated/ARCHITECTURE.md"))).toBe(true);
+      expect(existsSync(join(root, ".archcontext/generated/ARCHITECTURE.md"))).toBe(false);
     } finally {
       rmSync(base, { recursive: true, force: true });
     }
@@ -272,44 +272,30 @@ describe("initializeArchContextModel is create-only (#167)", () => {
     }
   });
 
-  test("generated rebuild never follows a symlinked generated entry, and refuses a symlinked generated directory", () => {
+  test("initialization ignores a historical generated directory and symlinked entries", () => {
     const { base, root, outside } = tempRoots();
     try {
-      initializeArchContextModel(root, "Generated App");
       const victim = join(outside, "victim.md");
       writeFileSync(victim, "do-not-touch\n", "utf8");
+      mkdirSync(join(root, ".archcontext/generated"), { recursive: true });
       symlinkSync(victim, join(root, ".archcontext/generated/stale.md"));
-
-      // Only regular files are generated output; a link is neither read, rewritten, nor followed.
-      rebuildGeneratedProjection(root);
+      initializeArchContextModel(root, "Generated App");
       expect(lstatSync(join(root, ".archcontext/generated/stale.md")).isSymbolicLink()).toBe(true);
       expect(readFileSync(victim, "utf8")).toBe("do-not-touch\n");
-
-      rmSync(join(root, ".archcontext/generated"), { recursive: true, force: true });
-      symlinkSync(outside, join(root, ".archcontext/generated"));
-      expect(() => rebuildGeneratedProjection(root)).toThrow("symlink");
-      expect(existsSync(join(outside, "ARCHITECTURE.md"))).toBe(false);
-    } finally {
-      rmSync(base, { recursive: true, force: true });
-    }
+      expect(existsSync(join(root, ".archcontext/generated/ARCHITECTURE.md"))).toBe(false);
+    } finally { rmSync(base, { recursive: true, force: true }); }
   });
 
-  test("a failed generated rebuild rolls the model back so init can be retried", () => {
+  test("initialization ignores a symlinked historical generated directory", () => {
     const { base, root, outside } = tempRoots();
     try {
       mkdirSync(join(root, ".archcontext"), { recursive: true });
       symlinkSync(outside, join(root, ".archcontext/generated"));
-
-      expect(() => initializeArchContextModel(root, "Retry App")).toThrow("symlink");
-      for (const path of INIT_FILES) expect(existsSync(join(root, path))).toBe(false);
-      expect(existsSync(join(outside, "ARCHITECTURE.md"))).toBe(false);
-
-      rmSync(join(root, ".archcontext/generated"), { force: true });
-      initializeArchContextModel(root, "Retry App");
+      initializeArchContextModel(root, "New App");
       for (const path of INIT_FILES) expect(existsSync(join(root, path))).toBe(true);
-    } finally {
-      rmSync(base, { recursive: true, force: true });
-    }
+      expect(lstatSync(join(root, ".archcontext/generated")).isSymbolicLink()).toBe(true);
+      expect(existsSync(join(outside, "ARCHITECTURE.md"))).toBe(false);
+    } finally { rmSync(base, { recursive: true, force: true }); }
   });
 
   test("a failure part-way removes the files that init created", () => {

@@ -25,7 +25,7 @@ import {
   inspectBuiltinRepositoryCodeFactsReadiness
 } from "@archcontext/local-runtime/builtin-code-facts";
 import { findRepositoryRoot } from "@archcontext/local-runtime/git-adapter";
-import { planGeneratedProjection, validateRepositoryModel } from "@archcontext/local-runtime/model-store-yaml";
+import { validateRepositoryModel } from "@archcontext/local-runtime/model-store-yaml";
 import { projectionFreshnessContract } from "./projection-freshness";
 import {
   ProjectionExpectedSnapshotMismatchError,
@@ -58,11 +58,11 @@ export function runSyncCheckCommand(cwd: string, options: { noInstructions?: boo
       }
       return okEnvelope("validate", validation as unknown as Json);
     }
-    const pendingGeneratedPaths = planGeneratedProjection(root).map((operation) => operation.path).sort();
     const profile = committedArchitectureDocsProfile(root);
     const includeInstructions = options.noInstructions === true ? false : loadArchitectureProjectionInstructionsEnabled(root);
     let drift: BuiltArchitectureDocsProjection["plan"]["drift"] | undefined;
     let projectionPending = false;
+    let pendingGeneratedPaths: string[] = [];
     if (profile === REPO_HARNESS_PROJECTION_PROFILE || existsSync(resolve(root, ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH))) {
       let projection: BuiltArchitectureDocsProjection;
       try {
@@ -79,9 +79,10 @@ export function runSyncCheckCommand(cwd: string, options: { noInstructions?: boo
         return projectionFailureEnvelope("sync", error);
       }
       drift = projection.plan.drift;
+      pendingGeneratedPaths = [...new Set([...drift.diffs, ...projection.plan.rejected, ...projection.plan.orphans].map(entry => entry.path))].sort();
       projectionPending = !projection.plan.drift.ok || projection.plan.rejected.length > 0 || projection.plan.orphans.length > 0;
     }
-    const fresh = pendingGeneratedPaths.length === 0 && !projectionPending;
+    const fresh = !projectionPending;
     const payload: SyncCheckOutputV1 = {
       schemaVersion: SYNC_CHECK_SCHEMA_VERSION,
       check: true,

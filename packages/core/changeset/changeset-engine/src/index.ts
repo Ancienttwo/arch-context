@@ -49,8 +49,7 @@ import type {
   ChangeSetProjectionFile,
   ChangeSetProjectionGuard,
   ChangeSetReason,
-  ChangeSetStatus,
-  ProjectionRebuilderPort
+  ChangeSetStatus
 } from "./types";
 
 export { MANIFEST_UPDATE_PATH, MANIFEST_UPDATE_OPERATION_SCHEMA, type ManifestUpdateFields } from "./manifest-update";
@@ -77,8 +76,7 @@ export type {
   ChangeSetProjectionFile,
   ChangeSetProjectionGuard,
   ChangeSetReason,
-  ChangeSetStatus,
-  ProjectionRebuilderPort
+  ChangeSetStatus
 };
 
 export class ChangeSetEngine {
@@ -105,7 +103,8 @@ export class ChangeSetEngine {
         ? ["schema-valid-after", "manifest-fields-updated"]
         : isRefactorDecisionOnly(input.operations)
           ? ["schema-valid-after", "refactor-decision-written"]
-          : ["schema-valid-after", "projection-rebuilt"],
+          : input.operations.some(operation => operation.op === "render_projection" || operation.op === "render_agent_context")
+            ? ["schema-valid-after", "explicit-projection-written"] : ["schema-valid-after", "model-updated"],
       requiresConfirmation: input.requiresConfirmation ?? true,
       idempotencyKey: `idem_${input.id}`
     };
@@ -139,6 +138,7 @@ export class ChangeSetEngine {
     for (const operation of draft.operations) {
       try {
         const projection = operation.op === "render_projection" || operation.op === "render_agent_context";
+        if (projection && !operation.projectionFiles?.length) throw new FailureError("AC_SCHEMA_INVALID", "projection-input-invalid");
         if (!projection) {
           const body = operationBody(root, operation, manifestBody);
           if (operation.path) changes.set(operation.path, operation.op === "delete_entity" ? null : body);
@@ -159,11 +159,6 @@ export class ChangeSetEngine {
     }
     const digest = digestJson(draft as unknown as Json);
     if (validateResult && findings.length === 0) {
-      if (rebuildsGeneratedProjection(draft, manifestBody)) {
-        for (const file of this.requireDeps().projection.planGeneratedProjection(root, changes)) {
-          changes.set(file.path, file.operation === "delete_entity" ? null : file.body);
-        }
-      }
       const failure = modelValidationFailure(validateResult(changes), draft, "after");
       if (failure) {
         // Some callers display only findings. Use the issues that survived the public budget.
@@ -202,8 +197,7 @@ export class ChangeSetEngine {
     const agentContextPaths = this.agentContextPathsFor(root, draft);
     const manifestBody = draft.operations.some(operation => operation.op === "update_manifest_fields")
       ? buildManifestUpdateBody(root, draft) : undefined;
-    const rebuild = rebuildsGeneratedProjection(draft, manifestBody);
-    const projects = rebuild || draft.operations.some(operation => operation.op === "render_projection" || operation.op === "render_agent_context");
+    const projects = draft.operations.some(operation => operation.op === "render_projection" || operation.op === "render_agent_context");
     const proposedManifests = draft.operations.flatMap(operation => operation.projectionFiles ?? [])
       .filter(file => isProjectionManifestDestination(root, file.path) && !("guard" in file)) as Array<ChangeSetProjectionFile | ChangeSetProjectionDelete>;
     for (const operation of draft.operations) {
@@ -214,7 +208,7 @@ export class ChangeSetEngine {
       }
     }
     if (proposedManifests.length > 1) throw new FailureError("AC_PRECONDITION_FAILED", "projection-manifest-incompatible");
-    const checkProjectionCompatibility = projects ? () => {
+    const checkProjectionCompatibility = projects || proposedManifests.length > 0 ? () => {
       assertProjectionWriteCompatibility(root);
       for (const proposed of proposedManifests) assertProjectionWriteCompatibility(root, proposed);
     } : undefined;
@@ -243,7 +237,7 @@ export class ChangeSetEngine {
               if (options.faultAfterOperations && applied >= options.faultAfterOperations) throw new Error("fault-injection");
             }
           } else {
-            // The daemon-owned generated projection is planned and written once below.
+            throw new FailureError("AC_SCHEMA_INVALID", "projection-input-invalid");
           }
           if (options.faultAfterOperations && applied >= options.faultAfterOperations) throw new Error("fault-injection");
           continue;
@@ -253,19 +247,8 @@ export class ChangeSetEngine {
         if (writeOrDeferManifest(operation.path, operation.expectedHash, body, operation.op)) applied += 1;
         if (options.faultAfterOperations && applied >= options.faultAfterOperations) throw new Error("fault-injection");
       }
-      if (rebuild) {
-        for (const projection of deps.projection.planGeneratedProjection(root)) {
-          if (writeOrDeferManifest(
-            projection.path,
-            projection.expectedHash,
-            projection.body,
-            projection.operation
-          )) applied += 1;
-          if (options.faultAfterOperations && applied >= options.faultAfterOperations) throw new Error("fault-injection");
-        }
-      }
       // Keep the live manifest outside rollback backups while any later file guard can
-      // refuse a newly raised floor. Supplied operations and implicit rebuilds share this queue.
+      // refuse a newly raised floor. Explicit projection and manifest operations share this queue.
       for (const manifest of deferredManifests) {
         checkProjectionCompatibility?.();
         this.applyFileOperation(root, manifest.path, manifest.expectedHash, manifest.body, manifest.operation, backups, applied + 1, agentContextPaths, checkProjectionCompatibility);
@@ -302,7 +285,7 @@ export class ChangeSetEngine {
   }
 
   private requireDeps(): ChangeSetEngineDeps {
-    if (!this.deps) throw new Error("ChangeSetEngine apply requires modelStore and projection dependencies");
+    if (!this.deps) throw new Error("ChangeSetEngine apply requires modelStore dependencies");
     return this.deps;
   }
 
@@ -350,16 +333,6 @@ export class ChangeSetEngine {
       atomicWriteFile(absolute, tempPath!, body);
     }
   }
-}
-
-// Explicit projections own their entire write set. Manifest and refactor decision writes
-// also leave generated files alone, so their previews must retain those files as-is.
-function rebuildsGeneratedProjection(draft: ChangeSetDraft, manifestBody: string | undefined): boolean {
-  const explicitProjectionOnly = draft.operations.length > 0 && draft.operations.every(operation =>
-    (operation.op === "render_projection" || operation.op === "render_agent_context") &&
-    operation.projectionFiles !== undefined && operation.projectionFiles.length > 0
-  );
-  return !explicitProjectionOnly && manifestBody === undefined && !isRefactorDecisionOnly(draft.operations);
 }
 
 function operationBody(root: string, operation: ChangeOperation, manifestBody: string | undefined): string {
