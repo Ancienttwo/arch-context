@@ -8,11 +8,12 @@ import { loadNativeModelFromArchContext } from "../src/index";
 import {
   architectureSelectorProofStatus,
   checkSemanticFlowSelectors,
-  compileSemanticCapabilityDiagrams,
+  compileSemanticCapabilityProof,
   type ArchitectureSelectorEvidenceV1,
   type SemanticArchitectureNode,
   type SemanticArchitectureRelation
-} from "../src/semantic-diagrams";
+} from "@archcontext/core/architecture-domain";
+import { compileSemanticCapabilityDiagrams } from "../src/semantic-diagrams";
 
 const capabilityId = "capability.runtime.hooks";
 
@@ -123,6 +124,14 @@ const evidence: ArchitectureSelectorEvidenceV1[] = [
 describe("semantic architecture compiler", () => {
   test("compiles semantic P1 and a success/error P2 only from declared authority plus exact evidence", () => {
     const result = compileSemanticCapabilityDiagrams({ capabilityId, nodes, relations, flows: [flow], evidence });
+    const proof = compileSemanticCapabilityProof({ capabilityId, nodes, relations, flows: [flow], evidence });
+    expect(proof.p1).not.toHaveProperty("mermaid");
+    expect(proof.p2).not.toHaveProperty("mermaid");
+    expect(proof).not.toHaveProperty("proofDigest");
+    const { mermaid: _p1, ...p1 } = result.p1;
+    const { mermaid: _p2, ...p2 } = result.p2;
+    expect(proof).toEqual({ capabilityId, p1, p2, evidenceCoverage: result.evidenceCoverage });
+    expect(result.proofDigest).toBe("sha256:1de961a04443de6054ec9fe22521ab061701f453507eb799ab17a00e031c73b6");
     expect(result.p1.status).toBe("proven");
     expect(result.p2.status).toBe("proven");
     expect(result.evidenceCoverage).toEqual({ requiredSelectors: 3, provenSelectors: 3, unboundSelectors: [] });
@@ -147,6 +156,7 @@ describe("semantic architecture compiler", () => {
     const result = compileSemanticCapabilityDiagrams({ capabilityId, nodes, relations, flows: [notApplicable], evidence: [] });
     expect(result.p1.status).toBe("proven");
     expect(result.p2.status).toBe("not-applicable");
+    expect(result.proofDigest).toBe("sha256:521bc1f4cb11b053eb0a6c06810199a7e13b9b01473b0900a4e6fcd94e736896");
     expect(result.p2.rationale).toContain("Stop hook");
     expect(result.p2.mermaid).toEqual([]);
   });

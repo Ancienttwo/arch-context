@@ -1,9 +1,7 @@
 import {
-  NativeContextError,
   RUNTIME_TOPOLOGY_NODE_KINDS,
   digestJson,
   isRuntimeTopologyNodeKind,
-  orderedLayerIssues,
   stableId,
   type Json,
   type ModelExportResult
@@ -12,22 +10,7 @@ import {
 export function compareStrings(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
-import type { NativeModel, NativeNode } from "@archcontext/core/architecture-domain";
-
-export function assertOrderedLayers(layers: unknown, nodes: readonly { id?: unknown; layer?: unknown }[]): asserts layers is string[] | undefined {
-  const issues = orderedLayerIssues(layers, nodes);
-  if (issues.length) throw new NativeContextError("native-context-model-invalid", { path: ".archcontext/manifest.yaml", invariant: issues[0] });
-}
-
-export function normalizeNativeModel(model: NativeModel): NativeModel {
-  assertOrderedLayers(model.layers, model.nodes);
-  return {
-    ...(model.layers === undefined ? {} : { layers: [...model.layers] }),
-    nodes: [...model.nodes].sort((a, b) => a.id.localeCompare(b.id)),
-    relations: [...model.relations].sort((a, b) => a.id.localeCompare(b.id)),
-    flows: [...(model.flows ?? [])].sort((a, b) => a.id.localeCompare(b.id))
-  };
-}
+import { assertOrderedLayers, normalizeNativeModel, type NativeModel, type NativeNode } from "@archcontext/core/architecture-domain";
 
 /** Mirrors the `layer` pattern in `schemas/repo/architecture-node.schema.json`. */
 const ARCHITECTURE_NODE_LAYER_PATTERN = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;

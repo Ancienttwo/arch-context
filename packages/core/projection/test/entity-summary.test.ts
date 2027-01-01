@@ -1,3 +1,4 @@
+import { capabilityProofRelevantSelectorEvidence, type ArchitectureSelectorEvidenceV1 } from "@archcontext/core/architecture-domain";
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,13 +7,11 @@ import {
   ARCHITECTURE_DOCS_LAYOUT_VERSION,
   ARCHITECTURE_DOCS_RENDERER_VERSION,
   architectureDocumentationProjectionProvenance,
-  capabilityProofRelevantSelectorEvidence,
   loadArchitectureDocumentationFiles,
   loadCapabilitySourceFootprints,
   loadCapabilitySourceScaleSignals,
   renderArchitectureDocumentationProjection,
   type ArchitectureDocumentationProjectionPlan,
-  type ArchitectureSelectorEvidenceV1,
   type CapabilityImportGraph,
   type CapabilitySourceScaleSignal,
   type NativeModel

@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { type ArchitectureSelectorEvidenceV1 } from "@archcontext/core/architecture-domain";
 /**
  * Behavior-pin harness for @archcontext/core/projection-engine.
  *
@@ -61,7 +62,6 @@ import {
   type ArchitectureDocsLanguage,
   type ArchitectureDocumentationProjectionPlan,
   type ArchitectureProjectionProfile,
-  type ArchitectureSelectorEvidenceV1,
   type CapabilityImportGraph,
   type ProseAnchorNodeInput,
   type ProseAnchorSymbols,

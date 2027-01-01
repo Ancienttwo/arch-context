@@ -1,5 +1,6 @@
+import { checkArchitectureFlowSelectors } from "@archcontext/core/architecture-domain";
 import { ARCHCONTEXT_CODE_FACTS_VERSION, FailureError, okEnvelope, type Json, type JsonEnvelope } from "@archcontext/contracts";
-import { architectureDocumentationSourceTreeDigest, checkArchitectureFlowSelectors, loadNativeModelFromArchContext, type NativeModel } from "@archcontext/core/projection-engine";
+import { architectureDocumentationSourceTreeDigest, loadNativeModelFromArchContext, type NativeModel } from "@archcontext/core/projection-engine";
 import {
   assertProjectionCodeFactsAvailable,
   codeFactsReadFailure,

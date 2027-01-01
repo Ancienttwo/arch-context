@@ -3,14 +3,12 @@ import { basename, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import {
   ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH,
-  ARCHITECTURE_FLOW_SELECTOR_CHECK_SCHEMA_VERSION,
   architectureDocsProjectionManifestSchemaVersion,
   digestJson,
   isSupersededArchitectureDocsProjectionManifestSchemaVersion,
-  type ArchitectureFlowSelectorCheckV2,
   type Json
 } from "@archcontext/contracts";
-import { nativeNodeSource, parseJsonOrStableYaml, parseArchitectureDecisionRecord, type NativeModel } from "@archcontext/core/architecture-domain";
+import { parseJsonOrStableYaml, parseArchitectureDecisionRecord, type NativeModel } from "@archcontext/core/architecture-domain";
 import {
   REPO_HARNESS_PROJECTION_PROFILE,
   loadArchitectureFilesForLayout,
@@ -18,13 +16,11 @@ import {
   type ArchitectureProjectionProfile,
   type ProjectionOwnedFile
 } from "./layout";
-import { checkSemanticFlowSelectors, type ArchitectureSelectorEvidenceV1, type SemanticArchitectureNode } from "./semantic-diagrams";
 import {
   ARCHITECTURE_DOCS_LANGUAGES,
   type ArchitectureDecisionRecord,
   type ArchitectureDocsLanguage
 } from "./docs-types";
-import { normalizeNativeModel } from "./exports-dsl";
 import { ProjectionManifestUpgradeRequiredError } from "./freshness";
 import { loadNativeModelFromArchContext } from "./model-loader";
 
@@ -184,36 +180,3 @@ export function loadArchitectureDocumentationFiles(
 // writes equal the committed bytes? Both sides are render outputs, so freshness covers every render
 // input without listing it and never reads Git history. Freshness that is not ok implies drift that
 // is not ok.
-
-export function semanticArchitectureNodes(model: NativeModel): SemanticArchitectureNode[] {
-  return model.nodes.map((entry) => ({
-    id: entry.id,
-    kind: entry.kind,
-    name: entry.name,
-    ...(entry.parent ? { parent: entry.parent } : {}),
-    ...(nativeNodeSource(entry) ? { source: nativeNodeSource(entry) } : {})
-  }));
-}
-
-/**
- * `archctx flows check`: every declared selector's proof status and the P2 proof of every
- * capability that declares a flow, from the same model normalization and proof code a projection
- * uses, without rendering anything.
- */
-export function checkArchitectureFlowSelectors(input: {
-  model: NativeModel;
-  selectorEvidence: ArchitectureSelectorEvidenceV1[];
-  codeFacts: ArchitectureFlowSelectorCheckV2["codeFacts"];
-}): ArchitectureFlowSelectorCheckV2 {
-  const model = normalizeNativeModel(input.model);
-  return {
-    schemaVersion: ARCHITECTURE_FLOW_SELECTOR_CHECK_SCHEMA_VERSION,
-    codeFacts: input.codeFacts,
-    ...checkSemanticFlowSelectors({
-      nodes: semanticArchitectureNodes(model),
-      relations: model.relations,
-      flows: model.flows ?? [],
-      evidence: input.selectorEvidence
-    })
-  };
-}

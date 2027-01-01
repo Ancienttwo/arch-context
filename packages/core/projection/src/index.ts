@@ -33,11 +33,12 @@ import {
   resolveArchitectureDocumentationLayout,
   type ArchitectureProjectionProfile
 } from "./layout";
-import { compileSemanticCapabilityDiagrams, type ArchitectureSelectorEvidenceV1 } from "./semantic-diagrams";
+import { compileSemanticCapabilityDiagrams } from "./semantic-diagrams";
+import type { ArchitectureSelectorEvidenceV1 } from "@archcontext/core/architecture-domain";
 import { classifyArchitectureMajorChange, compileArchitectureSemanticState } from "./major-change";
 import { renderAgentContextProjection } from "./agent-context";
-import { assertArchitectureDocsLanguage, semanticArchitectureNodes } from "./docs-inputs";
-import { normalizeNativeModel } from "./exports-dsl";
+import { assertArchitectureDocsLanguage } from "./docs-inputs";
+import { semanticArchitectureNodes, normalizeNativeModel } from "@archcontext/core/architecture-domain";
 import { ENTITY_SUMMARY_TEXT } from "./entity-summary-text";
 import { architectureDocumentationTargetDrafts, projectionTarget, renderTargetGeneratedBody } from "./docs-renderer";
 import {
@@ -86,6 +87,7 @@ export * from "./major-change";
 export * from "./preview";
 export * from "./prose-anchors";
 export * from "./semantic-diagrams";
+export * from "@archcontext/core/architecture-domain";
 export * from "./agent-context";
 export * from "./docs-types";
 export {
@@ -114,7 +116,6 @@ export {
 } from "./footprints";
 export {
   architectureDocumentationSourceDigest,
-  checkArchitectureFlowSelectors,
   loadArchitectureDecisionRecords,
   loadArchitectureDocumentationFiles,
   loadArchitectureDocumentationInputs,
@@ -134,7 +135,6 @@ export {
   likeC4SpecificationLines,
   mermaidId,
   nativeNodeLayer,
-  normalizeNativeModel,
   type ArchitectureLayerGroup,
   type ArchitectureLayerGrouping,
   type ArchitectureStructurizrElementType

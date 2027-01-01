@@ -1,3 +1,4 @@
+import { NativeContextError, orderedLayerIssues } from "@archcontext/contracts";
 import type {
   ArchitectureFlowV1,
   ArchitectureNodeSourceV2,
@@ -60,4 +61,19 @@ export interface NativeModel {
   nodes: NativeNode[];
   relations: NativeRelation[];
   flows?: ArchitectureFlowV1[];
+}
+
+export function assertOrderedLayers(layers: unknown, nodes: readonly { id?: unknown; layer?: unknown }[]): asserts layers is string[] | undefined {
+  const issues = orderedLayerIssues(layers, nodes);
+  if (issues.length) throw new NativeContextError("native-context-model-invalid", { path: ".archcontext/manifest.yaml", invariant: issues[0] });
+}
+
+export function normalizeNativeModel(model: NativeModel): NativeModel {
+  assertOrderedLayers(model.layers, model.nodes);
+  return {
+    ...(model.layers === undefined ? {} : { layers: [...model.layers] }),
+    nodes: [...model.nodes].sort((a, b) => a.id.localeCompare(b.id)),
+    relations: [...model.relations].sort((a, b) => a.id.localeCompare(b.id)),
+    flows: [...(model.flows ?? [])].sort((a, b) => a.id.localeCompare(b.id))
+  };
 }

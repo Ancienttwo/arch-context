@@ -1,3 +1,4 @@
+import { type ArchitectureSelectorEvidenceV1 } from "@archcontext/core/architecture-domain";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import {
@@ -12,7 +13,6 @@ import {
 import {
   loadCapabilitySourceFootprints,
   nativeNodeSource,
-  type ArchitectureSelectorEvidenceV1,
   type CapabilityImportEdge,
   type CapabilityImportGraph,
   type CapabilitySourceFootprint,
