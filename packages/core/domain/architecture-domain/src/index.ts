@@ -73,6 +73,7 @@ export {
   normalizeDottedId,
   repositoryFingerprint,
   resolveContainedWorktreeFile,
+  worktreeDigestPaths,
   type ContainedWorktreeCheckOptions,
   type ContainedWorktreeFile,
   type GitTrackedTreeEntry,

@@ -1,3 +1,4 @@
+import { isCanonicalRepoRelativePosixPath } from "./schema";
 import {
   Const,
   CountSchema,
@@ -28,10 +29,18 @@ export interface ArchitectureEntrypointV2 {
   symbols: ArchitectureEntrypointSymbolV2[];
 }
 
+/** Generated outputs and producers are literal paths, not arbitrary ignored-tree selectors. */
+export function isGeneratedModulePath(path: unknown): path is string {
+  return typeof path === "string" && isCanonicalRepoRelativePosixPath(path) && !/[:*?\[\]{}!<>|"]/.test(path) && !/[. ](?:\/|$)/.test(path)
+    && !path.split("/").some(part => part.startsWith(".") || part === "node_modules");
+}
+
 export interface ArchitectureNodeSourceV2 {
   include?: string[];
   exclude?: string[];
   entrypoints?: ArchitectureEntrypointV2[];
+  /** Exact generated runtime module and tracked build producer; not source inventory. */
+  generatedModules?: Array<{ output: string; producer: string }>;
 }
 
 export interface ArchitectureFlowEvidenceSelectorV1 {
@@ -144,6 +153,14 @@ export interface DependencyLayerEdgeV1 {
   imports: number;
 }
 
+export interface GeneratedModuleBuildObservationV1 {
+  schemaVersion: "archcontext.generated-module-build/v1";
+  output: string;
+  producer: string;
+  sourceDigest: string;
+  outputDigest: string;
+}
+
 export interface DependencyConstraintEvaluationV1 {
   schemaVersion: "archcontext.dependency-constraint-evaluation/v1";
   status: DependencyConstraintStatus;
@@ -161,6 +178,8 @@ export interface DependencyConstraintEvaluationV1 {
    * coverage; one row per `(constraintId, fromLayer, toLayer)`, sorted by those keys.
    */
   layerEdges?: DependencyLayerEdgeV1[];
+  /** Locally verified build observations used to resolve exact ignored module imports. */
+  generatedModuleObservations?: GeneratedModuleBuildObservationV1[];
 }
 
 /**
@@ -243,6 +262,13 @@ export const DependencyConstraintEvaluationBodySchema = StrictObject(
         }
       )
     ),
+    generatedModuleObservations: Type.Optional(Type.Array(StrictObject({
+      schemaVersion: Const("archcontext.generated-module-build/v1"),
+      output: NonEmptyStringSchema,
+      producer: NonEmptyStringSchema,
+      sourceDigest: Type.String({ pattern: "^sha256:[a-f0-9]{64}$" }),
+      outputDigest: Type.String({ pattern: "^sha256:[a-f0-9]{64}$" })
+    }), { description: "Verified local build observations used to resolve exact generated module imports; not source index facts or signed build attestations." })),
     warnings: Type.Array(NonEmptyStringSchema, {
       description:
         "Declaration-reader warnings, such as an unsupported rule. Every unevaluated constraint type produces one, because a validated constraint is not proof that its rule was evaluated."

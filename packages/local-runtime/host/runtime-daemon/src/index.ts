@@ -133,7 +133,7 @@ export {
   type RunScanV2Options,
   type V2DecideAction
 } from "./refactor-radar-v2";
-export { runConstraintCheckCommand } from "./constraints-check";
+export { runConstraintCheckCommand, runGeneratedModuleBuildCommand } from "./constraints-check";
 export { readIncrementalContractDrift, readIncrementalContractDriftAsync } from "./contract-drift";
 export { runFlowSelectorCheckCommand } from "./flow-selector-check";
 export { runStateMachineCheckCommand } from "./state-machine-check";

@@ -18,6 +18,7 @@ import { evaluateDependencyConstraints } from "@archcontext/core/module-statisti
 import type { NativeNode } from "@archcontext/core/projection-engine";
 import { CODEGRAPH_IMPORT_NODE_READ_LIMIT, builtinRepositoryImportPairs } from "@archcontext/local-runtime/builtin-code-facts";
 import { normalizePackageExports, readWorkspacePackages } from "@archcontext/local-runtime/git-adapter";
+import { resolveGeneratedModuleImports } from "./generated-modules";
 
 /** The default request: measure the whole repository and classify nothing beyond it. */
 export const REPOSITORY_REFACTOR_REQUEST: RefactorRequestV1 = {
@@ -96,16 +97,20 @@ export function evaluateWorktreeDependencyConstraints(input: {
     };
   }
   const workspaces = reviewWorkspacePackages(input.root);
-  return evaluateDependencyConstraints({
+  const generated = imports.availability === "ready" && imports.indexedWorktreeDigest === input.worktreeDigest
+    ? resolveGeneratedModuleImports(input.root, input.nodes, input.sourceFiles, input.worktreeDigest, imports.pairs)
+    : { imports: imports.pairs, observations: [] };
+  const evaluation = evaluateDependencyConstraints({
     ...base,
     files: readWorktreeFiles(input.root),
-    importEdges: imports.pairs,
+    importEdges: generated.imports,
     workspacePackages: workspaces.packages,
     workspacePackagesResolved: workspaces.resolved,
     truncated: imports.truncated,
     importNodeLimitExceeded: imports.importNodeLimitExceeded,
     codeFacts: { availability: imports.availability, indexedWorktreeDigest: imports.indexedWorktreeDigest }
   });
+  return generated.observations.length ? { ...evaluation, generatedModuleObservations: generated.observations } : evaluation;
 }
 
 export type WorkspacePackage = ReturnType<typeof readWorkspacePackages>[number];

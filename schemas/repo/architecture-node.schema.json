@@ -55,6 +55,18 @@
       "properties": {
         "include": { "type": "array", "items": { "type": "string" } },
         "exclude": { "type": "array", "items": { "type": "string" } },
+        "generatedModules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["output", "producer"],
+            "properties": {
+              "output": { "type": "string", "pattern": "^(?!.*(?:^|/)node_modules(?:/|$))(?!.*[\\\\:*?\\[\\]{}!<>|\"\\u0000-\\u001f\\u007f])(?!.*[. ](?:/|$))[^./][^/]*(?:/[^./][^/]*)*$" },
+              "producer": { "type": "string", "pattern": "^(?!.*(?:^|/)node_modules(?:/|$))(?!.*[\\\\:*?\\[\\]{}!<>|\"\\u0000-\\u001f\\u007f])(?!.*[. ](?:/|$))[^./][^/]*(?:/[^./][^/]*)*$" }
+            }
+          }
+        },
         "entrypoints": {
           "type": "array",
           "items": {

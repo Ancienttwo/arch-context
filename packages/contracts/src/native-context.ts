@@ -3,6 +3,7 @@ import { NATIVE_CONTEXT_SCHEMA_VERSION, NATIVE_CONTEXT_PROFILE } from "./browser
 import { FailureError, knownFailure, toEnvelope, unclassifiedFailure } from "./failure";
 import { canonicalize, digestJson, errorEnvelope, type ArchContextErrorCode, type Json, type JsonEnvelope } from "./schema";
 import { orderedLayerIssues } from "./layers";
+import { isGeneratedModulePath, type ArchitectureNodeSourceV2 } from "./architecture";
 import { runtimeTopologyModelIssues } from "./runtime-topology";
 import { jsonSchemaResolver, validateJsonSchema, type JsonSchemaResolver } from "./validator";
 
@@ -156,7 +157,14 @@ export function assertNativeContextPath(path: string): void {
 }
 
 export function nativeByteCompare(left: string, right: string): number {
-  return Buffer.compare(Buffer.from(left, "utf8"), Buffer.from(right, "utf8"));
+  const a: Uint8Array = Buffer.from(left, "utf8");
+  const b: Uint8Array = Buffer.from(right, "utf8");
+  const length = Math.min(a.length, b.length);
+  for (let i = 0; i < length; i++) {
+    if (a[i]! < b[i]!) return -1;
+    if (a[i]! > b[i]!) return 1;
+  }
+  return a.length < b.length ? -1 : a.length > b.length ? 1 : 0;
 }
 
 type SchemaDocument = Parameters<typeof validateJsonSchema>[0];
@@ -243,8 +251,12 @@ export function nativeContextModelIssues(model: NativeContextModel, schemas: Nat
   }
   const selectors = new Set<string>();
   for (const node of model.nodes) {
-    const source = node.source as { include?: string[]; exclude?: string[]; entrypoints?: Array<{ id: string; path: string; symbols: Array<{ name: string; sinks: Array<{ id: string; path: string; symbol: string }> }> }> } | undefined;
+    const source = node.source as unknown as ArchitectureNodeSourceV2 | undefined;
     for (const path of [...source?.include ?? [], ...source?.exclude ?? []]) if (!isNativeContextPath(path)) add(node, "source", "path-unsafe");
+    for (const module of source?.generatedModules ?? []) {
+      if (!isGeneratedModulePath(module.output)) add(node, "source.generatedModules.output", "path-unsafe");
+      if (!isGeneratedModulePath(module.producer)) add(node, "source.generatedModules.producer", "path-unsafe");
+    }
     for (const entry of source?.entrypoints ?? []) {
       if (!isNativeContextPath(entry.path)) add(node, "source.entrypoints.path", "path-unsafe");
       for (const symbol of entry.symbols) {

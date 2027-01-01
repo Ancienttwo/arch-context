@@ -1365,6 +1365,19 @@ describe("JSON schema contracts", () => {
     expect(validateJsonSchema(schema as any, { ...fixture, source: { ...source, entrypoints: ["src/index.ts"] } } as Json).valid).toBe(false);
   });
 
+  test("generated module declarations are closed optional records", () => {
+    const schema = readJson("schemas/repo/architecture-node.schema.json");
+    const fixture = readJson("packages/contracts/fixtures/valid/architecture-node.json") as Record<string, Json>;
+    const source = fixture.source as Record<string, Json>;
+    const check = (generatedModules: Json) => validateJsonSchema(schema as any, { ...fixture, source: { ...source, generatedModules } }).valid;
+    expect(check([{ output: "dist/runtime.js", producer: "scripts/build.ts" }])).toBe(true);
+    expect(check([{ output: "dist/runtime.js" }])).toBe(false);
+    expect(check([{ output: "dist/runtime.js", producer: "scripts/build.ts", unchecked: true }])).toBe(false);
+    for (const output of ["../runtime.js", "dist/../runtime.js", "dist/**", "dist//runtime.js", "/dist/runtime.js", "dist/.hidden.js", "node_modules/runtime.js", "dist/runtime.js:extra", "dist/./runtime.js"]) {
+      expect(check([{ output, producer: "scripts/build.ts" }]), output).toBe(false);
+    }
+  });
+
   test("node layer is an optional lowercase kebab slug", () => {
     const schema = readJson("schemas/repo/architecture-node.schema.json");
     const fixture = readJson("packages/contracts/fixtures/valid/architecture-node-layered.json") as Record<string, Json>;
