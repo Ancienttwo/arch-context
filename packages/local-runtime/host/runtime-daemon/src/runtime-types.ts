@@ -93,7 +93,7 @@ export interface ExplorerServerOptions {
 }
 
 export interface RuntimeDocsProjectionInput {
-  action: "plan" | "apply" | "adopt" | "drift" | "clean";
+  action: "plan" | "apply" | "adopt" | "drift" | "clean" | "retire";
   profile?: ArchitectureProjectionProfile;
   acceptedChange?: AcceptedArchitectureChangeReferenceV1;
   id?: string;

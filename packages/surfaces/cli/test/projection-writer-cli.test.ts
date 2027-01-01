@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { jsonSchemaResolver, stableYaml, validateJsonSchema, type Json, type ProjectionPrVerificationV1, type ProjectionPublishRunV1, type ProjectionPublishStatusV1 } from "@archcontext/contracts";
 import { ProviderCodeFactsAdapter } from "@archcontext/local-runtime/builtin-code-facts";
+import { indexCodeFactsFixture } from "../../../local-runtime/code-facts/builtin-code-facts/test/real-index";
 import { MockCodeFactsProvider, declareOptionalCodeFacts } from "@archcontext/local-runtime/test/builtin-code-facts-factories";
 import { TestLocalStore } from "@archcontext/local-runtime/test/local-store-factories";
 import { initializeArchContextModel } from "@archcontext/local-runtime/model-store-yaml";
@@ -144,6 +145,48 @@ async function projectedOrigin(daemon: Awaited<ReturnType<typeof startDaemon>>) 
   git(root, "clone", "-q", "-c", "core.autocrlf=false", origin, clone);
   return { root, origin, dev, clone };
 }
+
+test("retirement keeps CLI check useful and still checks only retained generated agent regions", async () => {
+  const daemon = await startDaemon();
+  const fixture = await projectedOrigin(daemon);
+  try {
+    const base = git(fixture.dev, "rev-parse", "HEAD");
+    const retired = await runCli("docs", ["retire", "--approved"], fixture.dev, { runtimeClient: daemon });
+    expect(retired.ok, JSON.stringify(retired)).toBe(true);
+    git(fixture.dev, "add", "-A");
+    git(fixture.dev, "commit", "-qm", "retire static human docs");
+    indexCodeFactsFixture(fixture.dev);
+    const checked = await runCli("check", ["--base", base], fixture.dev);
+    expect(checked.ok, JSON.stringify(checked)).toBe(true);
+    const data = checked.data as any;
+    expect(data.blockingChecks).not.toContain("projection");
+    expect(data.verify.checks.projection.data).toMatchObject({ verdict: "touches-non-generated", renderEquivalent: null });
+    expect(await runCli("sync", ["--check"], fixture.dev)).toMatchObject({ ok: false, error: { reasonCode: "human-docs-projection-retired" } });
+    const retiredSha = git(fixture.dev, "rev-parse", "HEAD");
+    const agentPath = join(fixture.dev, "app/AGENTS.md");
+    const intact = readFileSync(agentPath, "utf8");
+    const edited = intact.replace("Serves the application.", "False generated claim.");
+    expect(edited).not.toBe(intact);
+    writeFileSync(agentPath, edited);
+    git(fixture.dev, "add", "app/AGENTS.md");
+    git(fixture.dev, "commit", "-qm", "edit generated region");
+    indexCodeFactsFixture(fixture.dev);
+    const drifted = await runCli("check", ["--base", retiredSha], fixture.dev);
+    expect(drifted.ok, JSON.stringify(drifted)).toBe(true);
+    expect((drifted.data as any).blockingChecks).toContain("projection");
+    expect((drifted.data as any).verify.checks.projection.data).toMatchObject({ verdict: "generated-only-not-render-equivalent", differingPaths: ["app/AGENTS.md"] });
+    const editedSha = git(fixture.dev, "rev-parse", "HEAD");
+    writeFileSync(agentPath, intact);
+    git(fixture.dev, "add", "app/AGENTS.md");
+    git(fixture.dev, "commit", "-qm", "restore canonical region");
+    const restored = runProjectionVerifyPrCommand({ cwd: fixture.dev, base: editedSha });
+    expect(restored.ok, JSON.stringify(restored)).toBe(true);
+    expect(restored.data).toMatchObject({ verdict: "generated-only-render-equivalent", renderEquivalent: true });
+  } finally {
+    await daemon.stop();
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+}, TEST_TIMEOUT_MS);
 
 test("with a committed history row, check, docs drift and complete leave history.md alone in a shallow clone; naming the target there is refused", async () => {
   const daemon = await startDaemon();

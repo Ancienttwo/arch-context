@@ -133,6 +133,29 @@ test("retired init flags and sync-only diagnostic flags are rejected before call
   }
 });
 
+test("docs retire CLI forwards explicit approval and worktree digest to the official writer", async () => {
+  const root = gitTempRoot("archctx-retirement-cli-");
+  try {
+    const calls: unknown[] = [];
+    const runtimeClient = {
+      docsProjection: async (_root: string, input: unknown) => {
+        calls.push(input);
+        return { ok: true, requestId: "docs.retire", data: { status: "planned" } };
+      }
+    } as unknown as RuntimeDaemonClient;
+    const help = await runCli("docs", ["retire", "--help"], root, { runtimeClient });
+    expect(help.ok).toBe(true);
+    expect((help.data as any).usage).toContain("docs retire");
+    expect(calls).toHaveLength(0);
+    expect((await runCli("docs", ["retire", "--json"], root, { runtimeClient })).ok).toBe(true);
+    expect((await runCli("docs", ["retire", "--approved", "--expected-worktree-digest", "sha256:" + "a".repeat(64)], root, { runtimeClient })).ok).toBe(true);
+    expect(calls).toEqual([
+      expect.objectContaining({ action: "retire", approved: false }),
+      expect.objectContaining({ action: "retire", approved: true, expectedWorktreeDigest: "sha256:" + "a".repeat(64) })
+    ]);
+  } finally { removeTempRoot(root); }
+});
+
 /** One capability whose declared footprint is `README.md`, committed on a fresh Git repository. */
 function seedProjectionProtocolFixture(root: string): void {
   nodeRmSync(join(root, ".archcontext/model/nodes/capability.architecture.context.yaml"), { force: true });

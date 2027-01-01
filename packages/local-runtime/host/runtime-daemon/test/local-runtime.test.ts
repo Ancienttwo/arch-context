@@ -3,7 +3,7 @@ import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { verify } from "node:crypto";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync as nodeRmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync as nodeRmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { computeWorktreeDigest, repositoryFingerprint } from "@archcontext/core/architecture-domain";
@@ -22,7 +22,8 @@ import { architectureDocumentationSourceDigest, architectureDocumentationProject
 import * as projectionEngine from "@archcontext/core/projection-engine";
 import { runArchitectureDocsProjectionCommand } from "../src/projection-adoption";
 import { runProjectionProtocolCommand } from "../src/projection-protocol";
-import { runSyncCheckCommand } from "../src/projection-check";
+import { runProjectionFreshnessCommand, runSyncCheckCommand } from "../src/projection-check";
+import { runRuntimeVerifyCommand } from "../src/verify";
 import { architectureHistoryRenderInput, buildArchitectureDocsProjection, currentProjectionExpectedSnapshot } from "../src/projection-service";
 import { assertProductionRuntimeDeps, createStartedProductionDaemon, createStartedDaemon, runtimeDefaultClock } from "../src/index";
 
@@ -383,6 +384,144 @@ describe("local runtime foundation", () => {
       for (const [path, bytes] of Object.entries(archived)) expect(readFileSync(join(root, path), "utf8")).toBe(bytes);
       expect(existsSync(join(root, ".archcontext/projections/targets.json"))).toBe(false);
       expect(runSyncCheckCommand(root)).toMatchObject({ ok: true, data: { fresh: false } });
+    } finally {
+      await daemon.stop();
+      removeTempRepo(root);
+    }
+  }, 60_000);
+
+  test.each(["default", "repo-harness/v1"] as const)("official human projection retirement (%s) strips proven regions, preserves contracts and edited or unknown bytes, and cannot regenerate", async (profile) => {
+    const root = createInitializedGitRepo();
+    const daemon = await createStartedTestDaemon({ codeFacts: new BuiltinCodeFactsAdapter() });
+    try {
+      const config = join(root, ".archcontext/manifest.yaml");
+      writeFileSync(config, readFileSync(config, "utf8").replace("instructions: false", "instructions: true"));
+      mkdirSync(join(root, "src"), { recursive: true });
+      for (const file of ["AGENTS.md", "CLAUDE.md"]) writeFileSync(join(root, "src", file), "Owner notes.\n");
+      writeFileSync(join(root, "src/example.ts"), "export const answer = 1;\n");
+      const node = loadNativeModelFromArchContext(root).nodes.find(node => node.kind === "capability")!;
+      const nodePath = join(root, ".archcontext/model/nodes", node.id + ".yaml");
+      writeFileSync(nodePath, JSON.stringify({ ...node, source: { include: ["src/**"] }, extensions: { contractFiles: { agents: "src/AGENTS.md", claude: "src/CLAUDE.md" } } }));
+      gitCommitAll(root, "model and source");
+      syncCodeFactsFixture(root);
+      const applied = await daemon.docsProjection(root, { action: "apply", profile, approved: true });
+      expect(applied.ok, JSON.stringify(applied)).toBe(true);
+      const manifestPath = join(root, "docs/architecture/.projection-manifest.json");
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+      const whole = Object.values(manifest.targets).find((row: any) => row.ownership === "generated") as any;
+      const mixed = Object.values(manifest.targets).find((row: any) => row.type === "entity-summary") as any;
+      const edited = Object.values(manifest.targets).find((row: any) => row.path !== mixed.path && row.path !== whole.path && row.type !== "agent-context") as any;
+      expect(whole).toBeDefined(); expect(mixed).toBeDefined();
+      const additional = Object.values(manifest.targets).filter((row: any) => ![mixed.path, whole.path, edited?.path].includes(row.path) && row.type !== "agent-context") as any[];
+      const stagedRow = profile === "default" ? additional[0] : undefined;
+      const modeRow = profile === "default" && process.platform !== "win32" ? additional[1] : undefined;
+      if (profile === "default") { expect(edited).toBeDefined(); expect(stagedRow).toBeDefined(); }
+      if (profile === "default" && process.platform !== "win32") expect(modeRow).toBeDefined();
+      const mixedPath = join(root, mixed.path);
+      const text = readFileSync(mixedPath, "utf8");
+      const original = "Owner notes before\n\n" + text + "\nOwner notes after\n";
+      writeFileSync(mixedPath, original);
+      const scan = projectionEngine.scanDocumentRegions(original, { generatedBodyLiterals: false });
+      expect(scan.generatedRegions.length).toBe(1);
+      const region = scan.generatedRegions[0]!;
+      const preservedExterior = original.slice(0, region.start) + original.slice(region.end);
+      const editedPath = edited ? join(root, edited.path) : undefined;
+      const editedBytes = editedPath ? readFileSync(editedPath, "utf8") + "\nUncommitted notes\n" : undefined;
+      const unknownPath = join(root, "docs/architecture/unowned.md");
+      writeFileSync(unknownPath, "Human asset\n");
+      gitCommitAll(root, "committed pipeline outputs and human exterior");
+      const baseSha = gitOut(root, "rev-parse", "HEAD");
+      const beforeManifest = readFileSync(manifestPath, "utf8");
+      // A staged edit with working bytes reset to HEAD is not projection-owned.
+      writeFileSync(manifestPath, beforeManifest + "\n");
+      gitOut(root, "add", "--", "docs/architecture/.projection-manifest.json");
+      writeFileSync(manifestPath, beforeManifest);
+      const stagedManifestRefusal = await daemon.docsProjection(root, { action: "retire", approved: true });
+      expect(stagedManifestRefusal.ok).toBe(false);
+      expect(readFileSync(manifestPath, "utf8")).toBe(beforeManifest);
+      expect(execFileSync("git", ["show", ":docs/architecture/.projection-manifest.json"], { cwd: root, encoding: "utf8" })).toBe(beforeManifest + "\n");
+      gitOut(root, "reset", "HEAD", "--", "docs/architecture/.projection-manifest.json");
+      if (process.platform !== "win32") {
+        chmodSync(manifestPath, 0o755);
+        expect((await daemon.docsProjection(root, { action: "retire", approved: true })).ok).toBe(false);
+        chmodSync(manifestPath, 0o644);
+      }
+      if (editedPath && editedBytes) writeFileSync(editedPath, editedBytes);
+      const stagedPath = stagedRow && join(root, stagedRow.path);
+      const stagedOriginal = stagedPath && readFileSync(stagedPath, "utf8");
+      const stagedCustom = stagedOriginal && stagedOriginal + "\nOwner staged customization\n";
+      if (stagedPath && stagedOriginal && stagedCustom) {
+        writeFileSync(stagedPath, stagedCustom);
+        gitOut(root, "add", "--", stagedRow.path);
+        writeFileSync(stagedPath, stagedOriginal);
+      }
+      const modePath = modeRow && join(root, modeRow.path);
+      const modeOriginal = modePath && readFileSync(modePath, "utf8");
+      if (modePath) chmodSync(modePath, 0o755);
+      const planned = await daemon.docsProjection(root, { action: "retire" });
+      expect(planned.ok, JSON.stringify(planned)).toBe(true);
+      expect((planned.data as any).status).toBe("planned");
+      expect(readFileSync(mixedPath, "utf8")).toBe(original);
+      const contractBefore = readFileSync(join(root, "src/AGENTS.md"), "utf8");
+      // Interrupt after the first real file mutation; the existing ChangeSet rollback must
+      // restore every byte and the old manifest, including mixed-region exterior.
+      const projectedBefore = Object.fromEntries(Object.values(manifest.targets).map((row: any) => [row.path, readFileSync(join(root, row.path), "utf8")])) as Record<string, string>;
+      const originalApply = ChangeSetEngine.prototype.apply;
+      const failApply = spyOn(ChangeSetEngine.prototype, "apply").mockImplementation(function (this: ChangeSetEngine, root, draft, options) {
+        return originalApply.call(this, root, draft, { ...options, faultAfterOperations: 1 });
+      });
+      try {
+        const failed = await daemon.docsProjection(root, { action: "retire", id: "changeset.retire-failure", approved: true }).catch(() => ({ ok: false }));
+        expect(failed.ok).toBe(false);
+      } finally { failApply.mockRestore(); }
+      expect(readFileSync(manifestPath, "utf8")).toBe(beforeManifest);
+      for (const [path, bytes] of Object.entries(projectedBefore)) expect(readFileSync(join(root, path), "utf8")).toBe(bytes);
+      const receipt = await daemon.docsProjection(root, { action: "retire", approved: true, expectedWorktreeDigest: (planned.data as any).worktreeDigest });
+      expect(receipt.ok, JSON.stringify(receipt)).toBe(true);
+      expect((receipt.data as any).status).toBe("applied");
+      expect(existsSync(join(root, whole.path))).toBe(false);
+      expect(readFileSync(mixedPath, "utf8")).toBe(preservedExterior);
+      if (editedPath && editedBytes) expect(readFileSync(editedPath, "utf8")).toBe(editedBytes);
+      expect(readFileSync(unknownPath, "utf8")).toBe("Human asset\n");
+      if (stagedPath && stagedOriginal && stagedCustom) {
+        expect(readFileSync(stagedPath, "utf8")).toBe(stagedOriginal);
+        expect(execFileSync("git", ["show", ":" + stagedRow.path], { cwd: root, encoding: "utf8" })).toBe(stagedCustom);
+        expect((receipt.data as any).files).toContainEqual({ path: stagedRow.path, action: "preserved" });
+      }
+      if (modePath) {
+        expect(readFileSync(modePath, "utf8")).toBe(modeOriginal);
+        expect(lstatSync(modePath).mode & 0o111).toBe(0o111);
+        expect((receipt.data as any).files).toContainEqual({ path: modeRow.path, action: "preserved" });
+      }
+      const retired = JSON.parse(readFileSync(manifestPath, "utf8"));
+      expect(retired.humanDocsRetired).toBe(true);
+      expect(readFileSync(join(root, "src/AGENTS.md"), "utf8")).toBe(contractBefore);
+      if (profile === "repo-harness/v1") expect(Object.keys(retired.targets).length).toBeGreaterThan(0);
+      expect(retired.semanticBaseline).toEqual(JSON.parse(beforeManifest).semanticBaseline);
+      expect(Object.values(retired.targets).every((row: any) => row.type === "agent-context")).toBe(true);
+      expect((await daemon.sync(root)).ok).toBe(true);
+      expect(runSyncCheckCommand(root)).toMatchObject({ ok: false, error: { reasonCode: "human-docs-projection-retired" } });
+      expect(runProjectionFreshnessCommand(root)).toMatchObject({ ok: false, error: { reasonCode: "human-docs-projection-retired" } });
+      const prepared = await daemon.prepare(root, "inspect current model", 12_288, 5, "task_retired_docs");
+      expect(prepared.ok, JSON.stringify(prepared)).toBe(true);
+      const completed = await daemon.completeTask(root, { taskSessionId: "task_retired_docs" });
+      expect(completed.ok, JSON.stringify(completed)).toBe(true);
+      expect((completed.data as any).extensions.projectionDriftGate).toBeUndefined();
+      expect((completed.data as any).extensions.projectionFreshnessGate).toBeUndefined();
+      const refused = await daemon.docsProjection(root, { action: "apply", profile, approved: true });
+      expect(refused.ok).toBe(false);
+      expect((refused as any).error.reasonCode).toBe("human-docs-projection-retired");
+      expect(existsSync(join(root, whole.path))).toBe(false);
+      expect(readFileSync(mixedPath, "utf8")).toBe(preservedExterior);
+      gitCommitAll(root, "retire static outputs");
+      await daemon.sync(root);
+      const verify = runRuntimeVerifyCommand(root, baseSha);
+      expect(verify.ok, JSON.stringify(verify)).toBe(true);
+      const checks = (verify.data as any).checks;
+      for (const key of ["validate", "flows", "state-machines", "constraints", "docs", "projection", "debt"]) expect(checks[key].ok, JSON.stringify(checks[key])).toBe(true);
+      expect(checks.projection.data.verdict).toBe("touches-non-generated");
+      expect(checks.projection.data.renderEquivalent).toBeNull();
+      expect((await daemon.docsProjection(root, { action: "retire", approved: true })).data).toMatchObject({ status: "noop" });
     } finally {
       await daemon.stop();
       removeTempRepo(root);

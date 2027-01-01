@@ -355,6 +355,10 @@ export function cliHelpEnvelope(command: string, args: string[]): JsonEnvelope {
     });
   case "docs":
     if (subcommand === "anchors") return okEnvelope("help", CLI_DOCS_ANCHORS_HELP as unknown as Json);
+    if (subcommand === "retire") return okEnvelope("help", {
+      usage: "archctx docs retire [--approved] [--expected-worktree-digest <digest>] [--json]",
+      description: "Plan or apply static human document retirement using committed ownership and exact ChangeSet preimages. Preserve unverified files and machine contract/proof evidence."
+    });
     break;
   case "projection":
     if (subcommand === "freshness") return okEnvelope("help", CLI_PROJECTION_FRESHNESS_HELP as unknown as Json);

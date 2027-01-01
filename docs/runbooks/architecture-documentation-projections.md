@@ -15,6 +15,14 @@
 - Text outside generated markers is human-owned and must be preserved.
 - Agent-authored rationale or ADR prose is advisory draft material until deterministic validation and explicit approval.
 
+## Retire existing human projections
+
+After the consuming application uses the native model context, run `archctx docs retire --json` to preview retirement from the exact committed manifest. Review the reported target dispositions and apply the same plan only with explicit approval and its returned worktree digest: `archctx docs retire --approved --expected-worktree-digest <digest> --json`.
+
+The existing ChangeSet transaction removes only unchanged owned generated files or the proven generated region of a mixed file. It preserves human exterior bytes and releases edited, staged, mode-changed, ambiguous, or unsupported targets without changing them. A dirty manifest is refused. The marker prevents subsequent human renderer regeneration and retains the machine semantic baseline and agent-context contracts. A failed apply rolls back its file mutations.
+
+Normal model validation, code-facts sync, preparation, completion and verification remain machine-based; explicit human projection freshness reports that the projection is retired rather than claiming it is fresh. Human text not proven generated remains for the project owner to curate; it is not silently deleted.
+
 ## Explicit existing projection flow
 
 Ordinary initialization and sync do not use this writer; the flow below applies only to explicitly managed existing projections during retirement. archctx requires a Git worktree. Outside one, projection commands fail with `AC_REPO_NOT_FOUND` (`reasonCode: "git-worktree-required"`).

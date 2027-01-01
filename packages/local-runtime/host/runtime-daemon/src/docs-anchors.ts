@@ -1,8 +1,8 @@
 import { resolveDeclaredSourceFootprints } from "@archcontext/core/architecture-domain";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { docsAnchorsReportIssues, FailureError, okEnvelope, type Json, type JsonEnvelope } from "@archcontext/contracts";
+import { ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH, docsAnchorsReportIssues, FailureError, okEnvelope, type Json, type JsonEnvelope } from "@archcontext/contracts";
 import {
   checkProseAnchors,
   loadArchitectureFilesForLayout,
@@ -10,6 +10,7 @@ import {
   loadNativeModelFromArchContext,
   modelSelectorIds,
   resolveArchitectureDocumentationLayout,
+  readRetiredHumanDocsManifest,
   type ArchitectureProjectionProfile,
   type NativeModel,
   type ProseAnchorCodeFacts,
@@ -44,8 +45,10 @@ export function runDocsAnchorsCommand(cwd: string, options: { profile?: Architec
     const profile = options.profile ?? committedArchitectureDocsProfile(root);
     const includeInstructions = loadArchitectureProjectionInstructionsEnabled(root);
     const model = inputs?.model ?? loadNativeModelFromArchContext(root);
-    const layout = resolveArchitectureDocumentationLayout({ nodes: model.nodes, relations: model.relations, profile, includeInstructions });
-    const documents = new Map(loadArchitectureFilesForLayout(root, layout).map((file) => [file.path, file.body]));
+    const manifestPath = resolve(root, ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH);
+    const retired = existsSync(manifestPath) && readRetiredHumanDocsManifest(readFileSync(manifestPath, "utf8"));
+    const layout = retired ? undefined : resolveArchitectureDocumentationLayout({ nodes: model.nodes, relations: model.relations, profile, includeInstructions });
+    const documents = new Map(layout ? loadArchitectureFilesForLayout(root, layout).map((file) => [file.path, file.body]) : []);
     const files = inputs?.files ?? listGitVisibleFiles(root);
     const footprints = new Map(resolveDeclaredSourceFootprints(model, files).map((footprint) => [footprint.nodeId, footprint.files]));
     const contents = fileContentReader(root);
@@ -62,7 +65,7 @@ export function runDocsAnchorsCommand(cwd: string, options: { profile?: Architec
       codeFacts,
       tree,
       nodes: model.nodes.map((node) => {
-        const documentPath = layout.entityPathByNodeId.get(node.id);
+        const documentPath = layout?.entityPathByNodeId.get(node.id);
         const body = documentPath === undefined ? undefined : documents.get(documentPath);
         const responsibilities = Array.isArray(node.responsibilities)
           ? node.responsibilities.filter((entry): entry is string => typeof entry === "string")
