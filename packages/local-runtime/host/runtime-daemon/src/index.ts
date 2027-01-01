@@ -49,7 +49,7 @@ import { Context7ExternalDocumentationAdapter } from "@archcontext/local-runtime
 import { CONTEXT7_ENABLED_ENV, CONTEXT7_MODE_ENV } from "@archcontext/local-runtime/context7-adapter";
 import { findRepositoryRoot, listGitVisibleFiles, readCurrentBranch, readHeadSha } from "@archcontext/local-runtime/git-adapter";
 import { SqliteLocalStore, defaultLocalStorePath, runtimeStatePaths, type RuntimeLocalStore } from "@archcontext/local-runtime/local-store-sqlite";
-import { ArchContextInitRefusedError, YamlModelStore, initializeArchContextModel, planGeneratedProjection, rebuildGeneratedProjection, type ModelFile } from "@archcontext/local-runtime/model-store-yaml";
+import { ArchContextInitRefusedError, YamlModelStore, initializeArchContextModel, type ModelFile } from "@archcontext/local-runtime/model-store-yaml";
 import { defaultJiebaSearchTokenizer } from "@archcontext/local-runtime/search-tokenizer";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -235,7 +235,6 @@ export class ArchctxDaemon implements LocalRuntimeClient {
       this.localStore = deps.localStore ?? new SqliteLocalStore(deps.localStorePath ?? defaultLocalStorePath());
       this.changeSetEngine = deps.changeSetEngine ?? new ChangeSetEngine({
         modelStore: this.modelStore,
-        projection: { planGeneratedProjection },
         agentContextScope: {
           derive: (root) => new Set(agentContextProjectionTargetPaths(loadNativeModelFromArchContext(root)).map((t) => t.path)),
           validateRootWrite: (root, file) => {
@@ -407,7 +406,6 @@ export class ArchctxDaemon implements LocalRuntimeClient {
           if (error instanceof ArchContextInitRefusedError) return publicFailureEnvelope("init", "AC_PRECONDITION_FAILED", "init-would-overwrite-existing-model");
           throw error;
         }
-        rebuildGeneratedProjection(root);
         const session = await this.openSession(root);
         return okEnvelope("init", {
           repositoryId: session.workspace.repositoryId,
@@ -450,7 +448,6 @@ export class ArchctxDaemon implements LocalRuntimeClient {
       const validation = await this.modelStore.validateModel(session.workspace);
       session.modelDigest = validation.modelDigest;
       if (!validation.valid) return { status: "invalid" as const, envelope: modelValidationEnvelope(validation) };
-      rebuildGeneratedProjection(root);
       return { status: "ready" as const, session, validation };
     });
     if (prepared.status === "invalid") return prepared.envelope;
@@ -481,7 +478,7 @@ export class ArchctxDaemon implements LocalRuntimeClient {
       headSha: session.workspace.headSha,
       worktreeDigest: computeWorktreeDigest(session.workspace.root, listGitVisibleFiles(session.workspace.root)),
       modelDigest: validation.modelDigest,
-      ...(projectionData ? { projection: projectionData } : { generatedPath: ".archcontext/generated/ARCHITECTURE.md" })
+      ...(projectionData ? { projection: projectionData } : {})
     } as unknown as Json);
   }
 
