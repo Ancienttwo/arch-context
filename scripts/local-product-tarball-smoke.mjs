@@ -159,6 +159,11 @@ try {
   const archctxBin = resolveArchctxBin(binDir);
   assert(existsSync(archctxBin), `installed archctx bin missing: ${archctxBin}`);
   assert(!existsSync(join(binDir, "codegraph")), "retired CodeGraph bin must not exist in installed tarball");
+  const installedEntryScript = join(installDir, "node_modules", releasePackageName, "bin", "archctx.mjs");
+  assert(existsSync(installedEntryScript), `installed archctx entry missing: ${installedEntryScript}`);
+  // On Windows, invoke the installed package entrypoint via node directly to avoid cmd.exe argument splitting;
+  // on POSIX, invoke the installed .bin/archctx symlink directly.
+  const archctxCmd = process.platform === "win32" ? [process.execPath, installedEntryScript] : archctxBin;
 
   const repo = harness.createGitFixture();
   stateRoot = harness.mkdtempTracked("archctx-local-product-state-");
@@ -170,16 +175,16 @@ try {
   const codeGraphProbe = await runOptional("codegraph", ["--version"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
   assert(codeGraphProbe.code !== 0, "tarball smoke runtime PATH must not expose codegraph");
 
-  const doctor = await runArchctx(archctxBin, ["doctor"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
+  const doctor = await runArchctx(archctxCmd, ["doctor"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
   assert(doctor.ok === true, "doctor must succeed from installed tarball");
   assert(doctor.data?.runtime?.mode === "singleton-daemon", "doctor must report singleton-daemon runtime mode");
   assert(doctor.data?.product?.product?.distribution === "one-package", "doctor must report one-package distribution");
   assert(doctor.data?.egress?.cloudContentUpload === "deny", "doctor must preserve local-only cloud content policy");
 
-  const init = await runArchctx(archctxBin, ["init", "--name", "Tarball Smoke"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
+  const init = await runArchctx(archctxCmd, ["init", "--name", "Tarball Smoke"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
   assert(init.ok === true, "init must succeed from installed tarball");
 
-  const docsPin = await runArchctx(archctxBin, ["docs", "pin", "--library-id", "/facebook/react", "--version", "18.2.0", "--approved"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
+  const docsPin = await runArchctx(archctxCmd, ["docs", "pin", "--library-id", "/facebook/react", "--version", "18.2.0", "--approved"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
   assert(docsPin.ok === true && docsPin.data?.approved === true, "installed Node-only runtime must execute descriptor-relative docs pin");
   const docsLockPath = join(repo, ".archcontext", "integrations", "context7.lock.yaml");
   assert(existsSync(docsLockPath), "descriptor-relative docs pin must create the Context7 lockfile");
@@ -187,7 +192,7 @@ try {
     assert((lstatSync(docsLockPath).mode & 0o777) === 0o600, "descriptor-relative docs pin must preserve the private mode contract");
   }
 
-  const indexSeed = await runArchctx(archctxBin, ["index", "seed", "--json"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
+  const indexSeed = await runArchctx(archctxCmd, ["index", "seed", "--json"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
   assert(indexSeed.ok === true && indexSeed.data?.schemaVersion === "archcontext.index-seed/v1", "index seed must succeed from installed tarball");
   assert(
     typeof indexSeed.data?.indexDigest === "string" && /^sha256:[0-9a-f]{64}$/.test(indexSeed.data.indexDigest),
@@ -208,7 +213,7 @@ try {
 
   const parityRepo = harness.createMultiLangParityFixture();
   const defaultParityState = harness.mkdtempTracked("archctx-parity-default-state-");
-  const defaultParity = await runParitySuite(archctxBin, parityRepo, env, defaultParityState, null);
+  const defaultParity = await runParitySuite(archctxCmd, parityRepo, env, defaultParityState, null);
 
   assert(
     defaultParity.extractor.source === "package",
@@ -221,7 +226,7 @@ try {
 
     // Explicit native mode in a fresh state root must match default native.
     const explicitNativeState = harness.mkdtempTracked("archctx-parity-native-state-");
-    const explicitNative = await runParitySuite(archctxBin, parityRepo, env, explicitNativeState, "native");
+    const explicitNative = await runParitySuite(archctxCmd, parityRepo, env, explicitNativeState, "native");
     assert(explicitNative.extractor.engine === "native-rust", "explicit native mode must select native-rust");
     assert(explicitNative.indexDigest === defaultParity.indexDigest, "explicit native indexDigest mismatch");
     assert(JSON.stringify(explicitNative.sqliteTables) === JSON.stringify(defaultParity.sqliteTables), "explicit native SQLite tables mismatch");
@@ -229,7 +234,7 @@ try {
 
     // Forced WASM in a separate state root must match native byte-for-byte across all 5 SQLite tables and all L2 commands.
     const wasmState = harness.mkdtempTracked("archctx-parity-wasm-state-");
-    const forcedWasm = await runParitySuite(archctxBin, parityRepo, env, wasmState, "wasm");
+    const forcedWasm = await runParitySuite(archctxCmd, parityRepo, env, wasmState, "wasm");
     assert(forcedWasm.extractor.engine === "wasm" && forcedWasm.extractor.status === "forced-wasm", "forced wasm status mismatch");
     assert(forcedWasm.indexDigest === defaultParity.indexDigest, "native vs forced WASM indexDigest mismatch");
     assert(
@@ -242,10 +247,10 @@ try {
     );
 
     // Mixed-engine warm reuse: forced WASM reading/re-seeding native state, and native reading/re-seeding WASM state.
-    const warmWasmOnNative = await runParitySuite(archctxBin, parityRepo, env, defaultParityState, "wasm");
+    const warmWasmOnNative = await runParitySuite(archctxCmd, parityRepo, env, defaultParityState, "wasm");
     assert(JSON.stringify(warmWasmOnNative.sqliteTables) === JSON.stringify(defaultParity.sqliteTables), "warm WASM on native DB tables mismatch");
     assert(JSON.stringify(warmWasmOnNative.l2Outputs) === JSON.stringify(defaultParity.l2Outputs), "warm WASM on native DB L2 outputs mismatch");
-    const warmNativeOnWasm = await runParitySuite(archctxBin, parityRepo, env, wasmState, "native");
+    const warmNativeOnWasm = await runParitySuite(archctxCmd, parityRepo, env, wasmState, "native");
     assert(JSON.stringify(warmNativeOnWasm.sqliteTables) === JSON.stringify(defaultParity.sqliteTables), "warm native on WASM DB tables mismatch");
     assert(JSON.stringify(warmNativeOnWasm.l2Outputs) === JSON.stringify(defaultParity.l2Outputs), "warm native on WASM DB L2 outputs mismatch");
   } else {
@@ -283,32 +288,33 @@ try {
     );
   }
 
-  const sync = await runArchctx(archctxBin, ["sync", "--changed", "src/index.ts"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
+  const sync = await runArchctx(archctxCmd, ["sync", "--changed", "src/index.ts"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
   assert(sync.ok === true && sync.data?.schemaVersion === "archcontext.sync/v2", "sync must return archcontext.sync/v2");
   assert(/^sha256:/.test(String(sync.data?.modelDigest)), "sync must return a model digest");
 
-  const practiceValidation = await runArchctx(archctxBin, ["practices", "validate", "--strict"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
+  const practiceValidation = await runArchctx(archctxCmd, ["practices", "validate", "--strict"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
   assert(practiceValidation.ok === true, "practices validate must succeed from installed tarball");
   assert(practiceValidation.data?.valid === true, "installed practice catalog must validate");
   assert(Number(practiceValidation.data?.practiceCount ?? 0) >= 40, "installed practice catalog must include S6 built-in assets");
   assert(Number(practiceValidation.data?.sourceCount ?? 0) >= 19, "installed practice catalog must include source registry");
 
-  const prepared = await runArchctx(archctxBin, ["prepare", "--task", "inspect tarball smoke", "--max-items", "2"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
+  const prepared = await runArchctx(archctxCmd, ["prepare", "--task", "inspect tarball smoke", "--max-items", "2"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
   assert(prepared.ok === true, "prepare must succeed via singleton daemon");
 
-  const pathsBeforeUpgrade = await runArchctx(archctxBin, ["paths"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
+  const pathsBeforeUpgrade = await runArchctx(archctxCmd, ["paths"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
   assert(pathsBeforeUpgrade.ok === true, "paths must succeed before reinstall upgrade");
   assert(existsSync(pathsBeforeUpgrade.data?.localStorePath), "runtime state must exist before reinstall upgrade");
 
   await run("npm", ["install", "--no-audit", "--no-fund", tarballPath], { cwd: installDir, env: process.env }, PROCESS_TIMEOUT_MS);
   const upgradedBin = resolveArchctxBin(binDir);
   assert(existsSync(upgradedBin), "archctx bin must remain available after reinstall upgrade");
-  const upgradedValidation = await runArchctx(upgradedBin, ["practices", "validate", "--strict"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
+  const upgradedCmd = process.platform === "win32" ? [process.execPath, installedEntryScript] : upgradedBin;
+  const upgradedValidation = await runArchctx(upgradedCmd, ["practices", "validate", "--strict"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
   assert(upgradedValidation.ok === true && upgradedValidation.data?.valid === true, "practice catalog must validate after reinstall upgrade");
-  const pathsAfterUpgrade = await runArchctx(upgradedBin, ["paths"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
+  const pathsAfterUpgrade = await runArchctx(upgradedCmd, ["paths"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
   assert(pathsAfterUpgrade.data?.localStorePath === pathsBeforeUpgrade.data?.localStorePath, "reinstall upgrade must retain runtime store path");
 
-  const stopped = await runArchctx(upgradedBin, ["daemon", "stop"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
+  const stopped = await runArchctx(upgradedCmd, ["daemon", "stop"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
   assert(stopped.ok === true && stopped.data?.outcome === "stopped", "the daemon must stop cleanly before uninstall");
   await run("npm", ["uninstall", "--no-audit", "--no-fund", releasePackageName], { cwd: installDir, env: process.env }, PROCESS_TIMEOUT_MS);
   assert(!existsSync(upgradedBin), "archctx bin must be removed after uninstall");

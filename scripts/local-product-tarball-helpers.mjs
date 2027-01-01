@@ -49,18 +49,21 @@ export function createSmokeHarness(timeoutMs) {
     const gitHostDir = String(process.env.PATH ?? "")
       .split(delimiter)
       .find((entry) => entry && existsSync(join(entry, gitExeName)));
-    if (gitHostDir) {
-      const runtimeGit = join(runtimeBinDir, process.platform === "win32" ? "git.cmd" : "git");
-      const gitFullPath = join(gitHostDir, gitExeName);
-      writeFileSync(runtimeGit, process.platform === "win32"
-        ? `@echo off\r\n${JSON.stringify(gitFullPath)} %*\r\n`
-        : `#!/bin/sh\nexec ${JSON.stringify(gitFullPath)} "$@"\n`, "utf8");
-      if (process.platform !== "win32") chmodSync(runtimeGit, 0o755);
-    }
 
     const basePathEntries = process.platform === "win32"
-      ? [runtimeBinDir, join(process.env.SystemRoot ?? "C:\\Windows", "System32")]
-      : [runtimeBinDir, "/usr/bin", "/bin", "/usr/sbin", "/sbin"];
+      ? [
+          runtimeBinDir,
+          ...(gitHostDir ? [gitHostDir] : []),
+          join(process.env.SystemRoot ?? "C:\\Windows", "System32")
+        ]
+      : [
+          runtimeBinDir,
+          ...(gitHostDir && !["/usr/bin", "/bin", "/usr/sbin", "/sbin"].includes(gitHostDir) ? [gitHostDir] : []),
+          "/usr/bin",
+          "/bin",
+          "/usr/sbin",
+          "/sbin"
+        ];
     return {
       ...process.env,
       DO_NOT_TRACK: "1",
@@ -349,6 +352,10 @@ function renderNotice(stageDir) {
 }
 
 export function runArchctx(bin, commandArgs, options, timeoutMs) {
+  if (Array.isArray(bin)) {
+    const [exe, ...prefixArgs] = bin;
+    return run(exe, [...prefixArgs, ...commandArgs], options, timeoutMs).then(({ stdout }) => JSON.parse(stdout));
+  }
   return run(bin, commandArgs, options, timeoutMs).then(({ stdout }) => JSON.parse(stdout));
 }
 
