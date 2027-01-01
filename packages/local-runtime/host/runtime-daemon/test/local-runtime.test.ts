@@ -461,6 +461,31 @@ describe("local runtime foundation", () => {
       const planned = await daemon.docsProjection(root, { action: "retire" });
       expect(planned.ok, JSON.stringify(planned)).toBe(true);
       expect((planned.data as any).status).toBe("planned");
+      const previewDigest = (planned.data as any).retirementDigest;
+      expect(previewDigest).toMatch(/^sha256:[a-f0-9]{64}$/);
+      expect(await daemon.docsProjection(root, { action: "retire", approved: true })).toMatchObject({ ok: false, error: { reasonCode: "projection-retirement-plan-mismatch" } });
+      if (stagedPath && stagedOriginal && stagedCustom) {
+        // Staged customization removal keeps content worktree digest identical but alters ownership.
+        gitOut(root, "reset", "HEAD", "--", stagedRow.path);
+        const changedPlan = await daemon.docsProjection(root, { action: "retire" });
+        expect((changedPlan.data as any).worktreeDigest).toBe((planned.data as any).worktreeDigest);
+        expect((changedPlan.data as any).retirementDigest).not.toBe(previewDigest);
+        expect(await daemon.docsProjection(root, { action: "retire", approved: true, expectedRetirementDigest: previewDigest })).toMatchObject({ ok: false, error: { reasonCode: "projection-retirement-plan-mismatch" } });
+        expect(readFileSync(stagedPath, "utf8")).toBe(stagedOriginal);
+        writeFileSync(stagedPath, stagedCustom);
+        gitOut(root, "add", "--", stagedRow.path);
+        writeFileSync(stagedPath, stagedOriginal);
+      }
+      if (modePath) {
+        // Executable-bit cleanup also changes ownership with no content digest change.
+        chmodSync(modePath, 0o644);
+        const changedPlan = await daemon.docsProjection(root, { action: "retire" });
+        expect((changedPlan.data as any).worktreeDigest).toBe((planned.data as any).worktreeDigest);
+        expect((changedPlan.data as any).retirementDigest).not.toBe(previewDigest);
+        expect(await daemon.docsProjection(root, { action: "retire", approved: true, expectedRetirementDigest: previewDigest })).toMatchObject({ ok: false, error: { reasonCode: "projection-retirement-plan-mismatch" } });
+        expect(readFileSync(modePath, "utf8")).toBe(modeOriginal);
+        chmodSync(modePath, 0o755);
+      }
       expect(readFileSync(mixedPath, "utf8")).toBe(original);
       const contractBefore = readFileSync(join(root, "src/AGENTS.md"), "utf8");
       // Interrupt after the first real file mutation; the existing ChangeSet rollback must
@@ -471,12 +496,12 @@ describe("local runtime foundation", () => {
         return originalApply.call(this, root, draft, { ...options, faultAfterOperations: 1 });
       });
       try {
-        const failed = await daemon.docsProjection(root, { action: "retire", id: "changeset.retire-failure", approved: true }).catch(() => ({ ok: false }));
+        const failed = await daemon.docsProjection(root, { action: "retire", id: "changeset.retire-failure", approved: true, expectedRetirementDigest: previewDigest }).catch(() => ({ ok: false }));
         expect(failed.ok).toBe(false);
       } finally { failApply.mockRestore(); }
       expect(readFileSync(manifestPath, "utf8")).toBe(beforeManifest);
       for (const [path, bytes] of Object.entries(projectedBefore)) expect(readFileSync(join(root, path), "utf8")).toBe(bytes);
-      const receipt = await daemon.docsProjection(root, { action: "retire", approved: true, expectedWorktreeDigest: (planned.data as any).worktreeDigest });
+      const receipt = await daemon.docsProjection(root, { action: "retire", approved: true, expectedRetirementDigest: previewDigest, expectedWorktreeDigest: (planned.data as any).worktreeDigest });
       expect(receipt.ok, JSON.stringify(receipt)).toBe(true);
       expect((receipt.data as any).status).toBe("applied");
       expect(existsSync(join(root, whole.path))).toBe(false);
@@ -522,6 +547,23 @@ describe("local runtime foundation", () => {
       expect(checks.projection.data.verdict).toBe("touches-non-generated");
       expect(checks.projection.data.renderEquivalent).toBeNull();
       expect((await daemon.docsProjection(root, { action: "retire", approved: true })).data).toMatchObject({ status: "noop" });
+      if (profile === "repo-harness/v1") {
+        const currentNode = JSON.parse(readFileSync(nodePath, "utf8"));
+        writeFileSync(nodePath, JSON.stringify({ ...currentNode, summary: "Revised model contract after human docs retirement." }));
+        const agentPlan = await daemon.agentContextProjection(root, { action: "plan" });
+        expect(agentPlan.ok, JSON.stringify(agentPlan)).toBe(true);
+        const agentApplied = await daemon.agentContextProjection(root, { action: "apply", approved: true });
+        expect(agentApplied.ok, JSON.stringify(agentApplied)).toBe(true);
+        expect(readFileSync(join(root, "src/AGENTS.md"), "utf8")).toContain("Revised model contract after human docs retirement.");
+        const updatedManifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+        expect(updatedManifest.humanDocsRetired).toBe(true);
+        expect(updatedManifest.semanticBaseline).toEqual(retired.semanticBaseline);
+        expect(updatedManifest.targets).not.toEqual(retired.targets);
+        expect(Object.values(updatedManifest.targets).every((row: any) => row.type === "agent-context")).toBe(true);
+        expect(existsSync(join(root, whole.path))).toBe(false);
+        expect(readFileSync(mixedPath, "utf8")).toBe(preservedExterior);
+        expect(await daemon.docsProjection(root, { action: "apply", profile, approved: true })).toMatchObject({ ok: false, error: { reasonCode: "human-docs-projection-retired" } });
+      }
     } finally {
       await daemon.stop();
       removeTempRepo(root);

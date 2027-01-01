@@ -17,7 +17,7 @@
 
 ## Retire existing human projections
 
-After the consuming application uses the native model context, run `archctx docs retire --json` to preview retirement from the exact committed manifest. Review the reported target dispositions and apply the same plan only with explicit approval and its returned worktree digest: `archctx docs retire --approved --expected-worktree-digest <digest> --json`.
+After the consuming application uses the native model context, run `archctx docs retire --json` to preview retirement from the exact committed manifest. Review the reported target dispositions and apply the same plan only with explicit approval and its returned `data.retirementDigest`: `archctx docs retire --approved --expected-retirement-digest <digest> --json`. The digest binds the exact plan, including Git index and file-mode ownership evidence; if any input changes, preview again.
 
 The existing ChangeSet transaction removes only unchanged owned generated files or the proven generated region of a mixed file. It preserves human exterior bytes and releases edited, staged, mode-changed, ambiguous, or unsupported targets without changing them. A dirty manifest is refused. The marker prevents subsequent human renderer regeneration and retains the machine semantic baseline and agent-context contracts. A failed apply rolls back its file mutations.
 

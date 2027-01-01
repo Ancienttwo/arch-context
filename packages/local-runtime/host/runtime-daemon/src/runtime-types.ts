@@ -100,6 +100,7 @@ export interface RuntimeDocsProjectionInput {
   taskSessionId?: string;
   approved?: boolean;
   expectedWorktreeDigest?: string;
+  expectedRetirementDigest?: string;
   adoptionPlanId?: string;
   includeInstructions?: boolean;
 }

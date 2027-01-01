@@ -3,6 +3,7 @@ import {
   ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH,
   architectureDocsProjectionManifestIssues,
   digestJson,
+  FailureError,
   okEnvelope,
   serializeArchitectureDocsProjectionManifest,
   type ArchitectureDocsProjectionManifestV5,
@@ -13,7 +14,7 @@ import { assertPathHasNoSymlinkSegments, type ChangeOperation } from "@archconte
 import { retireHumanProjectionBody } from "@archcontext/core/projection-engine";
 import { decodeUtf8, listGitVisibleFiles, readGitBlobTree, readGitBlobs, readOnlyGit, resolveNativeGitSnapshot, type GitBlobTreeEntry } from "@archcontext/local-runtime/git-adapter";
 import type { ProjectionServiceHost } from "./projection-agent-context";
-import { publicFailureEnvelope } from "./public-operation-failure";
+import { publicFailureEnvelope, publicOperationErrorEnvelope } from "./public-operation-failure";
 import type { RuntimeDocsProjectionInput } from "./runtime-types";
 
 const path = ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH;
@@ -51,36 +52,53 @@ function exactUtf8(bytes: Buffer): string | undefined {
   return Buffer.from(text, "utf8").equals(bytes) ? text : undefined;
 }
 
-/** Retirement is one ordinary ChangeSet: exact preimages and the existing rollback journal. */
-export async function retireHumanDocsProjection(root: string, input: RuntimeDocsProjectionInput, daemon: ProjectionServiceHost) {
-  const requestId = "docs.retire";
-  if (input.profile || input.acceptedChange || input.adoptionPlanId || input.includeInstructions !== undefined) {
-    return publicFailureEnvelope(requestId, "AC_SCHEMA_INVALID", "projection-input-invalid");
-  }
+function observedMode(root: string, relative: string): number | string {
+  try {
+    const absolute = assertPathHasNoSymlinkSegments(root, relative);
+    if (!existsSync(absolute)) return "missing";
+    const stat = lstatSync(absolute);
+    return stat.isFile() ? (process.platform === "win32" ? 0 : stat.mode & 0o111) : "not-regular";
+  } catch { return "unsafe"; }
+}
+
+function retirementPlan(root: string) {
   const snapshot = resolveNativeGitSnapshot(root, "HEAD");
   const tree = new Map(readGitBlobTree(root, snapshot.treeOid, { sizes: false, trees: false }).map(entry => [entry.path, entry]));
   const index = indexEntries(root);
   const manifestEntry = tree.get(path);
   if (!manifestEntry || !exactIndexEntry(index, manifestEntry)) {
-    return publicFailureEnvelope(requestId, "AC_PRECONDITION_FAILED", "projection-manifest-incompatible");
+    throw new FailureError("AC_PRECONDITION_FAILED", "projection-manifest-incompatible");
   }
   const committed = readGitBlobs(root, [manifestEntry])[0]!;
   const manifestBody = exactUtf8(committed);
   if (manifestBody === undefined || !readRegular(root, path)?.equals(committed)) {
-    return publicFailureEnvelope(requestId, "AC_PRECONDITION_FAILED", "projection-manifest-incompatible");
+    throw new FailureError("AC_PRECONDITION_FAILED", "projection-manifest-incompatible");
   }
   const manifest = JSON.parse(manifestBody) as ArchitectureDocsProjectionManifestV5;
-  if (architectureDocsProjectionManifestIssues(manifest).length) return publicFailureEnvelope(requestId, "AC_PRECONDITION_FAILED", "projection-manifest-incompatible");
-  if (manifest.humanDocsRetired) return okEnvelope(requestId, { status: "noop", files: [] });
+  if (architectureDocsProjectionManifestIssues(manifest).length) throw new FailureError("AC_PRECONDITION_FAILED", "projection-manifest-incompatible");
+  if (manifest.humanDocsRetired) return undefined;
   const operations: NonNullable<ChangeOperation["projectionFiles"]> = [];
   const files: { path: string; action: string }[] = [];
   const retainedTargets: ArchitectureDocsProjectionManifestV5["targets"] = Object.create(null);
-  for (const [targetId, row] of Object.entries(manifest.targets)) {
+  // The approval binds all target dispositions, including those we leave untouched. In particular,
+  // a staged customization or executable bit changing after preview cannot authorize a new delete.
+  const ownership = (relative: string) => {
+    const entry = tree.get(relative);
+    return {
+      path: relative,
+      head: entry ? { mode: entry.mode, objectId: entry.objectId, type: entry.type } : null,
+      index: index.get(relative) ?? [],
+      mode: observedMode(root, relative)
+    };
+  };
+  const observed = [ownership(path)];
+  for (const [targetId, row] of Object.entries(manifest.targets).sort(([a], [b]) => a.localeCompare(b))) {
     if (row.type === "agent-context") { retainedTargets[targetId] = row; continue; }
     // Manifest rows cannot grant authority over source, ADRs, model, or other user paths.
     if (!row.path.startsWith("docs/architecture/") || row.path === path) {
       files.push({ path: row.path, action: "preserved" }); continue;
     }
+    observed.push(ownership(row.path));
     const entry = tree.get(row.path);
     let bytes: Buffer | undefined;
     try {
@@ -100,22 +118,40 @@ export async function retireHumanDocsProjection(root: string, input: RuntimeDocs
   const retiredManifest = { ...manifest, humanDocsRetired: true as const, targets: retainedTargets };
   operations.push({ path, expectedHash: digestJson({ body: manifestBody }), body: serializeArchitectureDocsProjectionManifest(retiredManifest) });
   const worktreeDigest = computeWorktreeDigest(root, listGitVisibleFiles(root));
-  const id = input.id ?? `changeset.retire-human-docs-${digestJson({ head: snapshot.commitSha, operations } as unknown as Json).slice(7, 23)}`;
-  const summary = { schemaVersion: "archcontext.docs-retirement/v1", worktreeDigest, files, retainedContractTargetCount: Object.keys(retainedTargets).length };
+  const retirementDigest = digestJson({
+    schemaVersion: "archcontext.docs-retirement-plan/v1",
+    head: snapshot.commitSha, worktreeDigest, observed, files, operations
+  } as unknown as Json);
+  return { operations, worktreeDigest, retirementDigest, files, retainedContractTargetCount: Object.keys(retainedTargets).length };
+}
+
+/** Retirement is one ordinary ChangeSet: exact preimages and the existing rollback journal. */
+export async function retireHumanDocsProjection(root: string, input: RuntimeDocsProjectionInput, daemon: ProjectionServiceHost) {
+  const requestId = "docs.retire";
+  if (input.profile || input.acceptedChange || input.adoptionPlanId || input.includeInstructions !== undefined) {
+    return publicFailureEnvelope(requestId, "AC_SCHEMA_INVALID", "projection-input-invalid");
+  }
+  let result: ReturnType<typeof retirementPlan>;
+  try { result = retirementPlan(root); }
+  catch (error) { return publicOperationErrorEnvelope(requestId, error); }
+  if (!result) return okEnvelope(requestId, { status: "noop", files: [] });
+  const { operations, worktreeDigest, retirementDigest, files, retainedContractTargetCount } = result;
+  const id = input.id ?? `changeset.retire-human-docs-${retirementDigest.slice(7, 23)}`;
+  const summary = { schemaVersion: "archcontext.docs-retirement/v1", worktreeDigest, retirementDigest, files, retainedContractTargetCount };
   if (input.approved !== true) return okEnvelope(requestId, { ...summary, status: "planned" } as unknown as Json);
-  if (input.expectedWorktreeDigest !== undefined && input.expectedWorktreeDigest !== worktreeDigest) {
-    return publicFailureEnvelope(requestId, "AC_PRECONDITION_FAILED", "projection-manifest-incompatible");
+  if (input.expectedRetirementDigest !== retirementDigest || (input.expectedWorktreeDigest !== undefined && input.expectedWorktreeDigest !== worktreeDigest)) {
+    return publicFailureEnvelope(requestId, "AC_PRECONDITION_FAILED", "projection-retirement-plan-mismatch");
   }
   const plan = await daemon.planUpdate(root, { id, reason: { taskSessionId: input.taskSessionId ?? "task_docs_retirement" }, operations: [{ op: "render_projection", expectedHash: "missing", projectionFiles: operations }] });
   if (!plan.ok) return plan;
-  // Revalidate Git index/mode after async planning, immediately before the writer.
+  // Re-evaluate the same ownership plan after async planning, immediately before the writer.
   // ChangeSet separately checks exact content preimages, HEAD, and worktree digest.
-  const currentIndex = indexEntries(root);
-  if (operations.some(operation => {
-    const entry = tree.get(operation.path);
-    try { return !entry || !exactIndexEntry(currentIndex, entry) || !readRegular(root, operation.path); }
-    catch { return true; }
-  })) return publicFailureEnvelope(requestId, "AC_PRECONDITION_FAILED", "projection-manifest-incompatible");
+  let rechecked: ReturnType<typeof retirementPlan>;
+  try { rechecked = retirementPlan(root); }
+  catch (error) { return publicOperationErrorEnvelope(requestId, error); }
+  if (rechecked?.retirementDigest !== retirementDigest) {
+    return publicFailureEnvelope(requestId, "AC_PRECONDITION_FAILED", "projection-retirement-plan-mismatch");
+  }
   const applied = await daemon.applyUpdate(root, { id, approved: true, expectedWorktreeDigest: worktreeDigest });
   if (!applied.ok) return applied;
   return okEnvelope(requestId, { ...summary, status: "applied", receipt: applied.data } as unknown as Json);

@@ -151,7 +151,9 @@ test("retirement keeps CLI check useful and still checks only retained generated
   const fixture = await projectedOrigin(daemon);
   try {
     const base = git(fixture.dev, "rev-parse", "HEAD");
-    const retired = await runCli("docs", ["retire", "--approved"], fixture.dev, { runtimeClient: daemon });
+    const retirementPlan = await runCli("docs", ["retire"], fixture.dev, { runtimeClient: daemon });
+    expect(retirementPlan.ok).toBe(true);
+    const retired = await runCli("docs", ["retire", "--approved", "--expected-retirement-digest", (retirementPlan.data as any).retirementDigest], fixture.dev, { runtimeClient: daemon });
     expect(retired.ok, JSON.stringify(retired)).toBe(true);
     git(fixture.dev, "add", "-A");
     git(fixture.dev, "commit", "-qm", "retire static human docs");

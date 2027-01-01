@@ -138,6 +138,7 @@ async function runArchitectureDocsProjectionCommand(args: string[], cwd: string,
       taskSessionId: readFlag(args, "--task-session-id"),
       approved: args.includes("--approved"),
       expectedWorktreeDigest: readFlag(args, "--expected-worktree-digest"),
+      expectedRetirementDigest: readFlag(args, "--expected-retirement-digest"),
       adoptionPlanId: readFlag(args, "--adoption-plan-id")
     });
   } catch (error) {

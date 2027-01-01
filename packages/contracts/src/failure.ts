@@ -156,6 +156,7 @@ Object.assign(policies, {
   "authority-event-missing": {"code": "AC_PRECONDITION_FAILED","message": "Authority event missing.","facts": {}},
   "authority-cursor-reversed": {"code": "AC_PRECONDITION_FAILED","message": "Authority cursor reversed.","facts": {}},
   "projection-authority-mismatch": {"code": "AC_PRECONDITION_FAILED","message": "Projection authority mismatch.","facts": {}},
+  "projection-retirement-plan-mismatch": {code: "AC_PRECONDITION_FAILED", message: "Retirement approval requires a matching preview digest. Preview again before approving.", facts: {}},
   "human-docs-projection-retired": {code: "AC_PRECONDITION_FAILED", message: "Human document projections were retired; consume the native model instead.", facts: {}},
   "projection-manifest-incompatible": {"code": "AC_PRECONDITION_FAILED","message": "Projection manifest incompatible.","facts": {}},
   "practice-catalog-invalid": {"code": "AC_SCHEMA_INVALID","message": "Practice catalog invalid.","facts": {}},
