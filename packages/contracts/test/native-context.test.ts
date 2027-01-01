@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { NATIVE_CONTEXT_LIMITS, NATIVE_CONTEXT_REASONS, NativeContextError, assertNativeContextLimit, isNativeContextPath, nativeAllowedNodeKinds, nativeContextErrorEnvelope, nativeContextModelIssues, type NativeContextModel, type NativeContextSchemas } from "../src/native-context";
+import { NATIVE_CONTEXT_LIMITS, NATIVE_CONTEXT_REASONS, NativeContextError, assertNativeContextLimit, isNativeContextPath, nativeAllowedNodeKinds, nativeByteCompare, nativeContextErrorEnvelope, nativeContextModelIssues, type NativeContextModel, type NativeContextSchemas } from "../src/native-context";
 import type { Json } from "../src/schema";
 import { fixtureModel } from "../../local-runtime/storage/model-store-yaml/test/fixtures/native-context/fixture";
 import node from "../../../schemas/repo/architecture-node.schema.json";
@@ -10,6 +10,16 @@ import flow from "../../../schemas/repo/architecture-flow.schema.json";
 import exportSchema from "../../../schemas/runtime/native-context-export.schema.json";
 import { validateJsonSchema } from "../src/validator";
 import { publishedSchemaIssues, publishedSchemaResolver } from "./published-schemas";
+
+test("native byte ordering matches Node UTF-8 comparison across path boundaries", () => {
+  const paths = ["", "a", "a/", "a/b", "A", "z", "café", "cafe\u0301", "\u007f", "\u0080", "\u07ff", "\u0800", "\ud7ff", "\ue000", "\ufffd", "𐀀", "😀", "\ud800", "\udfff"];
+  for (const left of paths) {
+    for (const right of paths) {
+      expect(nativeByteCompare(left, right)).toBe(Buffer.compare(Buffer.from(left, "utf8"), Buffer.from(right, "utf8")));
+    }
+  }
+  expect([...paths].sort(nativeByteCompare)).toEqual([...paths].sort((a, b) => Buffer.compare(Buffer.from(a, "utf8"), Buffer.from(b, "utf8"))));
+});
 
 const schemas = { node, relation, flow } as unknown as NativeContextSchemas;
 function model(): NativeContextModel {

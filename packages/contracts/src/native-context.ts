@@ -157,7 +157,14 @@ export function assertNativeContextPath(path: string): void {
 }
 
 export function nativeByteCompare(left: string, right: string): number {
-  return Buffer.compare(Buffer.from(left, "utf8"), Buffer.from(right, "utf8"));
+  const a: Uint8Array = Buffer.from(left, "utf8");
+  const b: Uint8Array = Buffer.from(right, "utf8");
+  const length = Math.min(a.length, b.length);
+  for (let i = 0; i < length; i++) {
+    if (a[i]! < b[i]!) return -1;
+    if (a[i]! > b[i]!) return 1;
+  }
+  return a.length < b.length ? -1 : a.length > b.length ? 1 : 0;
 }
 
 type SchemaDocument = Parameters<typeof validateJsonSchema>[0];
