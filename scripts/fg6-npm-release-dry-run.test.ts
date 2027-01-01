@@ -389,6 +389,115 @@ describe("fg6 npm release dry-run", () => {
     expect(contracts.ok).toBe(true);
     expect(contracts.artifact.tarball).toBe("archctx-contracts-0.20.0.tgz");
   });
+
+  test("includes platform-scoped native kernel files when staged for pilot release", () => {
+    const stageDir = createReleaseStageFixture();
+    const manifest = buildReleaseManifest(
+      {
+        name: "archcontext",
+        version: "0.24.0",
+        engines: { node: ARCHCONTEXT_NODE_RANGE }
+      },
+      {
+        dependencies: { "@vscode/tree-sitter-wasm": "0.3.1", "@node-rs/jieba": "^2.0.1", koffi: "3.1.6" }
+      },
+      { includeNative: true }
+    );
+    expect(manifest.files).toContain("native");
+
+    const nativePath = "native/darwin-arm64/libarchctx_kernel.dylib";
+    const recording = buildNpmReleaseDryRunReadback({
+      rootManifest: {
+        name: "archcontext",
+        version: "0.24.0",
+        engines: { node: ARCHCONTEXT_NODE_RANGE }
+      },
+      packageJson: manifest,
+      stageDir,
+      artifactDir: "/tmp/archctx-artifact",
+      pack: [{ filename: "archctx-0.24.0.tgz" }],
+      publishDryRun: {
+        id: "archctx@0.24.0",
+        name: "archctx",
+        version: "0.24.0",
+        filename: "archctx-0.24.0.tgz",
+        integrity: "sha512-test",
+        shasum: "abc",
+        size: 100,
+        unpackedSize: 200,
+        entryCount: 17,
+        files: [
+          { path: "bin/archctx.mjs" },
+          { path: nativePath },
+          { path: "assets/catalog.yaml" },
+          { path: "assets/practices/s6-expanded.yaml" },
+          { path: "assets/profiles/s6.yaml" },
+          { path: "assets/sources/core.yaml" },
+          { path: "assets/sources/s6.yaml" },
+          { path: "schemas/repo/practices/practice.schema.json" },
+          { path: "schemas/repo/practices/practice-source.schema.json" },
+          { path: "schemas/repo/practices/practice-profile.schema.json" },
+          { path: "schemas/runtime/practice-catalog-manifest.schema.json" },
+          { path: "schemas/runtime/practice-match.schema.json" },
+          { path: "schemas/runtime/practice-guidance.schema.json" },
+          { path: "schemas/runtime/practice-checkpoint.schema.json" },
+          { path: "NOTICE.md" },
+          { path: "README.md" },
+          { path: "package.json" }
+        ]
+      },
+      contracts: buildPublicContractsReleaseDryRunReadback({
+        sourceManifest: {
+          name: "@archcontext/contracts",
+          version: "0.24.0",
+          private: true,
+          type: "module",
+          license: "Apache-2.0",
+          files: ["src", "fixtures"],
+          exports: { ".": "./src/index.ts", "./browser": "./src/browser.ts" }
+        },
+        packageJson: {
+          name: "archctx-contracts",
+          version: "0.24.0",
+          private: false,
+          type: "module",
+          license: "Apache-2.0",
+          files: ["src", "fixtures", "schemas"],
+          publishConfig: { access: "public" },
+          exports: {
+            ".": "./src/index.ts",
+            "./browser": "./src/browser.ts",
+            "./schemas/*": "./schemas/*"
+          }
+        },
+        pack: [{ name: "archctx-contracts", version: "0.24.0", filename: "archctx-contracts-0.24.0.tgz" }],
+        publishDryRun: [{
+          id: "archctx-contracts@0.24.0",
+          name: "archctx-contracts",
+          version: "0.24.0",
+          filename: "archctx-contracts-0.24.0.tgz",
+          integrity: "sha512-contracts-test",
+          shasum: "contracts-test",
+          size: 100,
+          unpackedSize: 200,
+          entryCount: 4,
+          files: [
+            { path: "src/projection.ts" },
+            { path: "fixtures/valid/projection-apply-recovery.json" },
+            { path: "schemas/runtime/projection-apply-recovery.schema.json" },
+            { path: "package.json" }
+          ]
+        }]
+      }),
+      nativeKernel: { staged: true, platformTag: "darwin-arm64", packagePath: nativePath },
+      generatedAt: "2027-01-01T00:00:00.000Z"
+    });
+
+    expect(recording.ok).toBe(true);
+    expect(recording.assertions.nativeKernelArtifactPackaged).toBe(true);
+    expect(inspectNpmReleaseDryRun(recording)).toEqual({ ok: true, failures: [] });
+    rmSync(stageDir, { recursive: true, force: true });
+  });
 });
 
 function createReleaseStageFixture() {

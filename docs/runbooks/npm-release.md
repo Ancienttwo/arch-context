@@ -44,8 +44,12 @@ bun run preflight:contracts:npm
 
 Confirm the dry run is verified and both preflights report `ready` before
 publishing. The tarballs are written to `_ops/npm/fg6-release-dry-run/`;
-the `archctx` publish command uses its tarball there. The contracts publish
-command stages its package itself.
+the `archctx` publish command uses its tarball there. On macOS arm64
+(`darwin-arm64`), `fg6-npm-release-dry-run.ts run` automatically builds
+(`cargo build --release --locked`) and bundles
+`native/darwin-arm64/libarchctx_kernel.dylib` into `archctx-<version>.tgz`
+(Rust/Cargo is required only on the release build host, never on end-user
+machines). The contracts publish command stages its package itself.
 
 ## Publish
 

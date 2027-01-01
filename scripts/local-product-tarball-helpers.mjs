@@ -3,6 +3,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rea
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isNativeKernelPilotHost, stageNativeKernelArtifact } from "./native-kernel-stage.mjs";
 
 export const root = resolve(fileURLToPath(new URL("../", import.meta.url)));
 export const rootManifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
@@ -81,19 +82,12 @@ export function createSmokeHarness(timeoutMs) {
     ], { cwd: root, env: process.env }, timeoutMs);
     rewriteShebang(binPath, "#!/usr/bin/env node");
     chmodSync(binPath, 0o755);
-    const nativeLibName = process.platform === "darwin"
-      ? "libarchctx_kernel.dylib"
-      : process.platform === "win32"
-        ? "archctx_kernel.dll"
-        : "libarchctx_kernel.so";
-    const nativePlatformTag = `${process.platform}-${process.arch}`;
-    const nativeLibSource = join(root, "native/archctx-kernel/target/release", nativeLibName);
-    const hasNativeKernel = existsSync(nativeLibSource);
-    if (hasNativeKernel) {
-      const nativeDir = join(stageDir, "native", nativePlatformTag);
-      mkdirSync(nativeDir, { recursive: true });
-      cpSync(nativeLibSource, join(nativeDir, nativeLibName));
-    }
+    const skipNativeBuild = process.env.ARCHCONTEXT_TARBALL_SKIP_NATIVE_BUILD === "1";
+    const nativeStage = stageNativeKernelArtifact(root, stageDir, {
+      buildIfMissing: !skipNativeBuild && isNativeKernelPilotHost(),
+      requireOnPilotHost: !skipNativeBuild
+    });
+    const hasNativeKernel = nativeStage.staged;
     copyReleaseSupportFiles(stageDir);
 
     writeFileSync(join(stageDir, "README.md"), [
