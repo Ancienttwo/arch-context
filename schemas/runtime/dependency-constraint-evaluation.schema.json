@@ -195,6 +195,42 @@
         }
       }
     },
+    "generatedModuleObservations": {
+      "description": "Verified local build observations used to resolve exact generated module imports; not source index facts or signed build attestations.",
+      "type": "array",
+      "items": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "schemaVersion",
+          "output",
+          "producer",
+          "sourceDigest",
+          "outputDigest"
+        ],
+        "properties": {
+          "schemaVersion": {
+            "const": "archcontext.generated-module-build/v1"
+          },
+          "output": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "producer": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "sourceDigest": {
+            "pattern": "^sha256:[a-f0-9]{64}$",
+            "type": "string"
+          },
+          "outputDigest": {
+            "pattern": "^sha256:[a-f0-9]{64}$",
+            "type": "string"
+          }
+        }
+      }
+    },
     "warnings": {
       "description": "Declaration-reader warnings, such as an unsupported rule. Every unevaluated constraint type produces one, because a validated constraint is not proof that its rule was evaluated.",
       "type": "array",

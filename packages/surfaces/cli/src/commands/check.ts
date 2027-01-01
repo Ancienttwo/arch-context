@@ -23,6 +23,7 @@ import {
   CapabilityDependenciesError,
   readCapabilityDependencies,
   runConstraintCheckCommand,
+  runGeneratedModuleBuildCommand,
   runFlowSelectorCheckCommand,
   runProjectionSliceCommand,
   runRuntimeVerifyCommand,
@@ -265,6 +266,16 @@ export async function runCheckpointCommand(args: string[], cwd: string, deps: Cl
 }
 
 export function runConstraintsCommand(args: string[], cwd: string): JsonEnvelope {
+  if (args[0] === "generated-build") {
+    const params = args.slice(1).filter((arg,index,all) => arg !== "--json" && arg !== "--format" && all[index - 1] !== "--format");
+    if (params.length === 0) return runGeneratedModuleBuildCommand(cwd);
+    const output = readFlag(params, "--output");
+    const sourceDigest = readFlag(params, "--source-digest");
+    if (params.length === 4 && output !== undefined && sourceDigest !== undefined && (params[0] === "--output" || params[0] === "--source-digest") && (params[2] === "--output" || params[2] === "--source-digest")) {
+      return runGeneratedModuleBuildCommand(cwd, output, sourceDigest);
+    }
+    return failureEnvelope("constraints.generated-build", knownFailure("AC_SCHEMA_INVALID", "cli-input-invalid"));
+  }
   if (!isCheckInvocation(args)) return failureEnvelope("constraints.check", knownFailure("AC_SCHEMA_INVALID", "cli-input-invalid"));
   return runConstraintCheckCommand(cwd);
 }

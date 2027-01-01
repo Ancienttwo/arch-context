@@ -43,6 +43,7 @@ describe("native context contract", () => {
     ["duplicate outcome", value => { (value.flows[0]!.outcomes as any[])[1].id = (value.flows[0]!.outcomes as any[])[0].id; }, "outcome-id-ambiguous"],
     ["disagreeing step definitions", value => { (value.flows[0]!.outcomes as any[])[0].steps[0].id = (value.flows[0]!.steps as any[])[0].id; }, "step-definition-ambiguous"],
     ["unsafe selector path", value => { (value.nodes[2]!.source as any).entrypoints[0].path = "../escape.ts"; }, "path-unsafe"],
+    ["unsafe generated producer path", value => { (value.nodes[2]!.source as any).generatedModules = [{ output: "dist/runtime.js", producer: "../escape.ts" }]; }, "does not match"],
     ["duplicate selector tuple", value => { const symbols = (value.nodes[2]!.source as any).entrypoints[0].symbols; symbols.push(structuredClone(symbols[0])); }, "selector-ambiguous"],
     ["incomplete source index", value => { delete value.sourcePaths.nodes[value.nodes[0]!.id as string]; }, "source-path-index-incomplete"]
   ];
