@@ -5,14 +5,17 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
+  ARCHCONTEXT_EXTRACTOR_ENGINE_ENV,
   CODE_FACTS_DECLARATION_KINDS,
   CODE_FACTS_LANGUAGES,
   CODE_FACTS_OCCURRENCE_KINDS,
   EXTRACTION_VERSION,
   MAX_EXTRACTION_SOURCE_BYTES,
   PINNED_WASM_ARTIFACT_DIGESTS,
+  activeCodeFactsExtractorEngine,
   extractDeclarationsInSource,
   extractFactsFromSource,
+  isNativeKernelAvailable,
   languageForPath,
   measureSourceBlob,
   oversizeSourceStamp,
@@ -460,6 +463,38 @@ describe("ADR-0059 Slice S2 web-tree-sitter multi-language extractor", () => {
     } finally {
       const { rmSync } = await import("node:fs");
       rmSync(outBundle, { force: true });
+    }
+  });
+
+  test("native Rust kernel matches WASM byte-for-byte across all 6 languages and UTF-16 coordinates", async () => {
+    const prevEngine = process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV];
+    try {
+      delete process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV];
+      if (!isNativeKernelAvailable()) return;
+      expect(activeCodeFactsExtractorEngine()).toBe("native-rust");
+
+      const samples: readonly [string, string][] = [
+        ["src/app.ts", "import { foo as bar } from './dep';\n// 中文注释 with emoji 🚀\nexport function run(x: Foo): void { bar(x); }\n"],
+        ["src/view.tsx", "export const View = () => <div onClick={handleClick} />;\n"],
+        ["src/mod.js", "const lib = require('./lib');\nexport function go() { return lib.start(); }\n"],
+        ["pkg/main.py", "__all__ = ['serve']\nfrom .core import run\ndef serve():\n    return run()\n"],
+        ["pkg/svc.go", "package svc\nimport \"example.com/app/core\"\ntype Svc struct{}\nfunc (s *Svc) Run() { core.Start() }\n"],
+        ["src/lib.rs", "pub mod child;\nuse crate::core::{run, Helper as H};\npub struct App;\nimpl App { pub fn start(&self) { run(); } }\n"]
+      ];
+
+      for (const [path, source] of samples) {
+        process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] = "native";
+        const nativeFacts = await extractFactsFromSource(path, source);
+        process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] = "wasm";
+        const wasmFacts = await extractFactsFromSource(path, source);
+        expect(JSON.stringify(nativeFacts)).toBe(JSON.stringify(wasmFacts));
+      }
+
+      process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] = "native";
+      await expect(extractFactsFromSource("bad.ts", new Uint8Array([0xff, 0xfe]))).rejects.toThrow(TypeError);
+    } finally {
+      if (prevEngine === undefined) delete process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV];
+      else process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] = prevEngine;
     }
   });
 });

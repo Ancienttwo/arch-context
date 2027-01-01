@@ -441,7 +441,7 @@ function parseAllowedBlobPairs(allowedBlobs: ReadonlySet<string>): Array<[string
  */
 export class CodeFactsBlobStore {
   #closed = false;
-  readonly #db: SqliteDatabase;
+  #db: SqliteDatabase;
   readonly #readOnly: boolean;
   readonly databasePath: string;
 
@@ -554,6 +554,28 @@ export class CodeFactsBlobStore {
     if (this.#closed) return;
     this.#closed = true;
     this.#db.close();
+  }
+
+  /**
+   * Closes the `node:sqlite` handle while holding the OS writer lock so an in-process native
+   * `rusqlite` writer never shares an open WAL file descriptor across two libsqlite3 instances.
+   */
+  withSuspendedConnection<T>(fn: () => T): T {
+    this.assertOpen();
+    if (this.#readOnly) throw new Error("CodeFactsBlobStore is opened read-only");
+    if (this.databasePath === ":memory:") throw new Error("Cannot suspend an in-memory CodeFactsBlobStore");
+    const lock = acquireCodeFactsWriterLock(this.databasePath);
+    try {
+      this.#db.close();
+      try {
+        return fn();
+      } finally {
+        this.#db = openRawSqlite(this.databasePath, false);
+        this.#db.exec("PRAGMA foreign_keys = ON;");
+      }
+    } finally {
+      lock.release();
+    }
   }
 
   private assertOpen(): SqliteDatabase {
@@ -825,6 +847,72 @@ export class CodeFactsBlobStore {
       declarations: declRows.map(mapDeclarationRow),
       imports: impRows.map(mapImportRow),
       occurrences: occRows.map(mapOccurrenceRow)
+    };
+  }
+
+  /** Selective read skipping declarations and occurrences for import-only queries. */
+  readBlobImportsOnly(key: BlobFactKeyV1): {
+    readonly blobSha256: string;
+    readonly language: CodeFactsLanguageV1;
+    readonly oversize: boolean;
+    readonly imports: ExtractedImportFactV1[];
+  } | undefined {
+    const db = this.assertOpen();
+    const header = db
+      .prepare(
+        `SELECT oversize
+         FROM blob_facts
+         WHERE blob_sha256 = ? AND language = ? AND extractor_version = ?`
+      )
+      .get(key.blobSha256, key.language, key.extractorVersion);
+    if (!header) return undefined;
+    const impRows = db
+      .prepare(
+        `SELECT imp_ord, specifier, imported_name, local_name,
+                is_reexport, is_namespace, is_type_only, line
+         FROM blob_imports
+         WHERE blob_sha256 = ? AND language = ? AND extractor_version = ?
+         ORDER BY imp_ord ASC`
+      )
+      .all(key.blobSha256, key.language, key.extractorVersion);
+    return {
+      blobSha256: key.blobSha256,
+      language: key.language,
+      oversize: Number(header.oversize) === 1,
+      imports: impRows.map(mapImportRow)
+    };
+  }
+
+  /** Selective read skipping imports and occurrences for declaration-only queries. */
+  readBlobDeclarationsOnly(key: BlobFactKeyV1): {
+    readonly blobSha256: string;
+    readonly language: CodeFactsLanguageV1;
+    readonly oversize: boolean;
+    readonly declarations: ExtractedDeclarationFactV1[];
+  } | undefined {
+    const db = this.assertOpen();
+    const header = db
+      .prepare(
+        `SELECT oversize
+         FROM blob_facts
+         WHERE blob_sha256 = ? AND language = ? AND extractor_version = ?`
+      )
+      .get(key.blobSha256, key.language, key.extractorVersion);
+    if (!header) return undefined;
+    const declRows = db
+      .prepare(
+        `SELECT decl_ord, parent_decl_ord, name, qualified_name, kind,
+                start_line, end_line, start_col, end_col, is_exported
+         FROM blob_declarations
+         WHERE blob_sha256 = ? AND language = ? AND extractor_version = ?
+         ORDER BY decl_ord ASC`
+      )
+      .all(key.blobSha256, key.language, key.extractorVersion);
+    return {
+      blobSha256: key.blobSha256,
+      language: key.language,
+      oversize: Number(header.oversize) === 1,
+      declarations: declRows.map(mapDeclarationRow)
     };
   }
 

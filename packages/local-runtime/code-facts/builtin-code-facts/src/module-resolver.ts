@@ -21,9 +21,14 @@ import {
 import {
   EXTRACTION_VERSION,
   extractDeclarationsInSourceSync,
+  isNativeKernelAvailable,
   languageForPath,
   measureSourceBlob,
-  supportsPath
+  nativeQueryCallees,
+  nativeQuerySelectorEvidence,
+  nativeQueryStructuralFacts,
+  supportsPath,
+  type NativeModuleIndexInput
 } from "../../code-facts-extractor/src/index";
 import { CodeFactsBlobStore, defaultCodeFactsStorePath } from "../../code-facts-store/src/index";
 import {
@@ -911,6 +916,79 @@ export function buildResolvedL2Graph(
   };
 }
 
+function serializeModuleIndex(index: ModuleResolutionIndex): NativeModuleIndexInput {
+  const goFilesByDir: Record<string, readonly string[]> = {};
+  for (const [dir, files] of index.goFilesByDir) goFilesByDir[dir] = files;
+  return {
+    visiblePaths: [...index.visiblePaths],
+    workspacePackages: index.workspacePackages,
+    goModules: index.goModules,
+    rustCrateRoots: index.rustCrateRoots,
+    goFilesByDir
+  };
+}
+
+function loadReadyWorktreeManifest(
+  root: string,
+  databasePath?: string
+): { dbPath: string; manifest: BuiltinTreeManifestV1 } | undefined {
+  const dbPath = databasePath ?? defaultCodeFactsStorePath(root);
+  let store: CodeFactsBlobStore | undefined;
+  try {
+    store = CodeFactsBlobStore.openReadOnly(dbPath);
+  } catch {
+    return undefined;
+  }
+  if (!store) return undefined;
+  try {
+    const built = buildWorktreeTreeManifest(root, store);
+    return { dbPath, manifest: built.manifest };
+  } finally {
+    store.close();
+  }
+}
+
+function loadReadyWorktreeImports(
+  root: string,
+  databasePath?: string
+): {
+  manifest: BuiltinTreeManifestV1;
+  importsByPath: Map<string, readonly import("@archcontext/contracts").ExtractedImportFactV1[]>;
+  complete: boolean;
+} | undefined {
+  const dbPath = databasePath ?? defaultCodeFactsStorePath(root);
+  let store: CodeFactsBlobStore | undefined;
+  try {
+    store = CodeFactsBlobStore.openReadOnly(dbPath);
+  } catch {
+    return undefined;
+  }
+  if (!store) return undefined;
+
+  try {
+    const built = buildWorktreeTreeManifest(root, store);
+    const importsByPath = new Map<string, readonly import("@archcontext/contracts").ExtractedImportFactV1[]>();
+    let complete = built.manifest.unindexedSupportedPaths.size === 0;
+
+    for (const entry of built.manifest.entries) {
+      const facts = store.readBlobImportsOnly({
+        blobSha256: entry.blobSha256,
+        language: entry.language,
+        extractorVersion: EXTRACTION_VERSION
+      });
+      if (!facts) {
+        complete = false;
+        continue;
+      }
+      importsByPath.set(entry.path, facts.imports);
+    }
+
+    return { manifest: built.manifest, importsByPath, complete };
+  } finally {
+    store.close();
+  }
+}
+
 function loadReadyWorktreeFacts(
   root: string,
   databasePath?: string
@@ -982,7 +1060,7 @@ export function builtinRepositoryImportPairs(
   if (!Number.isInteger(limit) || limit < 1) {
     throw new Error(`import node limit must be a positive integer, got ${limit}`);
   }
-  const loaded = loadReadyWorktreeFacts(root, options.databasePath);
+  const loaded = loadReadyWorktreeImports(root, options.databasePath);
   if (!loaded) {
     return {
       pairs: [],
@@ -1030,9 +1108,9 @@ export function builtinRepositoryImportPairs(
   const seenStatement = new Set<string>();
   for (const entry of loaded.manifest.entries) {
     if (!visibleSet.has(entry.path)) continue;
-    const blob = loaded.blobsByPath.get(entry.path);
-    if (!blob) continue;
-    for (const imp of blob.imports) {
+    const blobImports = loaded.importsByPath.get(entry.path);
+    if (!blobImports) continue;
+    for (const imp of blobImports) {
       // Collapse multi-binding statements (multiple named bindings from one specifier on one line)
       // to one import-statement observation before counting and enforcing `limit`. Keep Python's
       // `importedName` distinct because `from pkg import sub1, sub2` can resolve to submodules.
@@ -1105,6 +1183,73 @@ export function readBuiltinRepositoryStructuralFacts(
 ): RepositoryStructuralFactsV1 {
   const callEdgeLimit = Math.max(1, Math.trunc(options.callEdgeLimit ?? CAPABILITY_DEPENDENCIES_CALL_EDGE_LIMIT));
   const sortedTracked = [...new Set(trackedPaths)].sort(compareText);
+
+  if (isNativeKernelAvailable() && options.databasePath !== ":memory:") {
+    const ready = loadReadyWorktreeManifest(root, options.databasePath);
+    if (!ready) {
+      return {
+        coverage: "unknown",
+        reasonCodes: ["code-facts-unavailable"],
+        callEdges: [],
+        callEdgeCount: 0,
+        callEdgeLimit,
+        callEdgeLimitExceeded: false,
+        fileStructures: [],
+        indexedFiles: new Map()
+      };
+    }
+    const modIndex = buildModuleResolutionIndex(ready.manifest);
+    const native = nativeQueryStructuralFacts({
+      op: "structural_facts",
+      databasePath: ready.dbPath,
+      entries: ready.manifest.entries.map((entry) => ({
+        path: entry.path,
+        blobSha256: entry.blobSha256,
+        language: entry.language
+      })),
+      moduleIndex: serializeModuleIndex(modIndex),
+      trackedPaths: sortedTracked,
+      callEdgeLimit,
+      runtimeBuiltinCallNames: [...RUNTIME_BUILTIN_CALL_NAMES]
+    });
+    if (native) {
+      const complete = native.complete && ready.manifest.unindexedSupportedPaths.size === 0;
+      const indexedFiles = new Map<string, IndexedFileFactV1>();
+      for (const item of native.indexedFiles) {
+        indexedFiles.set(item.path, {
+          contentHash: item.contentHash,
+          nodeCount: item.nodeCount,
+          errors: item.errors
+        });
+      }
+      const fileStructures: FileSymbolStructureFactV1[] = native.fileStructures.map((fs) => ({
+        path: fs.path,
+        lineCount: Math.max(fs.lineCount, options.readFileLineCount?.(fs.path) ?? 0),
+        topLevelSymbols: fs.topLevelSymbols.map((s) => ({ ...s })),
+        intraFileEdges: fs.intraFileEdges.map((e) => ({ ...e }))
+      }));
+      const reasonCodes: string[] = [];
+      let coverage: EvidenceCoverageLevelV2 = complete ? "complete" : "partial";
+      if (native.callEdgeLimitExceeded) {
+        coverage = "partial";
+        reasonCodes.push(CAPABILITY_DEPENDENCIES_CALL_LIMIT_REASON);
+      }
+      if (!complete) {
+        reasonCodes.push("code-facts-incomplete");
+      }
+      return {
+        coverage,
+        reasonCodes: reasonCodes.sort(compareText),
+        callEdges: native.callEdges.map((e) => ({ ...e })),
+        callEdgeCount: native.callEdgeCount,
+        callEdgeLimit: native.callEdgeLimit,
+        callEdgeLimitExceeded: native.callEdgeLimitExceeded,
+        fileStructures,
+        indexedFiles
+      };
+    }
+  }
+
   const loaded = loadReadyWorktreeFacts(root, options.databasePath);
 
   if (!loaded) {
@@ -1349,10 +1494,16 @@ export function openBuiltinSymbolReader(
     return { availability: "unavailable", reasonCode: "index-missing" };
   }
 
-  let graph: ResolvedL2GraphV1;
+  let manifest!: BuiltinTreeManifestV1;
   let complete = true;
+  const declsByPath = new Map<string, readonly ResolvedDeclarationNodeV1[]>();
+  const declsById = new Map<string, ResolvedDeclarationNodeV1>();
+  const declsByName = new Map<string, ResolvedDeclarationNodeV1[]>();
+  const blobMetaByPath = new Map<string, { blobSha256: string; oversize: boolean }>();
+  let lazyGraph: ResolvedL2GraphV1 | undefined;
+
   try {
-    let manifest: BuiltinTreeManifestV1 | undefined;
+    let resolvedManifest: BuiltinTreeManifestV1 | undefined;
     const rawSynced = store.readEngineMeta(lastSyncedManifestKey(workspaceRoot));
     if (rawSynced) {
       try {
@@ -1365,7 +1516,7 @@ export function openBuiltinSymbolReader(
         };
         if (parsed && Array.isArray(parsed.entries) && Array.isArray(parsed.visiblePaths)) {
           const manifestVisiblePaths = new Set(parsed.visiblePaths);
-          manifest = {
+          resolvedManifest = {
             root: workspaceRoot,
             commitSha: parsed.commitSha,
             visiblePaths: manifestVisiblePaths,
@@ -1382,28 +1533,85 @@ export function openBuiltinSymbolReader(
           };
         }
       } catch {
-        manifest = undefined;
+        resolvedManifest = undefined;
       }
     }
-    if (!manifest) {
-      manifest = buildWorktreeTreeManifest(workspaceRoot, store).manifest;
-    }
-    const blobsByPath = new Map<string, ExtractedBlobFactsV1>();
+    manifest = resolvedManifest ?? buildWorktreeTreeManifest(workspaceRoot, store).manifest;
     for (const entry of manifest.entries) {
-      const facts = store.readBlobFacts({
+      const facts = store.readBlobDeclarationsOnly({
         blobSha256: entry.blobSha256,
         language: entry.language,
         extractorVersion: EXTRACTION_VERSION
       });
-      if (facts) blobsByPath.set(entry.path, facts);
-      else complete = false;
+      if (!facts) {
+        complete = false;
+        continue;
+      }
+      blobMetaByPath.set(entry.path, { blobSha256: facts.blobSha256, oversize: facts.oversize });
+      const byOrd = new Map<number, ExtractedDeclarationFactV1>();
+      for (const d of facts.declarations) byOrd.set(d.declOrd, d);
+      const fileNodes: ResolvedDeclarationNodeV1[] = facts.declarations.map((decl) => {
+        let cur = decl;
+        const seen = new Set<number>([cur.declOrd]);
+        while (cur.parentDeclOrd !== null && !seen.has(cur.parentDeclOrd)) {
+          const parent = byOrd.get(cur.parentDeclOrd);
+          if (!parent) break;
+          seen.add(parent.declOrd);
+          cur = parent;
+        }
+        const id = declarationSymbolId(entry.path, decl);
+        const node: ResolvedDeclarationNodeV1 = {
+          id,
+          path: entry.path,
+          language: entry.language,
+          declOrd: decl.declOrd,
+          parentDeclOrd: decl.parentDeclOrd,
+          rootSymbolKey: cur.qualifiedName || cur.name,
+          name: decl.name,
+          qualifiedName: decl.qualifiedName,
+          kind: decl.kind,
+          startLine: decl.startLine,
+          endLine: decl.endLine,
+          isExported: decl.isExported
+        };
+        declsById.set(id, node);
+        let named = declsByName.get(node.name);
+        if (!named) {
+          named = [];
+          declsByName.set(node.name, named);
+        }
+        named.push(node);
+        return node;
+      });
+      declsByPath.set(entry.path, fileNodes);
     }
-    graph = buildResolvedL2Graph(manifest, blobsByPath);
   } catch {
     return { availability: "unavailable", reasonCode: "index-open-failed" };
   } finally {
     store.close();
   }
+
+  const ensureGraph = (): ResolvedL2GraphV1 => {
+    if (lazyGraph) return lazyGraph;
+    const reopen = CodeFactsBlobStore.openReadOnly(dbPath);
+    const blobsByPath = new Map<string, ExtractedBlobFactsV1>();
+    try {
+      if (reopen) {
+        for (const entry of manifest.entries) {
+          const facts = reopen.readBlobFacts({
+            blobSha256: entry.blobSha256,
+            language: entry.language,
+            extractorVersion: EXTRACTION_VERSION
+          });
+          if (facts) blobsByPath.set(entry.path, facts);
+        }
+      }
+    } finally {
+      reopen?.close();
+    }
+    lazyGraph = buildResolvedL2Graph(manifest, blobsByPath);
+    return lazyGraph;
+  };
 
   const toSymbolDecl = (d: Pick<ExtractedDeclarationFactV1, "name" | "qualifiedName" | "startLine" | "endLine">): BuiltinSymbolDeclaration => ({
     name: d.name,
@@ -1438,21 +1646,45 @@ export function openBuiltinSymbolReader(
         }
       },
       declarationsNamed: (name) =>
-        (graph.declarationsByName.get(name) ?? [])
+        (declsByName.get(name) ?? [])
           .map(toSymbolDecl)
           .sort((a, b) => (a.startLine - b.startLine) || a.qualifiedName.localeCompare(b.qualifiedName)),
       indexedDeclarations: (path, bytes) => {
-        const blob = graph.blobsByPath.get(path);
-        if (!blob || blob.oversize) return undefined;
+        const meta = blobMetaByPath.get(path);
+        if (!meta || meta.oversize) return undefined;
         try {
-          if (!worktreeBytesMatchBlob(bytes, blob.blobSha256)) return undefined;
+          if (!worktreeBytesMatchBlob(bytes, meta.blobSha256)) return undefined;
         } catch {
           return undefined;
         }
-        return (graph.declarationsByPath.get(path) ?? []).map(toIndexedDecl);
+        return (declsByPath.get(path) ?? []).map(toIndexedDecl);
       },
       complete,
       callees: (ids) => {
+        if (ids.length === 0) return new Map<string, BuiltinCallee[]>();
+        if (isNativeKernelAvailable() && dbPath !== ":memory:") {
+          const modIndex = buildModuleResolutionIndex(manifest);
+          const native = nativeQueryCallees({
+            op: "callees",
+            databasePath: dbPath,
+            entries: manifest.entries.map((entry) => ({
+              path: entry.path,
+              blobSha256: entry.blobSha256,
+              language: entry.language
+            })),
+            moduleIndex: serializeModuleIndex(modIndex),
+            ids,
+            runtimeBuiltinCallNames: [...RUNTIME_BUILTIN_CALL_NAMES]
+          });
+          if (native) {
+            const out = new Map<string, BuiltinCallee[]>();
+            for (const [id, list] of Object.entries(native.callees)) {
+              if (list.length > 0) out.set(id, list.map((c) => ({ ...c, containerKinds: [...c.containerKinds] })));
+            }
+            return out;
+          }
+        }
+        const graph = ensureGraph();
         const out = new Map<string, BuiltinCallee[]>();
         for (const id of ids) {
           const edges = graph.outgoingSymbolEdges.get(id) ?? [];
@@ -1481,9 +1713,9 @@ export function openBuiltinSymbolReader(
       contained: (ids) => {
         const result = new Map<string, Set<string>>(ids.map((id) => [id, new Set<string>()]));
         for (const rootId of ids) {
-          const rootDecl = graph.declarationsById.get(rootId);
+          const rootDecl = declsById.get(rootId);
           if (!rootDecl) continue;
-          const fileDecls = graph.declarationsByPath.get(rootDecl.path) ?? [];
+          const fileDecls = declsByPath.get(rootDecl.path) ?? [];
           result.set(rootId, collectContainedDeclarationIds(fileDecls, rootDecl.declOrd));
         }
         return result;
@@ -1529,29 +1761,16 @@ export function loadBuiltinCapabilityProjectionInputs(
     throw new Error(`import node limit must be a positive integer, got ${limit}`);
   }
 
-  const loaded = loadReadyWorktreeFacts(root, options.databasePath);
-  if (!loaded) {
+  const ready = loadReadyWorktreeManifest(root, options.databasePath);
+  if (!ready) {
     return { importGraphs: [], selectorEvidence: [] };
   }
-
-  const visibleSet = new Set(sourceFiles());
-  const resolutionVisibleSet = new Set(visibleSet);
-  for (const p of loaded.manifest.visiblePaths) {
-    if (p === "package.json" || p.endsWith("/package.json") || p === "go.mod" || p.endsWith("/go.mod") || p === "Cargo.toml" || p.endsWith("/Cargo.toml")) {
-      resolutionVisibleSet.add(p);
-    }
-  }
-  const effectiveManifest: BuiltinTreeManifestV1 = {
-    ...loaded.manifest,
-    visiblePaths: resolutionVisibleSet
-  };
-  const l2 = buildResolvedL2Graph(effectiveManifest, loaded.blobsByPath);
 
   let importGraphs: CapabilityImportGraph[] = [];
   let importPopulation: ProjectionImportPopulationV1 | undefined;
 
   if (footprints.length > 0) {
-    const pop = builtinRepositoryImportPairs(root, limit, loaded.manifest.treeFactsDigest, sourceFiles(), {
+    const pop = builtinRepositoryImportPairs(root, limit, ready.manifest.treeFactsDigest, sourceFiles(), {
       ...(options.databasePath ? { databasePath: options.databasePath } : {})
     });
     const resolved = pop.pairs.flatMap((p) => (p.to === null ? [] : [{ from: p.from, to: p.to }]));
@@ -1578,6 +1797,89 @@ export function loadBuiltinCapabilityProjectionInputs(
       importNodeLimitExceeded: pop.importNodeLimitExceeded
     };
   }
+
+  if (entrypointNodes.length === 0) {
+    return {
+      importGraphs,
+      selectorEvidence: [],
+      ...(importPopulation ? { importPopulation } : {})
+    };
+  }
+
+  const visibleSet = new Set(sourceFiles());
+  const resolutionVisibleSet = new Set(visibleSet);
+  for (const p of ready.manifest.visiblePaths) {
+    if (p === "package.json" || p.endsWith("/package.json") || p === "go.mod" || p.endsWith("/go.mod") || p === "Cargo.toml" || p.endsWith("/Cargo.toml")) {
+      resolutionVisibleSet.add(p);
+    }
+  }
+  const effectiveManifest: BuiltinTreeManifestV1 = {
+    ...ready.manifest,
+    visiblePaths: resolutionVisibleSet
+  };
+
+  if (isNativeKernelAvailable() && options.databasePath !== ":memory:") {
+    const modIndex = buildModuleResolutionIndex(effectiveManifest);
+    const selectors = entrypointNodes.flatMap((entry) =>
+      entry.entrypoints.flatMap((entrypoint) =>
+        entrypoint.symbols.flatMap((source) =>
+          source.sinks.map((sink) => ({
+            nodeId: entry.nodeId,
+            entrypointId: entrypoint.id,
+            sourcePath: entrypoint.path,
+            sourceSymbol: source.name,
+            sinkId: sink.id,
+            sinkPath: sink.path,
+            sinkSymbol: sink.symbol
+          }))
+        )
+      )
+    );
+    const native = nativeQuerySelectorEvidence({
+      op: "selector_evidence",
+      databasePath: ready.dbPath,
+      entries: ready.manifest.entries.map((entry) => ({
+        path: entry.path,
+        blobSha256: entry.blobSha256,
+        language: entry.language
+      })),
+      moduleIndex: serializeModuleIndex(modIndex),
+      selectors,
+      runtimeBuiltinCallNames: [...RUNTIME_BUILTIN_CALL_NAMES]
+    });
+    if (native) {
+      return {
+        importGraphs,
+        selectorEvidence: native.selectorEvidence.map((item) => ({
+          nodeId: item.nodeId,
+          entrypointId: item.entrypointId,
+          sourcePath: item.sourcePath,
+          sourceSymbol: item.sourceSymbol,
+          sinkId: item.sinkId,
+          sinkPath: item.sinkPath,
+          sinkSymbol: item.sinkSymbol,
+          matched: item.matched,
+          ambiguous: item.ambiguous,
+          truncated: item.truncated,
+          callSites: item.callSites.map((s) => ({ path: s.path, ...(s.line !== undefined ? { line: s.line } : {}) })),
+          ...(item.referenceSites && item.referenceSites.length > 0
+            ? { referenceSites: item.referenceSites.map((s) => ({ path: s.path, ...(s.line !== undefined ? { line: s.line } : {}) })) }
+            : {})
+        })),
+        ...(importPopulation ? { importPopulation } : {})
+      };
+    }
+  }
+
+  const loaded = loadReadyWorktreeFacts(root, options.databasePath);
+  if (!loaded) {
+    return {
+      importGraphs,
+      selectorEvidence: [],
+      ...(importPopulation ? { importPopulation } : {})
+    };
+  }
+  const l2 = buildResolvedL2Graph(effectiveManifest, loaded.blobsByPath);
 
   const selectorEvidence: ArchitectureSelectorEvidenceV1[] = entrypointNodes.flatMap((entry) =>
     entry.entrypoints.flatMap((entrypoint) =>

@@ -18,29 +18,72 @@ import {
 } from "./types";
 import {
   countSyntaxErrors,
-  isCodeFactsGrammarLoaded,
+  isCodeFactsGrammarLoaded as isWasmGrammarLoaded,
   PINNED_WASM_ARTIFACT_DIGESTS,
-  preloadCodeFactsGrammars,
+  preloadCodeFactsGrammars as preloadWasmGrammars,
   TreeSitterWasmIntegrityError,
   withParsedSyntaxTree,
   withParsedSyntaxTreeSync,
   type SyntaxNode
 } from "./wasm-runtime";
+import {
+  activeCodeFactsExtractorEngine,
+  ARCHCONTEXT_EXTRACTOR_ENGINE_ENV,
+  ARCHCONTEXT_NATIVE_KERNEL_PATH_ENV,
+  EXPECTED_NATIVE_KERNEL_ABI,
+  isNativeKernelAvailable,
+  nativeExtractBlobFacts,
+  nativeIndexBlobsToSqlite,
+  nativeQueryCallees,
+  nativeQuerySelectorEvidence,
+  nativeQueryStructuralFacts,
+  type NativeCalleesRequest,
+  type NativeCalleesResult,
+  type NativeIndexBlobItem,
+  type NativeIndexBlobsRequest,
+  type NativeIndexBlobsResult,
+  type NativeManifestEntryInput,
+  type NativeModuleIndexInput,
+  type NativeSelectorEvidenceRequest,
+  type NativeSelectorEvidenceResult,
+  type NativeSelectorQueryInput,
+  type NativeStructuralFactsRequest,
+  type NativeStructuralFactsResult
+} from "./native-kernel";
+
+export async function preloadCodeFactsGrammars(
+  languages: readonly CodeFactsLanguageV1[] = CODE_FACTS_LANGUAGES
+): Promise<void> {
+  if (isNativeKernelAvailable()) return;
+  await preloadWasmGrammars(languages);
+}
+
+export function isCodeFactsGrammarLoaded(language: CodeFactsLanguageV1): boolean {
+  if (isNativeKernelAvailable()) return true;
+  return isWasmGrammarLoaded(language);
+}
 
 export {
+  ARCHCONTEXT_EXTRACTOR_ENGINE_ENV,
+  ARCHCONTEXT_NATIVE_KERNEL_PATH_ENV,
   CODE_FACTS_DECLARATION_KINDS,
   CODE_FACTS_LANGUAGES,
   CODE_FACTS_OCCURRENCE_KINDS,
+  EXPECTED_NATIVE_KERNEL_ABI,
   EXTRACTION_VERSION,
   MAX_EXTRACTION_SOURCE_BYTES,
   PINNED_WASM_ARTIFACT_DIGESTS,
   TreeSitterWasmIntegrityError,
+  activeCodeFactsExtractorEngine,
   countSourceLines,
-  isCodeFactsGrammarLoaded,
+  isNativeKernelAvailable,
   languageForPath,
   measureSourceBlob,
+  nativeIndexBlobsToSqlite,
+  nativeQueryCallees,
+  nativeQuerySelectorEvidence,
+  nativeQueryStructuralFacts,
   oversizeSourceStamp,
-  preloadCodeFactsGrammars,
   supportsPath,
   type CodeFactsDeclarationKindV1,
   type CodeFactsLanguageV1,
@@ -49,6 +92,18 @@ export {
   type ExtractedDeclarationFactV1,
   type ExtractedImportFactV1,
   type ExtractedOccurrenceFactV1,
+  type NativeCalleesRequest,
+  type NativeCalleesResult,
+  type NativeIndexBlobItem,
+  type NativeIndexBlobsRequest,
+  type NativeIndexBlobsResult,
+  type NativeManifestEntryInput,
+  type NativeModuleIndexInput,
+  type NativeSelectorEvidenceRequest,
+  type NativeSelectorEvidenceResult,
+  type NativeSelectorQueryInput,
+  type NativeStructuralFactsRequest,
+  type NativeStructuralFactsResult,
   type SourceHashMeasurementV1
 };
 
@@ -118,6 +173,8 @@ export async function extractBlobFactsForLanguage(
   language: CodeFactsLanguageV1,
   source: string | Uint8Array
 ): Promise<ExtractedBlobFactsV1> {
+  const native = nativeExtractBlobFacts(language, source);
+  if (native !== null) return native;
   const measured = measureSourceBlob(source);
   if (measured.oversize || measured.utf8Text === null) {
     return buildOversizeBlobFacts(language, measured);
@@ -133,6 +190,8 @@ export function extractBlobFactsForLanguageSync(
   language: CodeFactsLanguageV1,
   source: string | Uint8Array
 ): ExtractedBlobFactsV1 {
+  const native = nativeExtractBlobFacts(language, source);
+  if (native !== null) return native;
   const measured = measureSourceBlob(source);
   if (measured.oversize || measured.utf8Text === null) {
     return buildOversizeBlobFacts(language, measured);

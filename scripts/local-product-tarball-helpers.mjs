@@ -81,6 +81,18 @@ export function createSmokeHarness(timeoutMs) {
     ], { cwd: root, env: process.env }, timeoutMs);
     rewriteShebang(binPath, "#!/usr/bin/env node");
     chmodSync(binPath, 0o755);
+    const nativeLibName = process.platform === "darwin"
+      ? "libarchctx_kernel.dylib"
+      : process.platform === "win32"
+        ? "archctx_kernel.dll"
+        : "libarchctx_kernel.so";
+    const nativeLibSource = join(root, "native/archctx-kernel/target/release", nativeLibName);
+    const hasNativeKernel = existsSync(nativeLibSource);
+    if (hasNativeKernel) {
+      const nativeDir = join(stageDir, "native");
+      mkdirSync(nativeDir, { recursive: true });
+      cpSync(nativeLibSource, join(nativeDir, nativeLibName));
+    }
     copyReleaseSupportFiles(stageDir);
 
     writeFileSync(join(stageDir, "README.md"), [
@@ -101,7 +113,7 @@ export function createSmokeHarness(timeoutMs) {
       license: "Apache-2.0",
       publishConfig: { registry: "https://registry.npmjs.org/" },
       engines: rootManifest.engines,
-      files: ["bin", "assets", "schemas", "NOTICE.md", "README.md"],
+      files: hasNativeKernel ? ["bin", "native", "assets", "schemas", "NOTICE.md", "README.md"] : ["bin", "assets", "schemas", "NOTICE.md", "README.md"],
       dependencies: {
         "@vscode/tree-sitter-wasm": localRuntimeManifest.dependencies?.["@vscode/tree-sitter-wasm"],
         "@node-rs/jieba": localRuntimeManifest.dependencies?.["@node-rs/jieba"],
