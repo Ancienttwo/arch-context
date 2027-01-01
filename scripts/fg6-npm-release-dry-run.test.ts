@@ -395,7 +395,7 @@ describe("fg6 npm release dry-run", () => {
     const manifest = buildReleaseManifest(
       {
         name: "archcontext",
-        version: "0.24.0",
+        version: "0.25.0",
         engines: { node: ARCHCONTEXT_NODE_RANGE }
       },
       {
@@ -409,18 +409,18 @@ describe("fg6 npm release dry-run", () => {
     const recording = buildNpmReleaseDryRunReadback({
       rootManifest: {
         name: "archcontext",
-        version: "0.24.0",
+        version: "0.25.0",
         engines: { node: ARCHCONTEXT_NODE_RANGE }
       },
       packageJson: manifest,
       stageDir,
       artifactDir: "/tmp/archctx-artifact",
-      pack: [{ filename: "archctx-0.24.0.tgz" }],
+      pack: [{ filename: "archctx-0.25.0.tgz" }],
       publishDryRun: {
-        id: "archctx@0.24.0",
+        id: "archctx@0.25.0",
         name: "archctx",
-        version: "0.24.0",
-        filename: "archctx-0.24.0.tgz",
+        version: "0.25.0",
+        filename: "archctx-0.25.0.tgz",
         integrity: "sha512-test",
         shasum: "abc",
         size: 100,
@@ -449,7 +449,7 @@ describe("fg6 npm release dry-run", () => {
       contracts: buildPublicContractsReleaseDryRunReadback({
         sourceManifest: {
           name: "@archcontext/contracts",
-          version: "0.24.0",
+          version: "0.25.0",
           private: true,
           type: "module",
           license: "Apache-2.0",
@@ -458,7 +458,7 @@ describe("fg6 npm release dry-run", () => {
         },
         packageJson: {
           name: "archctx-contracts",
-          version: "0.24.0",
+          version: "0.25.0",
           private: false,
           type: "module",
           license: "Apache-2.0",
@@ -470,12 +470,12 @@ describe("fg6 npm release dry-run", () => {
             "./schemas/*": "./schemas/*"
           }
         },
-        pack: [{ name: "archctx-contracts", version: "0.24.0", filename: "archctx-contracts-0.24.0.tgz" }],
+        pack: [{ name: "archctx-contracts", version: "0.25.0", filename: "archctx-contracts-0.25.0.tgz" }],
         publishDryRun: [{
-          id: "archctx-contracts@0.24.0",
+          id: "archctx-contracts@0.25.0",
           name: "archctx-contracts",
-          version: "0.24.0",
-          filename: "archctx-contracts-0.24.0.tgz",
+          version: "0.25.0",
+          filename: "archctx-contracts-0.25.0.tgz",
           integrity: "sha512-contracts-test",
           shasum: "contracts-test",
           size: 100,

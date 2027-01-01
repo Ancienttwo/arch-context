@@ -258,7 +258,7 @@ A failed check propagates its error. Without a baseline, intent verification sti
 
 ## Release State
 
-- **Current Workspace Version**: `0.24.0` (`archctx` CLI package and staged `archctx-contracts` schema/contract package; `@archcontext/contracts` remains `private: true` source authority, staged via `scripts/contracts-release-stage.mjs` per ADR-0034).
+- **Current Workspace Version**: `0.25.0` (`archctx` CLI package and staged `archctx-contracts` schema/contract package; `@archcontext/contracts` remains `private: true` source authority, staged via `scripts/contracts-release-stage.mjs` per ADR-0034).
 - **Code Facts Engine**: `provider: "builtin"`, `extractionVersion: 5`, grammars `@vscode/tree-sitter-wasm@0.3.1` (`tree-sitter-{typescript,tsx,javascript,python,go,rust}.wasm`) with optional platform-scoped native Rust kernel pilot (`native/darwin-arm64/libarchctx_kernel.dylib`, ABI `archctx-kernel-v2`, verified WASM fallback on other platforms per ADR-0059 §4.3), content-addressed `blob_sha256` L1 store (`code-facts.sqlite`) + Git-blob `git_oid_map`.
 - **Retired Surfaces & Legacy Paths**:
   - `@colbymchenry/codegraph` and `packages/local-runtime/codegraph-adapter/` deleted (ADR-0059 S5).
