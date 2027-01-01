@@ -162,8 +162,9 @@ function validateHumanProjectionInput(input: Record<string, unknown>, actions: r
 }
 
 export function validateDocsProjectionInput(value: unknown): asserts value is RuntimeDocsProjectionInput {
-  const input = projectionInputRecord(value, ["action", "profile", "acceptedChange", "id", "taskSessionId", "approved", "expectedWorktreeDigest", "adoptionPlanId", "includeInstructions"]);
-  validateHumanProjectionInput(input, ["plan", "apply", "adopt", "drift", "clean"]);
+  const input = projectionInputRecord(value, ["action", "profile", "acceptedChange", "id", "taskSessionId", "approved", "expectedWorktreeDigest", "adoptionPlanId", "includeInstructions", "expectedRetirementDigest"]);
+  validateHumanProjectionInput(input, ["plan", "apply", "adopt", "drift", "clean", "retire"]);
+  if (input.expectedRetirementDigest !== undefined && (input.action !== "retire" || typeof input.expectedRetirementDigest !== "string" || !/^sha256:[a-f0-9]{64}$/.test(input.expectedRetirementDigest))) throw new Error("retirement digest is invalid");
   if (input.profile !== undefined && input.profile !== "default" && input.profile !== REPO_HARNESS_PROJECTION_PROFILE) throw new Error("projection profile is invalid");
   if (input.includeInstructions !== undefined && typeof input.includeInstructions !== "boolean") throw new Error("projection includeInstructions must be a boolean");
   if (input.acceptedChange !== undefined) validateProjectionAcceptedChange(input.acceptedChange);

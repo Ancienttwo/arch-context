@@ -136,6 +136,8 @@ export interface ArchitectureDocsProjectionManifestV5 {
   minimumRendererVersion?: string;
   minimumProtocolVersion?: string;
   profile: ArchitectureDocsProjectionProfile;
+  /** Static human documents were explicitly retired; the remaining baseline is machine evidence. */
+  humanDocsRetired?: true;
   layoutVersion: typeof ARCHITECTURE_DOCS_LAYOUT_VERSION_V1;
   generatedFrom: ArchitectureDocsProjectionGeneratedFromV2;
   semanticBaseline: {
@@ -187,6 +189,7 @@ export function serializeArchitectureDocsProjectionManifest(manifest: Architectu
     ...(manifest.minimumRendererVersion === undefined ? [] : [`  "minimumRendererVersion": ${JSON.stringify(manifest.minimumRendererVersion)},`]),
     ...(manifest.minimumProtocolVersion === undefined ? [] : [`  "minimumProtocolVersion": ${JSON.stringify(manifest.minimumProtocolVersion)},`]),
     `  "profile": ${JSON.stringify(manifest.profile)},`,
+    ...(manifest.humanDocsRetired ? ['  "humanDocsRetired": true,'] : []),
     `  "layoutVersion": ${JSON.stringify(manifest.layoutVersion)},`,
     `  "generatedFrom": ${JSON.stringify({ codeFactsProvider: manifest.generatedFrom.codeFactsProvider, codeFactsVersion: manifest.generatedFrom.codeFactsVersion })},`,
     "  \"semanticBaseline\": {",

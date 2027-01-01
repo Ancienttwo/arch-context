@@ -55,7 +55,7 @@ Agents can follow the same loop through the skills in [`skills/`](skills/). `arc
 | Model | `init`, `validate`, `model validate\|resolve\|export\|history\|show`, `resolve`, `hash`, `plan`, `apply`, `manifest` |
 | Code facts | `sync`, `index seed`, `deps`, `flows check`, `state-machines check`, `constraints check` |
 | Refactor radar | `scan`, `decide`, `refactor scan\|simulate\|verify`, `recommendations`, `debt`, `impact`, `history` |
-| Explicit docs projection | `sync --check`, `docs drift\|plan\|apply\|anchors`, `projection freshness\|snapshot\|publish\|publish-status\|verify-pr` |
+| Explicit docs projection | `docs retire`, `sync --check`, `docs drift\|plan\|apply\|anchors`, `projection freshness\|snapshot\|publish\|publish-status\|verify-pr` |
 | Practices | `practices list\|show\|validate\|sources\|waive\|waivers\|checkpoint` |
 | Agent hosts | `hooks install\|status\|remove\|doctor`, `hook checkpoint`, `export native` |
 | Runtime | `doctor`, `paths`, `status`, `daemon stop`, `update --check`, `explore start --foreground`, `capabilities` |

@@ -66,6 +66,10 @@ export function assertProjectionWriteCompatibility(root: string, proposed?: Chan
   // A superseded manifest is not a baseline: its floors only decide whether this engine may replace it (#579).
   const currentSchema = current && typeof current === "object" ? (current as Record<string, unknown>).schemaVersion : undefined;
   if (typeof currentSchema === "string" && isSupersededArchitectureDocsProjectionManifestSchemaVersion(currentSchema)) return;
+  if (current && typeof current === "object" && (current as Record<string, unknown>).humanDocsRetired === true
+    && (!candidate || typeof candidate !== "object" || (candidate as Record<string, unknown>).humanDocsRetired !== true)) {
+    throw new FailureError("AC_PRECONDITION_FAILED", "projection-manifest-incompatible");
+  }
   for (const key of ["minimumRendererVersion", "minimumProtocolVersion"] as const) {
     const floor = current && typeof current === "object" ? (current as Record<string, unknown>)[key] : undefined;
     if (floor !== undefined && (!candidate || typeof candidate !== "object" || (candidate as Record<string, unknown>)[key] !== floor)) throw new FailureError("AC_PRECONDITION_FAILED", "projection-manifest-incompatible");

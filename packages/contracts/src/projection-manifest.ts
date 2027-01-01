@@ -40,7 +40,7 @@ export function architectureDocsProjectionManifestIssues(value: unknown): string
   const issues: string[] = [];
   const manifest = record(value);
   if (!manifest) return ["manifest must be an object"];
-  issues.push(...exactKeys(manifest, ["schemaVersion", "rendererVersion", "profile", "layoutVersion", "generatedFrom", "semanticBaseline", "targets"], ["minimumRendererVersion", "minimumProtocolVersion"], "manifest"));
+  issues.push(...exactKeys(manifest, ["schemaVersion", "rendererVersion", "profile", "layoutVersion", "generatedFrom", "semanticBaseline", "targets"], ["minimumRendererVersion", "minimumProtocolVersion", "humanDocsRetired"], "manifest"));
   if (manifest.schemaVersion !== ARCHITECTURE_DOCS_PROJECTION_MANIFEST_SCHEMA_VERSION) issues.push("manifest.schemaVersion is unsupported");
   if (!isNonEmptyString(manifest.rendererVersion)) issues.push("manifest.rendererVersion must be a non-empty string");
   for (const [key, family] of [["minimumRendererVersion", "archcontext.docs-renderer/v"], ["minimumProtocolVersion", "archcontext.projection-request/v"]] as const) {
@@ -56,6 +56,7 @@ export function architectureDocsProjectionManifestIssues(value: unknown): string
     if (!isDigest(baseline.modelDigest)) issues.push("manifest.semanticBaseline.modelDigest must be a SHA-256 digest");
     issues.push(...capabilityEntriesIssues(baseline.capabilities, "manifest.semanticBaseline.capabilities", true));
   }
+  if (manifest.humanDocsRetired !== undefined && manifest.humanDocsRetired !== true) issues.push("manifest.humanDocsRetired must be true if present");
   const targets = record(manifest.targets);
   if (!targets) {
     issues.push("manifest.targets must be an object keyed by targetId");
@@ -69,6 +70,7 @@ export function architectureDocsProjectionManifestIssues(value: unknown): string
     if (!isNonEmptyString(targetId)) issues.push("manifest.targets keys must be non-empty targetIds");
     issues.push(...manifestTargetIssues(row, prefix));
     const target = record(row);
+    if (manifest.humanDocsRetired === true && target?.type !== "agent-context") issues.push(`${prefix} is a retired human projection`);
     const path = target?.path;
     if (typeof path === "string") {
       const current = { agentContext: target!.type === "agent-context", scopeId: record(target!.scope)?.id };

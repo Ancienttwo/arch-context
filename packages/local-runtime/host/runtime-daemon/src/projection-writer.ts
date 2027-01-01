@@ -7,7 +7,7 @@ import { assertLocalEgressAllowed, LocalEgressPolicyError, withLocalEgress } fro
 import { acquireLocalStoreWriterOwnership } from "@archcontext/local-runtime/local-store-sqlite";
 import { runtimeStatePaths } from "@archcontext/local-runtime/runtime-state-paths";
 import { findRepositoryRoot, isGitRevisionArgument, isTrackedWorktreeClean } from "@archcontext/local-runtime/git-adapter";
-import { agentContextTextOutsideRegions, loadNativeModelFromArchContext, projectionOwnedPaths, scanDocumentRegions } from "@archcontext/core/projection-engine";
+import { agentContextTextOutsideRegions, loadAgentContextProjectionFiles, loadNativeModelFromArchContext, projectionOwnedPaths, readRetiredHumanDocsManifest, renderAgentContextProjection, scanDocumentRegions } from "@archcontext/core/projection-engine";
 import {
   ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH,
   PROJECTION_PR_VERIFICATION_SCHEMA_VERSION,
@@ -661,11 +661,27 @@ export function runProjectionVerifyPrCommand(options: {
       ...fields
     } satisfies ProjectionPrVerificationV1 as unknown as Json);
     if (changedPaths.length === 0) return verification({ verdict: "no-changes" });
-    const classified = classifyPullRequestPaths(root, mergeBase, headSha, changedPaths);
+    const manifestBody = readFileAtRevision(root, headSha, ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH);
+    const retired = manifestBody === null ? undefined : readRetiredHumanDocsManifest(manifestBody);
+    const classified = classifyPullRequestPaths(root, mergeBase, headSha, changedPaths, retired?.humanDocsRetired === true);
     if (classified.nonGeneratedPaths.length > 0) {
       return verification({ verdict: "touches-non-generated", nonGeneratedPaths: classified.nonGeneratedPaths, humanEditedPaths: classified.humanEditedPaths });
     }
 
+    // Only still-owned agent-context regions can be generated-only after retirement. Use their
+    // existing dedicated renderer, never the disabled human-document renderer.
+    if (retired?.humanDocsRetired) {
+      const model = loadNativeModelFromArchContext(root);
+      const files = loadAgentContextProjectionFiles(root, model);
+      const existing = new Map(files.map(file => [file.path, file.body]));
+      const rendered = new Map(renderAgentContextProjection({ model, existingFiles: files }).files.map(file => [file.path, file.body]));
+      const differingPaths = changedPaths.filter(path => !rendered.has(path) || rendered.get(path) !== existing.get(path));
+      return verification({
+        verdict: differingPaths.length ? "generated-only-not-render-equivalent" : "generated-only-render-equivalent",
+        generatedOnly: true, renderEquivalent: differingPaths.length === 0, differingPaths,
+        projectionStatus: differingPaths.length ? "drift" : "noop"
+      });
+    }
     const snapshot = (options.snapshot ?? runProjectionSnapshotCommand)(root);
     if (!snapshot.ok) return { ...snapshot, requestId };
     const request: ProjectionRequestV1 = {
@@ -708,16 +724,16 @@ type PullRequestTargetOwnership = { whole: boolean; mixedDocument: boolean; agen
  * target) is generated only when HEAD deletes it: HEAD's render never looks at a file it no longer
  * targets, so a rewrite of such a file would otherwise pass as render-equivalent.
  */
-function classifyPullRequestPaths(root: string, mergeBase: string, headSha: string, changedPaths: readonly string[]): { nonGeneratedPaths: string[]; humanEditedPaths: string[] } {
+function classifyPullRequestPaths(root: string, mergeBase: string, headSha: string, changedPaths: readonly string[], retiredHumanDocs = false): { nonGeneratedPaths: string[]; humanEditedPaths: string[] } {
   const baseTargets = projectionTargetsAtRevision(root, mergeBase);
   const headTargets = projectionTargetsAtRevision(root, headSha);
   const nonGenerated: string[] = [];
   const humanEdited: string[] = [];
   for (const path of changedPaths) {
-    if (path === ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH) continue;
+    if (path === ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH) { if (retiredHumanDocs) nonGenerated.push(path); continue; }
     const atBase = baseTargets.get(path);
     const atHead = headTargets.get(path);
-    if (!atBase && !atHead) { nonGenerated.push(path); continue; }
+    if ((!atBase && !atHead) || (retiredHumanDocs && !atHead?.agentNodeIds.length)) { nonGenerated.push(path); continue; }
     const before = readFileAtRevision(root, mergeBase, path);
     const after = readFileAtRevision(root, headSha, path);
     if (!atHead && after !== null) { nonGenerated.push(path); continue; }

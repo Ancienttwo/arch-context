@@ -28,6 +28,7 @@ import {
 } from "./projection-service";
 import { publicFailureEnvelope, publicOperationFailure } from "./public-operation-failure";
 import type { RuntimeDocsProjectionInput } from "./runtime-types";
+import { retireHumanDocsProjection } from "./projection-retirement";
 
 export interface RuntimeDocsProjectionCommandOptions extends RuntimeDocsProjectionInput {
   indexSynced?: boolean;
@@ -37,6 +38,7 @@ export async function runArchitectureDocsProjectionCommand(input: RuntimeDocsPro
   try {
     const subcommand = input.action ?? "plan";
     const root = findRepositoryRoot(cwd);
+    if (subcommand === "retire") return await retireHumanDocsProjection(root, input, daemon);
     if (subcommand === "adopt") {
       const ignored = architectureModelIgnoredEnvelope("docs.adopt", root);
       if (ignored) return ignored;

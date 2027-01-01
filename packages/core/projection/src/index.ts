@@ -3,6 +3,7 @@ import {
   architectureDocsProjectionManifestSemanticState,
   architectureProjectionOutputsDigest,
   digestJson,
+  FailureError,
   type AcceptedArchitectureChangeReferenceV1,
   type ArchitectureHistory,
   type ArchitectureDigestSetV2,
@@ -62,6 +63,7 @@ import { assembleArchitectureDocumentationProjectionPlan } from "./plan-assembly
 import { mergeGeneratedRegion, wrapGeneratedRegion } from "./regions";
 
 export * from "./document-regions";
+export * from "./retirement";
 export * from "./architecture-history";
 export {
   ancestorChain,
@@ -207,6 +209,7 @@ export function renderArchitectureDocumentationProjection(input: {
     existingByPath.get(ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH),
     input.rebaselineSupersededManifest === true
   );
+  if (previousManifest?.humanDocsRetired) throw new FailureError("AC_PRECONDITION_FAILED", "human-docs-projection-retired");
   const provenance = input.provenance;
   const scaleSignalsByNodeId = new Map((input.sourceScaleSignals ?? []).map((signal) => [signal.nodeId, signal]));
   // One structured value per node: the module document prints it and the manifest records it.

@@ -16,7 +16,8 @@ import {
   REPO_HARNESS_PROJECTION_PROFILE,
   architectureProjectionFreshnessWithoutBaseline,
   loadArchitectureProjectionInstructionsEnabled,
-  readCommittedArchitectureDocsProjectionManifest
+  readCommittedArchitectureDocsProjectionManifest,
+  readRetiredHumanDocsManifest
 } from "@archcontext/core/projection-engine";
 import {
   assertBuiltinRepositoryCodeFactsReady,
@@ -57,6 +58,12 @@ export function runSyncCheckCommand(cwd: string, options: { noInstructions?: boo
         return publicFailureEnvelope("validate", "AC_SCHEMA_INVALID", "constraint-model-invalid", { issueCount: validation.allowedTargetErrors.length });
       }
       return okEnvelope("validate", validation as unknown as Json);
+    }
+    // Retired human projections have no freshness contract. Report that deliberately before
+    // checking a local code-facts store or calling the historical renderer.
+    const manifestPath = resolve(root, ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH);
+    if (existsSync(manifestPath) && readRetiredHumanDocsManifest(readFileSync(manifestPath, "utf8"))?.humanDocsRetired) {
+      return publicFailureEnvelope("sync", "AC_PRECONDITION_FAILED", "human-docs-projection-retired");
     }
     const profile = committedArchitectureDocsProfile(root);
     const includeInstructions = options.noInstructions === true ? false : loadArchitectureProjectionInstructionsEnabled(root);
@@ -161,6 +168,7 @@ function runProjectionFreshnessCommandUnchecked(cwd: string): JsonEnvelope {
     const manifestPath = resolve(root, ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH);
     const body = existsSync(manifestPath) ? readFileSync(manifestPath, "utf8") : undefined;
     const committed = body === undefined ? undefined : readCommittedArchitectureDocsProjectionManifest(body);
+    if (committed?.humanDocsRetired) return publicFailureEnvelope("projection.freshness", "AC_PRECONDITION_FAILED", "human-docs-projection-retired");
     const evaluation = committed === undefined
       ? architectureProjectionFreshnessWithoutBaseline(body)
       : buildArchitectureDocsProjection(undefined, root, committed.profile).plan.freshness;

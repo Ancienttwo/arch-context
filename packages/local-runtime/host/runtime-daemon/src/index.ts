@@ -9,7 +9,7 @@ import {
 import { type ArchitectureLedgerScope } from "@archcontext/core/architecture-ledger";
 import { ChangeSetEngine } from "@archcontext/core/changeset-engine";
 import { compileTaskContext } from "@archcontext/core/context-compiler";
-import { REPO_HARNESS_PROJECTION_PROFILE, ProjectionPreconditionError, agentContextProjectionTargetPaths, architectureDocumentationSourceDigest, loadAgentContextProjectionFiles, loadArchitectureDocumentationInputs, loadArchitectureDocumentationProfile, loadArchitectureProjectionInstructionsEnabled, loadNativeModelFromArchContext, measureCapabilitySourceScaleSignals, projectionOwnedWriteBody, renderAgentContextProjection, renderArchitectureDocumentationProjection } from "@archcontext/core/projection-engine";
+import { REPO_HARNESS_PROJECTION_PROFILE, ProjectionPreconditionError, agentContextProjectionTargetPaths, architectureDocumentationSourceDigest, loadAgentContextProjectionFiles, loadArchitectureDocumentationInputs, loadArchitectureDocumentationProfile, loadArchitectureProjectionInstructionsEnabled, readRetiredHumanDocsManifest, loadNativeModelFromArchContext, measureCapabilitySourceScaleSignals, projectionOwnedWriteBody, renderAgentContextProjection, renderArchitectureDocumentationProjection } from "@archcontext/core/projection-engine";
 import { loadPracticeCatalog, type PracticeCatalogCommandInput } from "@archcontext/core/practice-catalog";
 import { loadPracticeEnforcementPolicy, evaluatePracticeEnforcement, loadPracticeWaiverOwnerRegistry, loadPracticeWaivers, shouldEvaluatePracticeEnforcement } from "@archcontext/core/practice-engine";
 import { completeTaskGate, type CompleteTaskInput, type CompleteTaskProjectionDriftInput, type CompleteTaskProjectionFreshnessInput } from "@archcontext/core/review-engine";
@@ -902,7 +902,11 @@ function blockedProductionInjections(deps: RuntimeDeps): string[] {
 }
 
 function completeTaskProjectionDrift(root: string): { projectionDrift?: CompleteTaskProjectionDriftInput; projectionFreshness?: CompleteTaskProjectionFreshnessInput } {
-  if (!existsSync(resolve(root, "docs/architecture/.projection-manifest.json"))) return {};
+  const manifestPath = resolve(root, "docs/architecture/.projection-manifest.json");
+  if (!existsSync(manifestPath)) return {};
+  // Complete continues to measure the actual model, facts, dependencies, flow debt and practices.
+  // Static-document drift/freshness is no longer applicable once the explicit retirement committed.
+  if (readRetiredHumanDocsManifest(readFileSync(manifestPath, "utf8"))?.humanDocsRetired) return {};
   const profile = loadArchitectureDocumentationProfile(root);
   const includeInstructions = loadArchitectureProjectionInstructionsEnabled(root);
   const loaded = loadArchitectureDocumentationInputs(root, profile, { includeInstructions });
