@@ -35,6 +35,8 @@ try {
   const env = harness.nodeOnlyRuntimeEnv(stateRoot, harness.mkdtempTracked("archctx-local-product-home-"));
   const bunProbe = await runOptional("bun", ["--version"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
   assert(bunProbe.code !== 0, "tarball smoke runtime PATH must not expose bun");
+  const cargoProbe = await runOptional("cargo", ["--version"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
+  assert(cargoProbe.code !== 0, "tarball smoke runtime PATH must not expose cargo");
   const codeGraphProbe = await runOptional("codegraph", ["--version"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
   assert(codeGraphProbe.code !== 0, "tarball smoke runtime PATH must not expose codegraph");
 
@@ -57,7 +59,38 @@ try {
   }
 
   const indexSeed = await runArchctx(archctxBin, ["index", "seed", "--json"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
-  assert(indexSeed.ok === true && indexSeed.data?.schemaVersion === "archcontext.index-seed/v1", "index seed must succeed with installed codegraph dependency");
+  assert(indexSeed.ok === true && indexSeed.data?.schemaVersion === "archcontext.index-seed/v1", "index seed must succeed from installed tarball");
+
+  // Verify engine behavior on the installed npm package with zero Rust/Bun on PATH:
+  // - when a native `<platform>-<arch>` kernel is bundled, assert explicit `native` AND forced `wasm` produce identical index digests;
+  // - when no native kernel is bundled (e.g. Linux/Windows), assert default/WASM fallback succeeds identically.
+  const nativeLibName = process.platform === "darwin"
+    ? "libarchctx_kernel.dylib"
+    : process.platform === "win32"
+      ? "archctx_kernel.dll"
+      : "libarchctx_kernel.so";
+  const installedNativeLib = join(installDir, "node_modules", releasePackageName, "native", `${process.platform}-${process.arch}`, nativeLibName);
+  const bundledNativeKernel = existsSync(installedNativeLib);
+  if (bundledNativeKernel) {
+    const nativeState = harness.mkdtempTracked("archctx-tarball-native-state-");
+    const nativeSeed = await runArchctx(
+      archctxBin,
+      ["index", "seed", "--json"],
+      { cwd: repo, env: { ...env, ARCHCONTEXT_STATE_DIR: nativeState, ARCHCONTEXT_EXTRACTOR_ENGINE: "native" } },
+      PROCESS_TIMEOUT_MS
+    );
+    assert(nativeSeed.ok === true, "installed tarball must execute cleanly with ARCHCONTEXT_EXTRACTOR_ENGINE=native");
+    assert(nativeSeed.data?.indexDigest === indexSeed.data?.indexDigest, "default and explicit native index digests must match");
+  }
+  const wasmState = harness.mkdtempTracked("archctx-tarball-wasm-state-");
+  const wasmSeed = await runArchctx(
+    archctxBin,
+    ["index", "seed", "--json"],
+    { cwd: repo, env: { ...env, ARCHCONTEXT_STATE_DIR: wasmState, ARCHCONTEXT_EXTRACTOR_ENGINE: "wasm" } },
+    PROCESS_TIMEOUT_MS
+  );
+  assert(wasmSeed.ok === true, "installed tarball must execute cleanly with ARCHCONTEXT_EXTRACTOR_ENGINE=wasm");
+  assert(wasmSeed.data?.indexDigest === indexSeed.data?.indexDigest, "native and forced WASM index digests must match byte-for-byte");
 
   const sync = await runArchctx(archctxBin, ["sync", "--changed", "src/index.ts"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
   assert(sync.ok === true && sync.data?.schemaVersion === "archcontext.sync/v2", "sync must return archcontext.sync/v2");
@@ -100,6 +133,8 @@ try {
       descriptorRelativeWrite: true,
       codeFacts: {
         provider: "builtin",
+        engineMode: bundledNativeKernel ? "native-rust-with-wasm-verified" : "wasm-fallback-verified",
+        bundledNativeKernel,
         treeSitterWasm: localRuntimeManifest.dependencies?.["@vscode/tree-sitter-wasm"],
         indexSeedMode: indexSeed.data?.mode,
         indexDigest: indexSeed.data?.indexDigest

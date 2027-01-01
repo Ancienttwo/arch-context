@@ -185,14 +185,21 @@ function nativeLibraryFilename(): string {
   return "libarchctx_kernel.so";
 }
 
+export function nativeKernelPlatformTag(): string {
+  return `${process.platform}-${process.arch}`;
+}
+
 function candidateKernelPaths(): string[] {
   const candidates: string[] = [];
   const explicit = process.env[ARCHCONTEXT_NATIVE_KERNEL_PATH_ENV]?.trim();
   if (explicit) candidates.push(resolve(explicit));
   const libName = nativeLibraryFilename();
+  const platformTag = nativeKernelPlatformTag();
   let dir = dirname(fileURLToPath(import.meta.url));
   for (let depth = 0; depth < 7; depth += 1) {
-    candidates.push(resolve(dir, "native", libName));
+    // Packaged npm layout scopes each native binary to `<platform>-<arch>` so mismatched architectures never dlopen.
+    candidates.push(resolve(dir, "native", platformTag, libName));
+    // Source checkout cargo build layout.
     candidates.push(resolve(dir, "native/archctx-kernel/target/release", libName));
     const parent = dirname(dir);
     if (parent === dir) break;

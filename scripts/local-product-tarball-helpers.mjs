@@ -86,10 +86,11 @@ export function createSmokeHarness(timeoutMs) {
       : process.platform === "win32"
         ? "archctx_kernel.dll"
         : "libarchctx_kernel.so";
+    const nativePlatformTag = `${process.platform}-${process.arch}`;
     const nativeLibSource = join(root, "native/archctx-kernel/target/release", nativeLibName);
     const hasNativeKernel = existsSync(nativeLibSource);
     if (hasNativeKernel) {
-      const nativeDir = join(stageDir, "native");
+      const nativeDir = join(stageDir, "native", nativePlatformTag);
       mkdirSync(nativeDir, { recursive: true });
       cpSync(nativeLibSource, join(nativeDir, nativeLibName));
     }
