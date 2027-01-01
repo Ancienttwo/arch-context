@@ -206,13 +206,6 @@ export interface CapabilityImportGraph {
   importNodeLimitExceeded?: true;
 }
 
-/** One node's declared source footprint, resolved to repo-relative files. */
-export interface CapabilitySourceFootprint {
-  nodeId: string;
-  files: string[];
-  includePatterns: string[];
-  excludePatterns: string[];
-}
 
 /**
  * One 1–2–5 magnitude bucket: the half-open range `[lower, upper)` that contains a measured count.

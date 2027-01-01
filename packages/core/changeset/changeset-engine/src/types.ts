@@ -89,15 +89,6 @@ export interface ApplyOptions {
   }) => Promise<void> | void;
 }
 
-export interface ProjectionRebuilderPort {
-  planGeneratedProjection(root: string, changes?: ReadonlyMap<string, string | null>): {
-    path: string;
-    expectedHash: string;
-    body: string;
-    operation: "render_projection" | "delete_entity";
-  }[];
-}
-
 /**
  * Derives the exact repo paths a `render_agent_context` operation may write, from the model on
  * disk at the moment of the preview or apply. Re-deriving per call (rather than trusting a path set
@@ -112,6 +103,5 @@ export interface AgentContextScopePort {
 
 export interface ChangeSetEngineDeps {
   modelStore: ModelStorePort;
-  projection: ProjectionRebuilderPort;
   agentContextScope?: AgentContextScopePort;
 }

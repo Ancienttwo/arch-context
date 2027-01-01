@@ -1,3 +1,4 @@
+import { resolveDeclaredSourceFootprints } from "@archcontext/core/architecture-domain";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,7 +8,6 @@ import {
   digestCapabilitySourceFootprints,
   globRegExpCompilationCount,
   loadCapabilitySourceFootprintDigests,
-  loadCapabilitySourceFootprints,
   measureCapabilitySourceScaleSignals,
   nativeNodeSource,
   projectionOwnedPaths,
@@ -49,7 +49,7 @@ function scaleFixture(tag: string): { model: NativeModel; sourceFiles: string[] 
 
 /** Every per-build consumer of the footprints, the way one projection build feeds them. */
 function measureBuild(root: string, model: NativeModel, sourceFiles: string[]) {
-  const footprints = loadCapabilitySourceFootprints(root, model, sourceFiles);
+  const footprints = resolveDeclaredSourceFootprints(model, sourceFiles);
   return {
     footprints,
     digests: digestCapabilitySourceFootprints(root, model, footprints),

@@ -1,4 +1,4 @@
-import { capabilityProofRelevantSelectorEvidence, type ArchitectureSelectorEvidenceV1 } from "@archcontext/core/architecture-domain";
+import { capabilityProofRelevantSelectorEvidence, resolveDeclaredSourceFootprints, type ArchitectureSelectorEvidenceV1 } from "@archcontext/core/architecture-domain";
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,7 +8,6 @@ import {
   ARCHITECTURE_DOCS_RENDERER_VERSION,
   architectureDocumentationProjectionProvenance,
   loadArchitectureDocumentationFiles,
-  loadCapabilitySourceFootprints,
   loadCapabilitySourceScaleSignals,
   renderArchitectureDocumentationProjection,
   type ArchitectureDocumentationProjectionPlan,
@@ -679,7 +678,7 @@ describe("entity-summary capability documentation projection", () => {
     }
   });
 
-  test("loadCapabilitySourceFootprints resolves the same files the scale signal counts", () => {
+  test("resolveDeclaredSourceFootprints resolves the same files the scale signal counts", () => {
     const root = mkdtempSync(join(tmpdir(), "archctx-footprint-"));
     try {
       mkdirSync(join(root, "packages/core/projection/src"), { recursive: true });
@@ -688,7 +687,7 @@ describe("entity-summary capability documentation projection", () => {
       writeFileSync(join(root, "packages/core/projection/src/other.ts"), "a\n");
       writeFileSync(join(root, "packages/core/projection/test/index.test.ts"), "a\n");
 
-      expect(loadCapabilitySourceFootprints(root, model, fixtureSourceFiles(root))).toEqual([
+      expect(resolveDeclaredSourceFootprints(model, fixtureSourceFiles(root))).toEqual([
         {
           nodeId: "capability.docs.projection",
           files: [

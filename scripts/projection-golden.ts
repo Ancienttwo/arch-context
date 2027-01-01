@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { type ArchitectureSelectorEvidenceV1 } from "@archcontext/core/architecture-domain";
+import { resolveDeclaredSourceFootprints, type ArchitectureSelectorEvidenceV1 } from "@archcontext/core/architecture-domain";
 /**
  * Behavior-pin harness for @archcontext/core/projection-engine.
  *
@@ -43,7 +43,6 @@ import {
   humanOwnedMarkdownLines,
   loadArchitectureDocumentationInputs,
   loadArchitectureDocumentationProfile,
-  loadCapabilitySourceFootprints,
   loadCapabilitySourceScaleSignals,
   loadNativeModelFromArchContext,
   modelSelectorIds,
@@ -198,7 +197,7 @@ function runCapture(inputRef: string, outPath: string): void {
     const profile = loadArchitectureDocumentationProfile(archiveRoot);
     const inputs = loadArchitectureDocumentationInputs(archiveRoot, profile, { model });
     const scale = loadCapabilitySourceScaleSignals(archiveRoot, model, sourceFiles);
-    const footprints = loadCapabilitySourceFootprints(archiveRoot, model, sourceFiles);
+    const footprints = resolveDeclaredSourceFootprints(model, sourceFiles);
     const sourceDigest = architectureDocumentationSourceTreeDigest(archiveRoot, model, sourceFiles);
     const provenance = architectureDocumentationProjectionProvenance({
       sourceTreeDigest: sourceDigest,

@@ -16,7 +16,7 @@ async function fixture() {
   mkdirSync(join(root, "docs/adr"), { recursive: true });
   const before = `---\nschemaVersion: archcontext.adr/v1\nid: adr.0099.reference-test\ntitle: References\nstatus: accepted\nappliesTo: # keep this comment\n  - '${oldId}' # keep inline\n---\n\n# Human prose\nDo not replace ${oldId} here.  \n\n`;
   writeFileSync(join(root, adrPath), before);
-  const engine = new ChangeSetEngine({ modelStore: new YamlModelStore(), projection: { planGeneratedProjection: () => [] } });
+  const engine = new ChangeSetEngine({ modelStore: new YamlModelStore() });
   const operation = { op: "update_adr_references", path: adrPath, expectedHash: digestJson({ body: before }), references: [{ from: oldId, to: newId }] } as unknown as ChangeOperation;
   const nodePath = `.archcontext/model/nodes/${oldId}.yaml`;
   const node = readFileSync(join(root, nodePath), "utf8");

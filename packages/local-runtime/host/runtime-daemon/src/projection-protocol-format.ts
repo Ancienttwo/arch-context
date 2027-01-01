@@ -21,7 +21,7 @@ import {
 } from "@archcontext/contracts";
 import {
   architectureProjectionFilePreviews,
-  architectureProjectionFootprintOwners,
+  documentationFootprintTargetScopes,
   type ProjectionOwnedFile
 } from "@archcontext/core/projection-engine";
 import { projectionProtocolGeneratedFrom } from "./projection-inputs";
@@ -167,7 +167,7 @@ function projectionTargetChanges(
     rejected: projection.plan.rejected,
     orphans: projection.plan.orphans,
     blockedTargets: projection.plan.isolation?.blockedTargets ?? [],
-    footprintOwners: architectureProjectionFootprintOwners(projection.loaded.model, projection.plan.profile)
+    footprintOwners: documentationFootprintTargetScopes(projection.loaded.model, projection.plan.profile)
   });
 }
 

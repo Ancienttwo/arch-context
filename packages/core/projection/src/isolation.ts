@@ -64,7 +64,7 @@ export function architectureProjectionPlanReceiptDigest(input: {
  * accepted change. Isolation applies only when every one of them kept its semantic fingerprint,
  * so they are blocked by their proof alone and every other capability classifies as `none`. A
  * target is blocked when its node, or a node whose footprint it documents
- * (`architectureProjectionFootprintOwners`), is a member of a blocked capability; a
+ * (`documentationFootprintTargetScopes`), is a member of a blocked capability; a
  * target that depends on a blocked and on a clean capability is blocked.
  *
  * The blocked targets are carried forward: their documents are not written, and the manifest

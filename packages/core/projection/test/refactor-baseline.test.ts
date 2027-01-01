@@ -1,8 +1,9 @@
+import { resolveDeclaredSourceFootprints } from "@archcontext/core/architecture-domain";
 /**
  * RF0 characterization freeze for the capability source footprint and the 1–2–5 scale bucket.
  *
  * RF1 replaces the footprint source (working-tree scan → Git-tracked set) and RF2 adds scale
- * classification. Both ride on `loadCapabilitySourceFootprints` / `loadCapabilitySourceScaleSignals`
+ * classification. Both ride on `resolveDeclaredSourceFootprints` / `loadCapabilitySourceScaleSignals`
  * and on the private `scaleMagnitudeBucketLabel`, which is frozen here through the only surface
  * that reaches it — the rendered `- 規模量級:` line of `renderArchitectureDocumentationProjection`.
  * No `export` was added to make the bucket testable.
@@ -20,7 +21,6 @@ import {
   ARCHITECTURE_DOCS_LAYOUT_VERSION,
   ARCHITECTURE_DOCS_RENDERER_VERSION,
   architectureDocumentationProjectionProvenance,
-  loadCapabilitySourceFootprints,
   loadCapabilitySourceScaleSignals,
   renderArchitectureDocumentationProjection,
   type NativeModel
@@ -64,7 +64,7 @@ describe("RF0 baseline: declared source footprints and scale signals", () => {
       try {
         expectFrozen(
           {
-            footprints: loadCapabilitySourceFootprints(root, fixture.input.model, fixtureSourceFiles(root)),
+            footprints: resolveDeclaredSourceFootprints(fixture.input.model, fixtureSourceFiles(root)),
             scaleSignals: loadCapabilitySourceScaleSignals(root, fixture.input.model, fixtureSourceFiles(root))
           } as unknown as Json,
           fixture

@@ -2,6 +2,7 @@ export * from "./source-globs";
 export * from "./native-model";
 export * from "./ownership";
 export * from "./semantic-proof";
+export * from "./source-footprints";
 
 export {
   ADR_FILE_PATH,

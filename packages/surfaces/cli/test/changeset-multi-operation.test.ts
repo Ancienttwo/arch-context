@@ -68,16 +68,25 @@ test("archctx plan --operations-file applies a coordinated change that neither s
       expect(existsSync(join(root, nodePath("module.example.b")))).toBe(false);
       expect(existsSync(join(root, nodePath("module.example.b2")))).toBe(true);
 
-      // A projection-only draft retains this invalid file. A mixed draft rebuilds it away.
+      // An invalid explicit target is refused in both pure and mixed drafts; no implicit sweep hides it.
       const extra = { path: ".archcontext/generated/extra.md", expectedHash: "missing", body: "No schema version\n" };
       const render = { op: "render_projection", expectedHash: "missing", projectionFiles: [extra] };
       const explicit = await planWith("changeset.explicit", [render]);
       expect((explicit.data as any).preview.allowed).toBe(false);
       const mixed = await planWith("changeset.mixed", [render, { ...retarget, expectedHash: await hashOf(constraintPath) }]);
-      expect((mixed.data as any).preview.allowed).toBe(true);
-      const result = await cli("apply", ["--id", "changeset.mixed", "--approved", "--expected-worktree-digest", (mixed.data as any).draft.base.worktreeDigest]);
-      expect(result.ok, JSON.stringify(result)).toBe(true);
+      expect((mixed.data as any).preview.allowed).toBe(false);
+      const refused = await cli("apply", ["--id", "changeset.mixed", "--approved", "--expected-worktree-digest", (mixed.data as any).draft.base.worktreeDigest]).catch(error => ({ ok: false, error }));
+      expect(refused.ok).toBe(false);
       expect(existsSync(join(root, extra.path))).toBe(false);
+
+      // A genuine explicit target remains part of the same approved transaction.
+      const document = { path: "docs/architecture/index.md", expectedHash: "missing", body: "# Architecture\n" };
+      const valid = await planWith("changeset.mixed-valid", [{ ...render, projectionFiles: [document] }, { ...retarget, expectedHash: await hashOf(constraintPath) }]);
+      expect((valid.data as any).preview.allowed).toBe(true);
+      const result = await cli("apply", ["--id", "changeset.mixed-valid", "--approved", "--expected-worktree-digest", (valid.data as any).draft.base.worktreeDigest]);
+      expect(result.ok, JSON.stringify(result)).toBe(true);
+      expect(readFileSync(join(root, document.path), "utf8")).toBe(document.body);
+      expect(existsSync(join(root, ".archcontext/generated/ARCHITECTURE.md"))).toBe(false);
     } finally {
       await daemon.stop();
     }

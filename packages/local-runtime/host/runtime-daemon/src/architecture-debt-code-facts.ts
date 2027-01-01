@@ -1,6 +1,4 @@
-import { checkArchitectureFlowSelectors } from "@archcontext/core/architecture-domain";
-import { computeWorktreeDigest } from "@archcontext/core/architecture-domain";
-import { loadCapabilitySourceFootprints, type NativeModel } from "@archcontext/core/projection-engine";
+import { checkArchitectureFlowSelectors, computeWorktreeDigest, resolveDeclaredSourceFootprints, type NativeModel } from "@archcontext/core/architecture-domain";
 import type { ArchitectureDebtEvidence } from "@archcontext/core/review-engine";
 import {
   inspectBuiltinRepositoryCodeFacts,
@@ -36,7 +34,7 @@ export function readArchitectureDebtCodeFacts(
   if (before.state !== "ready") return unavailable(inspectionReasons(before));
   let inputs: ReturnType<typeof loadBuiltinCapabilityProjectionInputs>;
   try {
-    const footprints = loadCapabilitySourceFootprints(root, model, sourceFiles);
+    const footprints = resolveDeclaredSourceFootprints(model, sourceFiles);
     inputs = loadBuiltinCapabilityProjectionInputs(root, model, {
       sourceFiles,
       footprints,

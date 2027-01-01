@@ -23,12 +23,12 @@ import {
 import {
   parseJsonOrStableYaml,
   repoScopedArchitectureId,
-  type CrossRepoRelation
+  type CrossRepoRelation,
+  type DeclaredSourceFootprint
 } from "@archcontext/core/architecture-domain";
 import type {
   ArchitectureDocumentationProjectionRuntimeSnapshot,
-  CapabilityImportGraph,
-  CapabilitySourceFootprint
+  CapabilityImportGraph
 } from "@archcontext/core/projection-engine";
 
 /** Default cap on the import-statement observations `builtinRepositoryImportPairs` keeps (#585). */
@@ -286,7 +286,7 @@ export interface PreparedArchitectureDocumentationProjectionSnapshot extends Pre
   provenance: ArchitectureDocumentationProjectionProvenanceV4;
   runtimeSnapshot: ArchitectureDocumentationProjectionRuntimeSnapshot;
   sourceFiles: string[];
-  footprints: CapabilitySourceFootprint[];
+  footprints: DeclaredSourceFootprint[];
 }
 
 export class ProjectionCodeFactsUnavailableError extends Error {
