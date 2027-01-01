@@ -18,7 +18,7 @@ import {
 import type { NativeModel } from "@archcontext/core/architecture-domain";
 import type { ArchitectureDocumentationLayout } from "./layout";
 import { produceArchitectureRefreshSignals, type ArchitectureMajorChangeClassificationV1 } from "./major-change";
-import { capabilityProofRelevantSelectorEvidence, type ArchitectureSelectorEvidenceV1 } from "./semantic-diagrams";
+import { capabilityProofRelevantSelectorEvidence, type ArchitectureSelectorEvidenceV1 } from "@archcontext/core/architecture-domain";
 import {
   type ARCHITECTURE_DOCS_RENDERER_VERSION,
   type ArchitectureDocumentationExistingFile,

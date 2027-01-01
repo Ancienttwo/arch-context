@@ -1,5 +1,4 @@
-import { computeWorktreeDigest, resolveDeclaredSourceFootprints, type NativeModel } from "@archcontext/core/architecture-domain";
-import { checkArchitectureFlowSelectors } from "@archcontext/core/projection-engine";
+import { checkArchitectureFlowSelectors, computeWorktreeDigest, resolveDeclaredSourceFootprints, type NativeModel } from "@archcontext/core/architecture-domain";
 import type { ArchitectureDebtEvidence } from "@archcontext/core/review-engine";
 import {
   inspectBuiltinRepositoryCodeFacts,

@@ -8,7 +8,8 @@ import { matchesGlob, nativeNodeSource, type NativeModel } from "@archcontext/co
 import { ENTITY_SUMMARY_TEXT } from "./entity-summary-text";
 import { renderProjectionEntrypoints } from "./docs-sections";
 import { resolveArchitectureDocumentationLayout, type ArchitectureProjectionProfile } from "./layout";
-import { compileSemanticP1, renderSemanticFlowchartSource, semanticP1Scope } from "./semantic-diagrams";
+import { compileSemanticP1, renderSemanticFlowchartSource } from "./semantic-diagrams";
+import { semanticP1Scope } from "@archcontext/core/architecture-domain";
 
 // A slice compares model revisions without reading either document or its language setting.
 const sliceText = ENTITY_SUMMARY_TEXT.legacy;

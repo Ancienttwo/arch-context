@@ -1,3 +1,4 @@
+import { type ArchitectureSelectorEvidenceV1 } from "@archcontext/core/architecture-domain";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -27,7 +28,6 @@ import {
 } from "@archcontext/core/architecture-domain";
 import type {
   ArchitectureDocumentationProjectionRuntimeSnapshot,
-  ArchitectureSelectorEvidenceV1,
   CapabilityImportGraph
 } from "@archcontext/core/projection-engine";
 

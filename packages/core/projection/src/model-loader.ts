@@ -8,8 +8,8 @@ import {
   type ArchitectureFlowV1,
   type Json
 } from "@archcontext/contracts";
-import { parseJsonOrStableYaml, type NativeModel, type NativeNode, type NativeRelation } from "@archcontext/core/architecture-domain";
-import { assertOrderedLayers, nativeNodeLayer } from "./exports-dsl";
+import { parseJsonOrStableYaml, assertOrderedLayers, type NativeModel, type NativeNode, type NativeRelation } from "@archcontext/core/architecture-domain";
+import { nativeNodeLayer } from "./exports-dsl";
 
 export function loadNativeModelFromArchContext(root: string): NativeModel {
   const manifestPath = resolve(root, ".archcontext/manifest.yaml");

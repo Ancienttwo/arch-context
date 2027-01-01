@@ -1,4 +1,4 @@
-import { resolveDeclaredSourceFootprints, nativeNodeSource, type DeclaredSourceFootprint, type NativeModel } from "@archcontext/core/architecture-domain";
+import { resolveDeclaredSourceFootprints, nativeNodeSource, type ArchitectureSelectorEvidenceV1, type DeclaredSourceFootprint, type NativeModel } from "@archcontext/core/architecture-domain";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import {
@@ -11,7 +11,6 @@ import {
   type ExtractedDeclarationFactV1
 } from "@archcontext/contracts";
 import {
-  type ArchitectureSelectorEvidenceV1,
   type CapabilityImportEdge,
   type CapabilityImportGraph
 } from "@archcontext/core/projection-engine";
