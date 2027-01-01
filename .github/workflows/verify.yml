@@ -87,6 +87,107 @@ jobs:
           node -e "if (process.platform !== 'linux' || process.arch !== 'arm64') process.exit(1)"
           bun test packages/local-runtime/storage/descriptor-write/test/descriptor-write.test.ts
 
+  verify-native-pilot-build:
+    if: contains(fromJSON(needs.verify-plan.outputs.families), 'native-pilot')
+    needs: verify-plan
+    name: "Native pilot: macos-15 / Node 24.x (build + native/WASM tarball parity)"
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24.x
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build official darwin-arm64 pilot tarball and verify preflight
+        run: |
+          mkdir -p "${RUNNER_TEMP}/native-pilot"
+          bun scripts/fg6-npm-release-dry-run.ts run \
+            --out "${RUNNER_TEMP}/native-pilot/fg6-npm-release-dry-run.json" \
+            --artifact-dir "${RUNNER_TEMP}/native-pilot/artifacts" \
+            --json > "${RUNNER_TEMP}/native-pilot/dry-run-stdout.json"
+          bun scripts/fg6-npm-release-dry-run.ts inspect \
+            --evidence "${RUNNER_TEMP}/native-pilot/fg6-npm-release-dry-run.json" \
+            --json
+          TARBALL="$(ls "${RUNNER_TEMP}/native-pilot/artifacts"/archctx-[0-9]*.tgz | head -n 1)"
+          node --input-type=module -e '
+            const { verifyTarballNativeKernelArtifact } = await import("./scripts/native-kernel-stage.mjs");
+            const r = verifyTarballNativeKernelArtifact(process.argv[1]);
+            console.log(JSON.stringify(r, null, 2));
+            if (!r.ok) process.exit(1);
+          ' "$TARBALL"
+
+      - name: Verify installed pilot tarball on macOS arm64 (native + forced WASM + 5 SQLite tables + L2)
+        run: |
+          TARBALL="$(ls "${RUNNER_TEMP}/native-pilot/artifacts"/archctx-[0-9]*.tgz | head -n 1)"
+          node scripts/local-product-tarball-smoke.mjs \
+            --tarball "$TARBALL" \
+            --write-parity-snapshot "${RUNNER_TEMP}/native-pilot/darwin-arm64-parity.json" \
+            --out "${RUNNER_TEMP}/native-pilot/macos-arm64-smoke.json"
+
+      - name: Upload immutable pilot tarball and darwin-arm64 parity snapshot
+        uses: actions/upload-artifact@v6
+        with:
+          name: archctx-native-pilot-artifact-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/native-pilot/artifacts/archctx-[0-9]*.tgz
+            ${{ runner.temp }}/native-pilot/darwin-arm64-parity.json
+            ${{ runner.temp }}/native-pilot/fg6-npm-release-dry-run.json
+            ${{ runner.temp }}/native-pilot/macos-arm64-smoke.json
+          if-no-files-found: error
+
+  verify-native-pilot-fallback:
+    if: contains(fromJSON(needs.verify-plan.outputs.families), 'native-pilot')
+    needs: [verify-plan, verify-native-pilot-build]
+    name: "Native pilot fallback: ${{ matrix.os }} / Node 24.x (same A tarball WASM parity)"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Keep temporary files on the Windows runner work disk
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24.x
+
+      - name: Download immutable darwin-arm64 pilot tarball and parity snapshot
+        uses: actions/download-artifact@v6
+        with:
+          name: archctx-native-pilot-artifact-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-pilot-download
+
+      - name: Verify installed A tarball WASM fallback and byte-for-byte parity vs darwin-arm64
+        shell: bash
+        run: |
+          TARBALL="$(ls "${RUNNER_TEMP}/native-pilot-download/artifacts"/archctx-[0-9]*.tgz | head -n 1)"
+          node scripts/local-product-tarball-smoke.mjs \
+            --tarball "$TARBALL" \
+            --expect-parity-snapshot "${RUNNER_TEMP}/native-pilot-download/darwin-arm64-parity.json" \
+            --out "${RUNNER_TEMP}/native-pilot-download/fallback-smoke-${{ matrix.os }}.json"
+
   verify:
     # Full verify runs once per OS at Node 22.22.x; Node 24.x, 25.x, and 26.x
     # run only Node-runtime checks because Bun 1.5.0 executes the test suite.
@@ -448,7 +549,7 @@ jobs:
     # The only required check. always(): it must report when a job fails, is skipped or is cancelled,
     # because GitHub counts a skipped required check as passed.
     if: ${{ always() }}
-    needs: [verify-plan, verify-linux-pre, verify-linux-shards, verify-linux-post, governance-verify, verify-platform, verify, linux-arm64-descriptor-write, verify-split-pre, verify-split-tests, verify-split-post]
+    needs: [verify-plan, verify-linux-pre, verify-linux-shards, verify-linux-post, governance-verify, verify-platform, verify, linux-arm64-descriptor-write, verify-native-pilot-build, verify-native-pilot-fallback, verify-split-pre, verify-split-tests, verify-split-post]
     name: Verify gate
     runs-on: ubuntu-latest
     timeout-minutes: 5

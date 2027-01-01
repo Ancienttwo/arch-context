@@ -17,10 +17,13 @@ import {
   countSourceLines,
   extractBlobFactsForLanguageSync,
   isCodeFactsGrammarLoaded,
+  isNativeKernelAvailable,
   languageForPath,
   measureSourceBlob,
+  nativeIndexBlobsToSqlite,
   oversizeSourceStamp,
-  preloadCodeFactsGrammars
+  preloadCodeFactsGrammars,
+  type NativeIndexBlobItem
 } from "../../code-facts-extractor/src/index";
 import {
   CodeFactsBlobStore,
@@ -693,31 +696,86 @@ function indexWorktree(
       ? streamGitBlobsChunked(resolvedRoot, needGitBackfill)
       : new Map<string, StreamedGitBlobMeasurement>();
 
-    const extractedBatch: ExtractedBlobFactsV1[] = [];
-    for (const key of missingKeys) {
-      const pending = built.pendingBlobs.get(`${key.blobSha256}|${key.language}`);
-      if (!pending) continue;
-      if (pending.oversize) {
-        extractedBatch.push({
-          blobSha256: pending.blobSha256,
-          language: pending.language,
-          extractorVersion: EXTRACTION_VERSION,
-          byteLength: pending.byteLength,
-          lineCount: 0,
-          oversize: true,
-          parseErrors: 0,
-          declarations: [],
-          imports: [],
-          occurrences: []
-        });
-        continue;
+    let upsertRes: { inserted: number; touched: number } = { inserted: 0, touched: 0 };
+    if (missingKeys.length > 0 && isNativeKernelAvailable() && databasePath !== ":memory:") {
+      // Suspend node:sqlite while rusqlite writes so two libsqlite3 copies never open the same WAL file concurrently.
+      store.withSuspendedConnection(() => {
+        const NATIVE_INDEX_CHUNK_SIZE = 64;
+        let chunkItems: NativeIndexBlobItem[] = [];
+        const flushChunk = () => {
+          if (chunkItems.length === 0) return;
+          const r = nativeIndexBlobsToSqlite({ databasePath, nowMs, items: chunkItems });
+          if (r) {
+            upsertRes.inserted += r.inserted;
+            upsertRes.touched += r.touched;
+          }
+          chunkItems = [];
+        };
+        for (const key of missingKeys) {
+          const pending = built.pendingBlobs.get(`${key.blobSha256}|${key.language}`);
+          if (!pending) {
+            throw new Error(`Missing pending code-facts metadata for ${key.blobSha256} (${key.language}).`);
+          }
+          if (pending.oversize) {
+            chunkItems.push({
+              language: pending.language,
+              blobSha256: pending.blobSha256,
+              byteLength: pending.byteLength,
+              oversize: true
+            });
+          } else {
+            const bytes = pending.bytes ?? (pending.gitOid ? backfilled.get(pending.gitOid)?.bytes ?? null : null);
+            if (!bytes) {
+              throw new Error(`Missing source bytes for pending code-facts blob ${pending.blobSha256} (${pending.language}).`);
+            }
+            chunkItems.push({
+              language: pending.language,
+              blobSha256: pending.blobSha256,
+              byteLength: pending.byteLength,
+              oversize: false,
+              bytesBase64: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64")
+            });
+            pending.bytes = null;
+          }
+          if (chunkItems.length >= NATIVE_INDEX_CHUNK_SIZE) flushChunk();
+        }
+        flushChunk();
+      });
+    } else {
+      const extractedBatch: ExtractedBlobFactsV1[] = [];
+      for (const key of missingKeys) {
+        const pending = built.pendingBlobs.get(`${key.blobSha256}|${key.language}`);
+        if (!pending) {
+          throw new Error(`Missing pending code-facts metadata for ${key.blobSha256} (${key.language}).`);
+        }
+        if (pending.oversize) {
+          extractedBatch.push({
+            blobSha256: pending.blobSha256,
+            language: pending.language,
+            extractorVersion: EXTRACTION_VERSION,
+            byteLength: pending.byteLength,
+            lineCount: 0,
+            oversize: true,
+            parseErrors: 0,
+            declarations: [],
+            imports: [],
+            occurrences: []
+          });
+          continue;
+        }
+        const bytes = pending.bytes ?? (pending.gitOid ? backfilled.get(pending.gitOid)?.bytes ?? null : null);
+        if (!bytes) {
+          throw new Error(`Missing source bytes for pending code-facts blob ${pending.blobSha256} (${pending.language}).`);
+        }
+        extractedBatch.push(extractBlobFactsForLanguageSync(pending.language, bytes));
       }
-      const bytes = pending.bytes ?? (pending.gitOid ? backfilled.get(pending.gitOid)?.bytes ?? null : null);
-      if (!bytes) continue;
-      extractedBatch.push(extractBlobFactsForLanguageSync(pending.language, bytes));
+      upsertRes = store.upsertBlobFactsBatch(extractedBatch, nowMs);
     }
-
-    const upsertRes = store.upsertBlobFactsBatch(extractedBatch, nowMs);
+    const stillMissing = store.missingBlobKeys(allKeys);
+    if (stillMissing.length > 0) {
+      const sample = stillMissing.slice(0, 3).map((k) => `${k.blobSha256}:${k.language}`).join(", ");
+      throw new Error(`Code-facts index incomplete after sync: ${stillMissing.length} missing blob(s) (${sample}).`);
+    }
     const presentKeys = allKeys.filter((k) => !missingSet.has(`${k.blobSha256}|${k.language}`));
     const touchedExisting = store.touchBlobs(presentKeys, nowMs);
     store.writeEngineMeta("built_with_version", ARCHCONTEXT_CODE_FACTS_VERSION);

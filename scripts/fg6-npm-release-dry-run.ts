@@ -25,6 +25,9 @@ import {
   publicContractsReleaseManifestIssues,
   readSingleNpmPackEntry
 } from "./contracts-release-stage.mjs";
+import {
+  stageNativeKernelArtifact
+} from "./native-kernel-stage.mjs";
 
 const DEFAULT_OUTPUT = "docs/verification/fg6-npm-release-dry-run.json";
 const DEFAULT_ARTIFACT_DIR = "_ops/npm/fg6-release-dry-run";
@@ -72,6 +75,7 @@ export function buildNpmReleaseDryRunConfig(env: NodeJS.ProcessEnv = process.env
     outputPath: readFlag(args, "--out") ?? env.ARCHCONTEXT_FG6_NPM_RELEASE_DRY_RUN_OUTPUT ?? DEFAULT_OUTPUT,
     artifactDir: readFlag(args, "--artifact-dir") ?? env.ARCHCONTEXT_FG6_NPM_RELEASE_ARTIFACT_DIR ?? DEFAULT_ARTIFACT_DIR,
     keepTemp: args.includes("--keep-temp"),
+    skipNativeKernel: args.includes("--skip-native-kernel") || env.ARCHCONTEXT_RELEASE_SKIP_NATIVE_KERNEL === "1",
     json: args.includes("--json"),
     generatedAt: () => new Date().toISOString()
   };
@@ -86,7 +90,13 @@ export async function runNpmReleaseDryRun(config: ReturnType<typeof buildNpmRele
   const stageDir = mkdtempSync(join(tmpdir(), "archctx-npm-release-stage-"));
   const contractsStage = preparePublicContractsReleaseStage({ root: config.root, sourceManifest: contractsManifest });
   try {
-    const packageJson = buildReleaseManifest(rootManifest, runtimeManifest);
+    const nativeKernel = stageNativeKernelArtifact(config.root, stageDir, {
+      skip: config.skipNativeKernel,
+      requireOnPilotHost: !config.skipNativeKernel
+    });
+    const packageJson = buildReleaseManifest(rootManifest, runtimeManifest, {
+      includeNative: nativeKernel.staged
+    });
     buildReleaseStage(config.root, stageDir, packageJson);
     const pack = runJsonCommand("npm", ["pack", "--json", "--pack-destination", artifactDir], stageDir);
     const publishDryRun = runJsonCommand("npm", ["pack", "--dry-run", "--json"], stageDir);
@@ -106,6 +116,18 @@ export async function runNpmReleaseDryRun(config: ReturnType<typeof buildNpmRele
       pack,
       publishDryRun,
       contracts,
+      nativeKernel: {
+        staged: nativeKernel.staged,
+        skipped: nativeKernel.skipped,
+        platformTag: nativeKernel.platformTag,
+        rustTarget: nativeKernel.rustTarget,
+        packagePath: nativeKernel.packagePath,
+        abiVersion: nativeKernel.abiVersion,
+        sha256: nativeKernel.sha256,
+        byteLength: nativeKernel.byteLength,
+        sourceCommitSha: nativeKernel.sourceCommitSha,
+        nativeTreeClean: nativeKernel.nativeTreeClean
+      },
       generatedAt: config.generatedAt()
     });
     await writeJson(config.root, config.outputPath, recording);
@@ -193,6 +215,18 @@ export function buildNpmReleaseDryRunReadback(input: {
   pack: unknown;
   publishDryRun: unknown;
   contracts?: ReturnType<typeof buildPublicContractsReleaseDryRunReadback>;
+  nativeKernel?: {
+    staged: boolean;
+    skipped?: boolean;
+    platformTag: string;
+    rustTarget?: string | null;
+    packagePath: string;
+    abiVersion?: string | null;
+    sha256?: string | null;
+    byteLength?: number;
+    sourceCommitSha?: string | null;
+    nativeTreeClean?: boolean | null;
+  };
   generatedAt: string;
 }) {
   const packEntry = firstNpmPackEntry(input.pack);
@@ -203,7 +237,7 @@ export function buildNpmReleaseDryRunReadback(input: {
   const tarballName = String(packEntry.filename ?? publish.filename ?? "");
   const releaseAssets = inspectReleaseAssetStage(input.stageDir, packageFiles);
   const contracts = input.contracts ?? missingPublicContractsReleaseDryRunReadback();
-  const assertions = {
+  const assertions: Record<string, boolean> = {
     packageNameResolved: input.packageJson.name === RELEASE_PACKAGE_NAME,
     packageVersionMatchesRoot: input.packageJson.version === input.rootManifest.version,
     packagePublishable: input.packageJson.private === false,
@@ -239,7 +273,19 @@ export function buildNpmReleaseDryRunReadback(input: {
       && !packageFiles.includes("bin/codegraph.mjs")
       && packageFiles.includes("README.md")
       && packageFiles.includes("package.json")
-      && !packageFiles.some((path) => path.includes("src/") || path.includes("packages/") || path.includes(".git") || path.includes("_ops"))
+      && !packageFiles.some((path) => path.includes("src/") || path.includes("packages/") || path.includes(".git") || path.includes("_ops")),
+    ...(input.nativeKernel?.staged
+      ? {
+          nativeKernelArtifactPackaged: packageFiles.includes(input.nativeKernel.packagePath),
+          nativeKernelOnlyPilotTargetPackaged: packageFiles
+            .filter((path) => path.startsWith("native/"))
+            .every((path) => path === input.nativeKernel!.packagePath)
+        }
+      : input.nativeKernel?.skipped
+        ? {
+            nativeKernelAbsentWhenSkipped: !packageFiles.some((path) => path.startsWith("native/"))
+          }
+        : {})
   };
   const failures = Object.entries(assertions)
     .filter(([, ok]) => ok !== true)
@@ -279,6 +325,23 @@ export function buildNpmReleaseDryRunReadback(input: {
       files: packageFiles
     },
     contracts,
+    ...(input.nativeKernel
+      ? {
+          nativeKernel: {
+            staged: input.nativeKernel.staged,
+            skipped: input.nativeKernel.skipped === true,
+            platformTag: input.nativeKernel.platformTag,
+            rustTarget: input.nativeKernel.rustTarget ?? null,
+            packagePath: input.nativeKernel.packagePath,
+            abiVersion: input.nativeKernel.abiVersion ?? null,
+            sha256: input.nativeKernel.sha256 ?? null,
+            byteLength: input.nativeKernel.byteLength ?? 0,
+            sourceCommitSha: input.nativeKernel.sourceCommitSha ?? null,
+            nativeTreeClean: input.nativeKernel.nativeTreeClean ?? null,
+            packaged: packageFiles.includes(input.nativeKernel.packagePath)
+          }
+        }
+      : {}),
     releaseAssets,
     rollout: {
       postPublishInstallCommand: `npm install -g ${RELEASE_PACKAGE_NAME}@${input.rootManifest.version}`,
@@ -389,7 +452,11 @@ export function inspectNpmReleaseDryRun(recording: unknown): { ok: boolean; fail
   return { ok: failures.length === 0, failures };
 }
 
-export function buildReleaseManifest(rootManifest: Record<string, unknown>, runtimeManifest: Record<string, unknown> = {}) {
+export function buildReleaseManifest(
+  rootManifest: Record<string, unknown>,
+  runtimeManifest: Record<string, unknown> = {},
+  options: { includeNative?: boolean } = {}
+) {
   return {
     name: RELEASE_PACKAGE_NAME,
     version: String(rootManifest.version ?? ""),
@@ -399,13 +466,22 @@ export function buildReleaseManifest(rootManifest: Record<string, unknown>, runt
     bin: {
       archctx: "./bin/archctx.mjs"
     },
-    files: [
-      "bin",
-      "assets",
-      "schemas",
-      "NOTICE.md",
-      "README.md"
-    ],
+    files: options.includeNative
+      ? [
+          "bin",
+          "native",
+          "assets",
+          "schemas",
+          "NOTICE.md",
+          "README.md"
+        ]
+      : [
+          "bin",
+          "assets",
+          "schemas",
+          "NOTICE.md",
+          "README.md"
+        ],
     homepage: HOME_URL,
     license: "Apache-2.0",
     publishConfig: {

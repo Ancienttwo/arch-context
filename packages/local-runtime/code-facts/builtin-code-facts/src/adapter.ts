@@ -194,7 +194,7 @@ export class BuiltinCodeFactsAdapter implements CodeFactsPort {
       return existing.snapshot;
     }
 
-    await preloadCodeFactsGrammars();
+    // Missing blobs are already 0 here, so read-only queries never need eager WASM grammar preload.
     const snapshot = this.buildSnapshot(resolvedRoot, manifest.treeFactsDigest);
     this.#verified.set(resolvedRoot, {
       root: resolvedRoot,

@@ -15,7 +15,11 @@ import {
 } from "@archcontext/contracts";
 import { manifestDecisionDiagnostics, repositoryFingerprint } from "@archcontext/core/architecture-domain";
 import { inspectSingletonDaemonStatus, shutdownSingletonHost } from "@archcontext/local-runtime/host";
-import { inspectBuiltinRepositoryCodeFacts, retiredCodeFactsProviderWarnings } from "@archcontext/local-runtime/builtin-code-facts";
+import {
+  inspectBuiltinRepositoryCodeFacts,
+  inspectNativeKernelStatus,
+  retiredCodeFactsProviderWarnings
+} from "@archcontext/local-runtime/builtin-code-facts";
 import { localEgressStatus } from "@archcontext/local-runtime/egress";
 import { localEgressAdmission, withLocalEgress } from "@archcontext/local-runtime/egress-admission";
 import { findRepositoryRoot, readHeadSha } from "@archcontext/local-runtime/git-adapter";
@@ -226,7 +230,8 @@ export async function doctorReport(cwd: string, args: string[] = []) {
       daemonDir: paths.daemonDir,
       socketPath: paths.daemonSocketPath,
       running: daemonStatus.running,
-      ...(daemonStatus.pid !== undefined ? { pid: daemonStatus.pid } : {})
+      ...(daemonStatus.pid !== undefined ? { pid: daemonStatus.pid } : {}),
+      codeFactsExtractor: inspectNativeKernelStatus()
     },
     sqlite,
     update: updateCheckReport({

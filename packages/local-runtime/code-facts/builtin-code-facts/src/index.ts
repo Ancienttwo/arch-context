@@ -55,5 +55,12 @@ export {
   type TreeSourceBlobEntryV1
 } from "./tree-manifest";
 
-export { EXTRACTION_VERSION } from "../../code-facts-extractor/src/index";
+export {
+  EXTRACTION_VERSION,
+  activeCodeFactsExtractorEngine,
+  inspectNativeKernelStatus,
+  type NativeKernelHealthStatus,
+  type NativeKernelLoadSource,
+  type NativeKernelStatus
+} from "../../code-facts-extractor/src/index";
 export * from "./shared-contracts";

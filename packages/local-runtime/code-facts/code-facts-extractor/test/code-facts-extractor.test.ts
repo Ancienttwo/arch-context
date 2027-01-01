@@ -5,16 +5,24 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
+  ARCHCONTEXT_EXTRACTOR_ENGINE_ENV,
+  ARCHCONTEXT_NATIVE_KERNEL_PATH_ENV,
   CODE_FACTS_DECLARATION_KINDS,
   CODE_FACTS_LANGUAGES,
   CODE_FACTS_OCCURRENCE_KINDS,
+  EXPECTED_NATIVE_KERNEL_ABI,
   EXTRACTION_VERSION,
   MAX_EXTRACTION_SOURCE_BYTES,
   PINNED_WASM_ARTIFACT_DIGESTS,
+  activeCodeFactsExtractorEngine,
+  evaluateNativeKernelAbi,
   extractDeclarationsInSource,
   extractFactsFromSource,
+  inspectNativeKernelStatus,
+  isNativeKernelAvailable,
   languageForPath,
   measureSourceBlob,
+  nativeIndexBlobsToSqlite,
   oversizeSourceStamp,
   supportsPath
 } from "../src/index";
@@ -460,6 +468,133 @@ describe("ADR-0059 Slice S2 web-tree-sitter multi-language extractor", () => {
     } finally {
       const { rmSync } = await import("node:fs");
       rmSync(outBundle, { force: true });
+    }
+  });
+
+  test("native Rust kernel matches WASM byte-for-byte across all 6 languages and UTF-16 coordinates", async () => {
+    const prevEngine = process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV];
+    try {
+      delete process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV];
+      if (!isNativeKernelAvailable()) return;
+      expect(activeCodeFactsExtractorEngine()).toBe("native-rust");
+
+      const samples: readonly [string, string][] = [
+        ["src/app.ts", "import { foo as bar } from './dep';\n// 中文注释 with emoji 🚀\nexport function run(x: Foo): void { bar(x); }\n"],
+        ["src/view.tsx", "export const View = () => <div onClick={handleClick} />;\n"],
+        ["src/mod.js", "const lib = require('./lib');\nexport function go() { return lib.start(); }\n"],
+        ["pkg/main.py", "__all__ = ['serve']\nfrom .core import run\ndef serve():\n    return run()\n"],
+        ["pkg/svc.go", "package svc\nimport \"example.com/app/core\"\ntype Svc struct{}\nfunc (s *Svc) Run() { core.Start() }\n"],
+        ["src/lib.rs", "pub mod child;\nuse crate::core::{run, Helper as H};\npub struct App;\nimpl App { pub fn start(&self) { run(); } }\n"]
+      ];
+
+      for (const [path, source] of samples) {
+        process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] = "native";
+        const nativeFacts = await extractFactsFromSource(path, source);
+        process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] = "wasm";
+        const wasmFacts = await extractFactsFromSource(path, source);
+        expect(JSON.stringify(nativeFacts)).toBe(JSON.stringify(wasmFacts));
+      }
+
+      process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] = "native";
+      await expect(extractFactsFromSource("bad.ts", new Uint8Array([0xff, 0xfe]))).rejects.toThrow(TypeError);
+
+      // BOM parity: Uint8Array strips leading UTF-8 BOM while preserving raw byteLength; string preserves U+FEFF.
+      const bomString = "\uFEFFexport function greet(x: string): string { return x; }\n";
+      const bomBytes = Buffer.from(bomString, "utf8");
+      for (const input of [bomBytes, bomString] as const) {
+        process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] = "native";
+        const nativeBom = await extractFactsFromSource("src/bom.ts", input);
+        process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] = "wasm";
+        const wasmBom = await extractFactsFromSource("src/bom.ts", input);
+        expect(JSON.stringify(nativeBom)).toBe(JSON.stringify(wasmBom));
+      }
+
+      // Canonical identity verification in native batch indexing must fail closed on digest/oversize mismatch.
+      const { mkdtempSync, writeFileSync } = await import("node:fs");
+      const { tmpdir } = await import("node:os");
+      const scratch = mkdtempSync(join(tmpdir(), "archctx-native-id-check-"));
+      try {
+        process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] = "native";
+        const bogusDb = join(scratch, "nonexistent.sqlite");
+        expect(() =>
+          nativeIndexBlobsToSqlite({
+            databasePath: bogusDb,
+            nowMs: Date.now(),
+            items: [
+              {
+                language: "typescript",
+                blobSha256: "0".repeat(64),
+                byteLength: bomBytes.byteLength,
+                oversize: false,
+                bytesBase64: bomBytes.toString("base64")
+              }
+            ]
+          })
+        ).toThrow(/blob identity mismatch/);
+        expect(() =>
+          nativeIndexBlobsToSqlite({
+            databasePath: bogusDb,
+            nowMs: Date.now(),
+            items: [
+              {
+                language: "typescript",
+                blobSha256: "0".repeat(64),
+                byteLength: 10,
+                oversize: true
+              }
+            ]
+          })
+        ).toThrow(/oversize blob identity mismatch/);
+        expect(() =>
+          nativeIndexBlobsToSqlite({
+            databasePath: bogusDb,
+            nowMs: Date.now(),
+            items: [
+              {
+                language: "typescript",
+                blobSha256: "0".repeat(64),
+                byteLength: MAX_EXTRACTION_SOURCE_BYTES + 128,
+                oversize: true
+              }
+            ]
+          })
+        ).toThrow(/oversize blob stamp mismatch/);
+
+        // Older v1 ABI binaries must be refused with abi-mismatch instead of silently loaded.
+        expect(EXPECTED_NATIVE_KERNEL_ABI).toBe("archctx-kernel-v2");
+        expect(evaluateNativeKernelAbi("archctx-kernel-v2", "/tmp/lib.dylib")).toEqual({ compatible: true });
+        const staleAbi = evaluateNativeKernelAbi("archctx-kernel-v1", "/tmp/old.dylib");
+        expect(staleAbi.compatible).toBe(false);
+        if (!staleAbi.compatible) {
+          expect(staleAbi.status).toBe("abi-mismatch");
+          expect(staleAbi.error).toContain("expected archctx-kernel-v2, got archctx-kernel-v1");
+        }
+
+        // Broken explicit native kernel artifact must report load-failed and fail closed in native mode.
+        const corruptLib = join(scratch, "corrupt.dylib");
+        writeFileSync(corruptLib, Buffer.from("not-a-valid-binary"));
+        const prevPath = process.env[ARCHCONTEXT_NATIVE_KERNEL_PATH_ENV];
+        try {
+          process.env[ARCHCONTEXT_NATIVE_KERNEL_PATH_ENV] = corruptLib;
+          process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] = "auto";
+          const status = inspectNativeKernelStatus();
+          expect(status.engine).toBe("wasm");
+          expect(status.source).toBe("env");
+          expect(status.status).toBe("load-failed");
+          expect(status.error).toBeTruthy();
+
+          process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] = "native";
+          expect(() => activeCodeFactsExtractorEngine()).toThrow(/native kernel failed/);
+        } finally {
+          if (prevPath === undefined) delete process.env[ARCHCONTEXT_NATIVE_KERNEL_PATH_ENV];
+          else process.env[ARCHCONTEXT_NATIVE_KERNEL_PATH_ENV] = prevPath;
+        }
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
+    } finally {
+      if (prevEngine === undefined) delete process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV];
+      else process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] = prevEngine;
     }
   });
 });

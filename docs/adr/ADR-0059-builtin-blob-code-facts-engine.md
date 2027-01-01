@@ -199,7 +199,7 @@ Cross-file edges are materialized in memory over the active tree manifest `(path
 
 ### 4.1 Runtime and Grammar Bundle
 
-- **Runtime**: `web-tree-sitter` (WASM), compatible with both Node (`>=22.22 <27`) and Bun (`1.4.x`) with zero native C++ addons, zero platform-specific `optionalDependencies`, and identical parse trees across macOS, Linux, and Windows.
+- **Baseline Runtime**: `web-tree-sitter` (WASM), compatible with both Node (`>=22.22 <27`) and Bun (`1.4.x`) with identical parse trees across macOS, Linux, and Windows and zero end-user Rust/Bun toolchain requirements.
 - **Bundled Grammars (v1)**:
   - `tree-sitter-typescript.wasm` (`.ts`, `.mts`, `.cts`)
   - `tree-sitter-tsx.wasm` (`.tsx`)
@@ -220,6 +220,14 @@ Cross-file edges are materialized in memory over the active tree manifest `(path
 | **Rust** | `function`, `method`, `struct`, `enum`, `trait`, `impl`, `type_alias`, `module`, `constant` | `Type::method` inside `impl` / `trait` / inline `mod`; top-level uses `name` | `visibility_modifier` (`pub`, `pub(crate)`, `pub(super)`) | `use_declaration`, `mod_item`; `call_expression` (`identifier`, `scoped_identifier` `path::fn`) |
 
 Line numbers are 1-based inclusive (`row + 1`); columns are 0-based UTF-16/byte offsets normalized deterministically per grammar. Wrapper/non-declaration kinds (`file`, `import`, `export`, `parameter`) remain excluded from `selector-index` and `verifySymbolKillList` declaration sets, preserving exact behavioral parity with existing contract fixtures.
+
+### 4.3 Amendment (2027-01): Optional Platform-Scoped Native Rust Kernel Pilot (`native/archctx-kernel`)
+
+To cut cold-index latency and peak RSS under bounded memory budgets (<200 MB peak footprint on multi-hundred-file repositories) without splitting the public SDK, SQLite schema, or extraction semantics, ArchContext permits an optional platform-scoped native Rust kernel (`native/archctx-kernel`, ABI `archctx-kernel-v2`) loaded lazily through the existing `koffi` dependency:
+
+1. **Single Contract and Byte-for-Byte Parity**: The native kernel executes the exact same `EXTRACTION_VERSION = 5` L1 extraction rules (including byte-array UTF-8 BOM stripping vs string preservation, UTF-16 column coordinates, Unicode general-category FTS tokenization, and canonical blob identity verification), the exact same SQLite schema (`CODE_FACTS_STORE_SCHEMA_VERSION = 100`), and the exact same §3.2 L2 resolution semantics (exact declaration ID resolution and UTF-16 code-unit ordering) as the WASM/TS engine. Any behavioral divergence is a defect (or requires bumping `EXTRACTION_VERSION` for both engines together); steady-state dual authorities or divergent caches are forbidden.
+2. **Platform-Scoped Artifact, Package Isolation, and Verified WASM Fallback**: Packaged npm artifacts place each prebuilt dynamic library under `native/<platform>-<arch>/<lib>` (beginning with the `darwin-arm64` pilot: `native/darwin-arm64/libarchctx_kernel.dylib`, built via a fresh locked `aarch64-apple-darwin` release build with Mach-O arm64, ABI, source commit SHA, and SHA-256 verification). Installed `archctx` packages load only their package-owned `native/<platform>-<arch>/<lib>` artifact (never scanning ancestor source-build directories; an explicit `ARCHCONTEXT_NATIVE_KERNEL_PATH` user override is resolved separately). Hosts without a matching `<platform>-<arch>` library automatically run the verified `web-tree-sitter` WASM engine without requiring Rust or Bun. Engine identity, load source, ABI version, and any load/integrity error are explicitly reported via `inspectNativeKernelStatus()` and `archctx doctor` (`runtime.codeFactsExtractor`), and selectable via `ARCHCONTEXT_EXTRACTOR_ENGINE=auto|native|wasm` (`native` fails closed when unavailable or incompatible).
+3. **Single-`libsqlite3` WAL Safety & Streaming L2 Reads**: Because `node:sqlite` and bundled `rusqlite` are distinct `libsqlite3` instances, `CodeFactsBlobStore.withSuspendedConnection` closes the `node:sqlite` handle while keeping the OS writer lock held during chunked native SQLite writes, preventing concurrent WAL descriptor sharing in the same process. Read-only L2 queries (`structural_facts`, `selector_evidence`, `callees`) stream `blob_occurrences` one file at a time in native memory rather than hydrating full-repository occurrences into V8 heap, while import-only and declaration-only TS paths use selective SQLite reads (`readBlobImportsOnly`, `readBlobDeclarationsOnly`).
 
 ## 5. Rollout Slices and Interim Containment
 

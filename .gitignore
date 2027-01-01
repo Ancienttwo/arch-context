@@ -71,3 +71,4 @@ _ops/
 !.archcontext/
 !.archcontext/**
 .archcontext/.local/
+native/archctx-kernel/target/
