@@ -24,7 +24,7 @@ export const CLI_COMMAND_FLAGS: Readonly<Record<string, CliFlagSpec & { subcomma
   "apply": { value: ["--expected-worktree-digest", "--id"], boolean: ["--approved"] },
   "checkpoint": { value: ["--changed-path"], boolean: ["--verify-green"] },
   "complete": { value: ["--head-sha", "--posture", "--task", "--task-session-id"], boolean: [] },
-  "constraints": { value: [], boolean: [] },
+  "constraints": { value: [], boolean: [], subcommands: { "generated-build": { value: ["--output", "--source-digest"], boolean: [] } } },
   "context": { value: ["--max-symbols", "--name", "--path", "--task"], boolean: ["--landscape"] },
   "daemon": { value: [], boolean: [], subcommands: { stop: { value: [], boolean: [] } } },
   "deps": { value: ["--edge-limit", "--from", "--import-node-limit", "--into"], boolean: [] },

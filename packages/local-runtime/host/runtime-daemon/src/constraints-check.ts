@@ -5,6 +5,7 @@ import { findRepositoryRoot, listGitVisibleFiles } from "@archcontext/local-runt
 import { listModelFiles, type ModelFile } from "@archcontext/local-runtime/model-store-yaml";
 import { evaluateWorktreeDependencyConstraints } from "./refactor-scan";
 import { selectedProducerFailureEnvelope } from "./producer-failure";
+import { observeGeneratedModule } from "./generated-modules";
 
 /** Uses Git-visible model authority and reads existing code facts without starting a runtime. */
 export function runConstraintCheckCommand(cwd: string, inputs?: {
@@ -30,4 +31,20 @@ export function runConstraintCheckCommand(cwd: string, inputs?: {
   } catch (error) {
     return selectedProducerFailureEnvelope("constraints.check", error, "cli");
   }
+}
+
+/** The caller builds explicitly between capture and observation; this command never runs a builder. */
+export function runGeneratedModuleBuildCommand(cwd: string, output?: string, expectedSourceDigest?: string): JsonEnvelope {
+  const requestId = "constraints.generated-build";
+  try {
+    const root = findRepositoryRoot(cwd);
+    const sourceFiles = listGitVisibleFiles(root);
+    const sourceDigest = computeWorktreeDigest(root, sourceFiles);
+    if (output === undefined && expectedSourceDigest === undefined) return okEnvelope(requestId, { sourceDigest });
+    if (output === undefined || sourceDigest !== expectedSourceDigest) throw new FailureError("AC_SCHEMA_INVALID", "cli-input-invalid");
+    const model = loadNativeModelFromModelFiles(new Map(listModelFiles(root).map(file => [file.path, file.body])));
+    const receipt = observeGeneratedModule(root, model.nodes, sourceFiles, output, sourceDigest);
+    if (receipt === undefined || computeWorktreeDigest(root, listGitVisibleFiles(root)) !== sourceDigest) throw new FailureError("AC_SCHEMA_INVALID", "cli-input-invalid");
+    return okEnvelope(requestId, receipt as unknown as Json);
+  } catch (error) { return selectedProducerFailureEnvelope(requestId, error, "cli"); }
 }

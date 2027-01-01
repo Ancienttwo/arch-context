@@ -210,7 +210,8 @@ export function computeWorktreeDigests(
   return [digest(firstPaths), digest(secondPaths)];
 }
 
-function worktreeDigestPaths(files: readonly string[], options: WorktreeDigestOptions): string[] {
+/** The exact path membership of the worktree digest; readers can bind facts to this same set without reading private paths. */
+export function worktreeDigestPaths(files: readonly string[], options: WorktreeDigestOptions = {}): string[] {
   // An untyped caller that omits the listing must fail, never digest an empty universe.
   if (!Array.isArray(files)) throw new TypeError("computeWorktreeDigest requires the Git-visible file list");
   // Hook output changes between preview and apply; harness policy remains part of the binding.

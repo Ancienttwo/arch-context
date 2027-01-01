@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import {
   orderedLayerIssues,
+  isGeneratedModulePath,
   NativeContextError,
   type ArchitectureFlowV1,
   type Json
@@ -65,9 +66,18 @@ function nativeModelFromYamlObjects(input: { layers?: unknown; nodes: Record<str
 function assertArchitectureNodeSourceV2(node: NativeNode): void {
   if (node.source === undefined) return;
   const source = architectureRecord(node.source, `architecture-node-source-invalid: ${node.id}`);
-  architectureExactKeys(source, ["include", "exclude", "entrypoints"], `architecture-node-source-invalid: ${node.id}`);
+  architectureExactKeys(source, ["include", "exclude", "entrypoints", "generatedModules"], `architecture-node-source-invalid: ${node.id}`);
   for (const key of ["include", "exclude"] as const) {
     if (source[key] !== undefined) architectureStringArray(source[key], `architecture-node-source-invalid: ${node.id}.${key}`);
+  }
+  if (source.generatedModules !== undefined) {
+    for (const value of architectureArray(source.generatedModules, `architecture-node-source-invalid: ${node.id}.generatedModules`)) {
+      const row = architectureRecord(value, `architecture-node-source-invalid: ${node.id}.generatedModules`);
+      architectureExactKeys(row, ["output", "producer"], `architecture-node-source-invalid: ${node.id}.generatedModules`);
+      architectureNonEmptyString(row.output, `architecture-node-source-invalid: ${node.id}.generatedModules.output`);
+      architectureNonEmptyString(row.producer, `architecture-node-source-invalid: ${node.id}.generatedModules.producer`);
+      if (!isGeneratedModulePath(row.output) || !isGeneratedModulePath(row.producer)) throw new Error(`architecture-node-source-invalid: ${node.id}.generatedModules path`);
+    }
   }
   if (source.entrypoints === undefined) return;
   const entrypoints = architectureArray(source.entrypoints, `architecture-node-source-invalid: ${node.id}.entrypoints`);

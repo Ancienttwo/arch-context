@@ -337,6 +337,7 @@ export function cliHelpEnvelope(command: string, args: string[]): JsonEnvelope {
   case "constraints":
     return okEnvelope("constraints.check", {
       command: "archctx constraints check --json",
+      generatedBuild: "archctx constraints generated-build --json; after building: archctx constraints generated-build --output <path> --source-digest <captured-digest> --json",
       description: "Evaluate declared dependency constraints in-process using the current model and existing code facts index. No daemon or runtime-state writes.",
       result: "data.status is pass, violated, undetermined or not-applicable. Missing or incomplete code facts remain undetermined; unsupported rules appear in data.warnings.",
       exitCode: "0 means the query succeeded; inspect data.status for the constraint verdict. Invalid input or model declarations exit 1."
