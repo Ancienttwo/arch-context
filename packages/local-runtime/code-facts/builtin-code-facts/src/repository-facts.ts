@@ -12,16 +12,13 @@ import {
   type IndexSeedResultV1,
   type Json
 } from "@archcontext/contracts";
-import { parseJsonOrStableYaml } from "@archcontext/core/architecture-domain";
+import { parseJsonOrStableYaml, resolveDeclaredSourceFootprints, type DeclaredSourceFootprint, type NativeModel } from "@archcontext/core/architecture-domain";
 import {
   ARCHITECTURE_DOCS_LAYOUT_VERSION,
   ARCHITECTURE_DOCS_RENDERER_VERSION,
   architectureDocumentationProjectionProvenance,
   architectureDocumentationProjectionWorktreeDigest,
-  digestArchitectureDocumentationSourceTree,
-  loadCapabilitySourceFootprints,
-  type CapabilitySourceFootprint,
-  type NativeModel
+  digestArchitectureDocumentationSourceTree
 } from "@archcontext/core/projection-engine";
 import {
   EXTRACTION_VERSION
@@ -419,7 +416,7 @@ export function prepareBuiltinProjectionCodeFacts(
   options: {
     sourceTreeDigest: string;
     sourceFiles?: readonly string[];
-    footprints?: readonly CapabilitySourceFootprint[];
+    footprints?: readonly DeclaredSourceFootprint[];
     importNodeLimit?: number;
     importGraphs?: boolean;
     indexSynced?: boolean;
@@ -572,7 +569,7 @@ export function prepareBuiltinArchitectureDocumentationProjectionSnapshot(
   const baseHeadSha = readBuiltinProjectionHeadSha(root);
   const sourceFiles = options.sourceFiles ?? listGitVisibleFiles(root);
   const worktreeDigest = architectureDocumentationProjectionWorktreeDigest(root, model, sourceFiles);
-  const footprints = loadCapabilitySourceFootprints(root, model, sourceFiles);
+  const footprints = resolveDeclaredSourceFootprints(model, sourceFiles);
   const sourceTreeDigest = digestArchitectureDocumentationSourceTree(root, model, footprints);
   const modelDigest = digestJson(model as unknown as Json);
   const prepared = prepareBuiltinProjectionCodeFacts(root, model, {

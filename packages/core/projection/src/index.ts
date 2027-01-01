@@ -52,7 +52,7 @@ import {
 } from "./docs-types";
 import {
   architectureCapabilityScale,
-  architectureProjectionFootprintOwners,
+  documentationFootprintTargetScopes,
   assertArchitectureDocumentationProjectionProvenance
 } from "./footprints";
 import { previousArchitectureDocsProjectionManifest } from "./freshness";
@@ -102,11 +102,10 @@ export {
   architectureDocumentationProjectionProvenance,
   architectureDocumentationProjectionWorktreeDigest,
   architectureDocumentationSourceTreeDigest,
-  architectureProjectionFootprintOwners,
+  documentationFootprintTargetScopes,
   digestArchitectureDocumentationSourceTree,
   digestCapabilitySourceFootprints,
   loadCapabilitySourceFootprintDigests,
-  loadCapabilitySourceFootprints,
   loadCapabilitySourceScaleSignals,
   measureCapabilitySourceScaleSignals,
   projectionOwnedPaths,
@@ -253,7 +252,7 @@ export function renderArchitectureDocumentationProjection(input: {
   // Every declared footprint is documented by the entity-summary target of its nearest
   // ancestor-or-self that has one, or by both topology targets for a topology node; a footprint no
   // target documents is refused, never dropped.
-  const footprintOwners = architectureProjectionFootprintOwners(model, layout.profile);
+  const footprintOwners = documentationFootprintTargetScopes(model, layout.profile);
   const historyTarget = layout.targets.find((target) => target.type === "architecture-history");
   const historyBlocker = historyTarget === undefined || input.architectureHistory !== undefined
     ? undefined

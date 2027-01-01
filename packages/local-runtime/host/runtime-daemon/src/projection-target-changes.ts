@@ -29,7 +29,7 @@ export interface ProjectionTargetChangeInput {
   orphans: readonly { path: string; targetId: string; disposition: "delete" | "human-review" }[];
   /** Phase 1 isolation's carried-forward targets (`coverage.blockedTargets`), the blocking authority. */
   blockedTargets: readonly ProjectionCoverageBlockedTargetV1[];
-  /** `architectureProjectionFootprintOwners`: each declared node's documenting target scope id. */
+  /** `documentationFootprintTargetScopes`: each declared node's documenting target scope id. */
   footprintOwners: ReadonlyMap<string, string>;
 }
 

@@ -1,3 +1,4 @@
+import { resolveDeclaredSourceFootprints, nativeNodeSource, type DeclaredSourceFootprint, type NativeModel } from "@archcontext/core/architecture-domain";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import {
@@ -10,13 +11,9 @@ import {
   type ExtractedDeclarationFactV1
 } from "@archcontext/contracts";
 import {
-  loadCapabilitySourceFootprints,
-  nativeNodeSource,
   type ArchitectureSelectorEvidenceV1,
   type CapabilityImportEdge,
-  type CapabilityImportGraph,
-  type CapabilitySourceFootprint,
-  type NativeModel
+  type CapabilityImportGraph
 } from "@archcontext/core/projection-engine";
 import {
   EXTRACTION_VERSION,
@@ -1733,7 +1730,7 @@ export function loadBuiltinCapabilityProjectionInputs(
   model: NativeModel,
   options: {
     sourceFiles?: readonly string[];
-    footprints?: readonly CapabilitySourceFootprint[];
+    footprints?: readonly DeclaredSourceFootprint[];
     importNodeLimit?: number;
     importGraphs?: boolean;
     databasePath?: string;
@@ -1745,7 +1742,7 @@ export function loadBuiltinCapabilityProjectionInputs(
     options.importGraphs !== false &&
     model.nodes.some((node) => (nativeNodeSource(node)?.include ?? []).length > 0);
   const footprints = declaresFootprint
-    ? options.footprints ?? loadCapabilitySourceFootprints(root, model, sourceFiles())
+    ? options.footprints ?? resolveDeclaredSourceFootprints(model, sourceFiles())
     : [];
   const entrypointNodes = model.nodes
     .map((node) => ({ nodeId: node.id, entrypoints: nativeNodeSource(node)?.entrypoints ?? [] }))

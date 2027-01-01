@@ -8,7 +8,7 @@ import {
   REPO_HARNESS_PROJECTION_PROFILE,
   architectureDocumentationSourceTreeDigest,
   architectureDocumentationProjectionProvenance,
-  architectureProjectionFootprintOwners,
+  documentationFootprintTargetScopes,
   architectureProjectionFreshnessWithoutBaseline,
   loadCapabilitySourceFootprintDigests,
   ProjectionFootprintUncoveredError,
@@ -319,7 +319,7 @@ describe("render-equivalent projection freshness (ADR-0056 §1)", () => {
       ...memberModel,
       nodes: memberModel.nodes.map((node) => node.id === toolingId ? { ...node, parent: undefined } : node)
     };
-    expect(() => architectureProjectionFootprintOwners(orphanModel, REPO_HARNESS_PROJECTION_PROFILE))
+    expect(() => documentationFootprintTargetScopes(orphanModel, REPO_HARNESS_PROJECTION_PROFILE))
       .toThrow(`projection-footprint-uncovered: ${toolingId} declare source.include, but neither the node nor an ancestor has an entity-summary target under profile repo-harness/v1`);
     withRepository(memberFiles, (root) => {
       let thrown: unknown;
@@ -332,6 +332,6 @@ describe("render-equivalent projection freshness (ADR-0056 §1)", () => {
       expect((thrown as ProjectionFootprintUncoveredError).nodeIds).toEqual([toolingId]);
     });
     // Under the default profile every node has a document, so the same model is covered.
-    expect([...architectureProjectionFootprintOwners(orphanModel, "default").keys()]).toEqual([capabilityId, componentId, toolingId]);
+    expect([...documentationFootprintTargetScopes(orphanModel, "default").keys()]).toEqual([capabilityId, componentId, toolingId]);
   });
 });

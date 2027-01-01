@@ -1,6 +1,7 @@
 export * from "./source-globs";
 export * from "./native-model";
 export * from "./ownership";
+export * from "./source-footprints";
 
 export {
   ADR_FILE_PATH,
