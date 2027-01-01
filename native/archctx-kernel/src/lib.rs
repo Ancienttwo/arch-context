@@ -14,7 +14,7 @@ use crate::parser::extract_blob_facts_bytes;
 use crate::sqlite_store::{index_blobs_to_sqlite, IndexBlobsRequest};
 use crate::types::CodeFactsLanguage;
 
-pub const KERNEL_ABI_VERSION: &str = "archctx-kernel-v1";
+pub const KERNEL_ABI_VERSION: &str = "archctx-kernel-v2";
 
 #[derive(Serialize)]
 #[serde(untagged)]
@@ -25,7 +25,7 @@ enum KernelEnvelope<T: Serialize> {
 
 #[no_mangle]
 pub extern "C" fn archctx_kernel_version() -> *const c_char {
-    static VERSION: &[u8] = b"archctx-kernel-v1\0";
+    static VERSION: &[u8] = b"archctx-kernel-v2\0";
     VERSION.as_ptr() as *const c_char
 }
 

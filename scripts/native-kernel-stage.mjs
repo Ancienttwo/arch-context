@@ -11,7 +11,7 @@ export const PILOT_NATIVE_RUST_TARGET = "aarch64-apple-darwin";
 export const PILOT_NATIVE_LIB_NAME = "libarchctx_kernel.dylib";
 export const PILOT_NATIVE_PACKAGE_PATH = `native/${PILOT_NATIVE_PLATFORM_TAG}/${PILOT_NATIVE_LIB_NAME}`;
 export const PILOT_NATIVE_TARBALL_ENTRY = `package/${PILOT_NATIVE_PACKAGE_PATH}`;
-export const EXPECTED_NATIVE_KERNEL_ABI = "archctx-kernel-v1";
+export const EXPECTED_NATIVE_KERNEL_ABI = "archctx-kernel-v2";
 
 const MACHO_MAGIC_64_LE = 0xfeedfacf;
 const MACHO_CPU_TYPE_ARM64 = 0x0100000c;

@@ -10,10 +10,12 @@ import {
   CODE_FACTS_DECLARATION_KINDS,
   CODE_FACTS_LANGUAGES,
   CODE_FACTS_OCCURRENCE_KINDS,
+  EXPECTED_NATIVE_KERNEL_ABI,
   EXTRACTION_VERSION,
   MAX_EXTRACTION_SOURCE_BYTES,
   PINNED_WASM_ARTIFACT_DIGESTS,
   activeCodeFactsExtractorEngine,
+  evaluateNativeKernelAbi,
   extractDeclarationsInSource,
   extractFactsFromSource,
   inspectNativeKernelStatus,
@@ -543,6 +545,30 @@ describe("ADR-0059 Slice S2 web-tree-sitter multi-language extractor", () => {
             ]
           })
         ).toThrow(/oversize blob identity mismatch/);
+        expect(() =>
+          nativeIndexBlobsToSqlite({
+            databasePath: bogusDb,
+            nowMs: Date.now(),
+            items: [
+              {
+                language: "typescript",
+                blobSha256: "0".repeat(64),
+                byteLength: MAX_EXTRACTION_SOURCE_BYTES + 128,
+                oversize: true
+              }
+            ]
+          })
+        ).toThrow(/oversize blob stamp mismatch/);
+
+        // Older v1 ABI binaries must be refused with abi-mismatch instead of silently loaded.
+        expect(EXPECTED_NATIVE_KERNEL_ABI).toBe("archctx-kernel-v2");
+        expect(evaluateNativeKernelAbi("archctx-kernel-v2", "/tmp/lib.dylib")).toEqual({ compatible: true });
+        const staleAbi = evaluateNativeKernelAbi("archctx-kernel-v1", "/tmp/old.dylib");
+        expect(staleAbi.compatible).toBe(false);
+        if (!staleAbi.compatible) {
+          expect(staleAbi.status).toBe("abi-mismatch");
+          expect(staleAbi.error).toContain("expected archctx-kernel-v2, got archctx-kernel-v1");
+        }
 
         // Broken explicit native kernel artifact must report load-failed and fail closed in native mode.
         const corruptLib = join(scratch, "corrupt.dylib");

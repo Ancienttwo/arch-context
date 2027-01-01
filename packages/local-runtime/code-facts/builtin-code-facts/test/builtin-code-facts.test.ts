@@ -854,13 +854,19 @@ describe("ADR-0059 Slice S3 builtin code-facts overlay, L2 graph & CodeFactsPort
         "src/order_\u{1F9ED}.ts": nonBmpFile,
         "src/order_\uE000.ts": bmpFile
       });
-      // Write raw UTF-8 BOM file on disk.
+      // Write raw UTF-8 BOM file and a tracked >1 MiB oversize file on disk.
       writeFileSync(
         join(repo, "src/bom.ts"),
         Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("export function bomFn() { return 9; }\n", "utf8")])
       );
+      const oversizeTrackedPayload = `// ${"x".repeat(1024 * 1024 + 64)}\nexport const bigTracked = 1;\n`;
+      writeFileSync(join(repo, "src/oversize-tracked.ts"), oversizeTrackedPayload, "utf8");
       git(repo, "add", ".");
       git(repo, "commit", "-m", "edge parity fixture");
+
+      // Also write an untracked/modified >1 MiB oversize file on disk (diskRecords oversize path).
+      const oversizeDiskPayload = `// ${"y".repeat(1024 * 1024 + 128)}\nexport const bigDisk = 2;\n`;
+      writeFileSync(join(repo, "src/oversize-disk.ts"), oversizeDiskPayload, "utf8");
 
       // Sync with WASM into wasmDb and with native into nativeDb.
       process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] = "wasm";
@@ -920,7 +926,11 @@ describe("ADR-0059 Slice S3 builtin code-facts overlay, L2 graph & CodeFactsPort
 
       const nativeDump = dumpTables(nativeDb);
       const wasmDump = dumpTables(wasmDb);
-      expect(nativeDump.blob_facts.length).toBeGreaterThanOrEqual(8);
+      expect(nativeDump.blob_facts.length).toBeGreaterThanOrEqual(10);
+      expect(nativeDump.blob_facts.filter((r) => Number(r.oversize) === 1).map((r) => r.blob_sha256)).toEqual([
+        `oversize:${Buffer.byteLength(oversizeTrackedPayload, "utf8")}`,
+        `oversize:${Buffer.byteLength(oversizeDiskPayload, "utf8")}`
+      ]);
       expect(nativeDump).toEqual(wasmDump);
 
       // Verify FTS declaration search parity on titlecase and combining-mark identifiers.

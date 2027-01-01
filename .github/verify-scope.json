@@ -78,7 +78,9 @@
         "scripts/local-product-tarball-helpers.mjs",
         "scripts/local-product-tarball-smoke.mjs",
         "scripts/publish-archctx.mjs",
-        "packages/local-runtime/code-facts/code-facts-extractor/src/native-kernel.ts"
+        "packages/local-runtime/code-facts/code-facts-extractor/src/**",
+        "packages/local-runtime/code-facts/code-facts-store/src/**",
+        "packages/local-runtime/code-facts/builtin-code-facts/src/**"
       ]
     },
     {

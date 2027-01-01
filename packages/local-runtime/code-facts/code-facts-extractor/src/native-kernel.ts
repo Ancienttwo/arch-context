@@ -7,7 +7,21 @@ import type {
   ExtractedBlobFactsV1
 } from "./types";
 
-export const EXPECTED_NATIVE_KERNEL_ABI = "archctx-kernel-v1";
+export const EXPECTED_NATIVE_KERNEL_ABI = "archctx-kernel-v2";
+
+export function evaluateNativeKernelAbi(
+  reportedVersion: string,
+  candidatePath: string
+): { readonly compatible: true } | { readonly compatible: false; readonly status: "abi-mismatch"; readonly error: string } {
+  if (reportedVersion === EXPECTED_NATIVE_KERNEL_ABI) {
+    return { compatible: true };
+  }
+  return {
+    compatible: false,
+    status: "abi-mismatch",
+    error: `native kernel ABI mismatch at ${candidatePath}: expected ${EXPECTED_NATIVE_KERNEL_ABI}, got ${reportedVersion}`
+  };
+}
 export const ARCHCONTEXT_EXTRACTOR_ENGINE_ENV = "ARCHCONTEXT_EXTRACTOR_ENGINE";
 export const ARCHCONTEXT_NATIVE_KERNEL_PATH_ENV = "ARCHCONTEXT_NATIVE_KERNEL_PATH";
 
@@ -395,16 +409,17 @@ function probeNativeKernel(): { kernel: LoadedNativeKernel | null; status: Nativ
       const lib = koffi.load(candidate.path);
       const versionFn = lib.func("const char *archctx_kernel_version()");
       const version = String(versionFn());
-      if (version !== EXPECTED_NATIVE_KERNEL_ABI) {
+      const abiCheck = evaluateNativeKernelAbi(version, candidate.path);
+      if (!abiCheck.compatible) {
         lastFailure = {
           engine: "wasm",
           requestedMode,
           source: candidate.source,
-          status: "abi-mismatch",
+          status: abiCheck.status,
           platformTag,
           candidatePath: candidate.path,
           abiVersion: version,
-          error: `native kernel ABI mismatch at ${candidate.path}: expected ${EXPECTED_NATIVE_KERNEL_ABI}, got ${version}`
+          error: abiCheck.error
         };
         continue;
       }

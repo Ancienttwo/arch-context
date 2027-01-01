@@ -9,8 +9,7 @@ use unicode_general_category::{get_general_category, GeneralCategory};
 
 use crate::parser::extract_blob_facts_bytes;
 use crate::types::{
-    sha256_hex_bytes, CodeFactsLanguage, ExtractedBlobFacts, EXTRACTION_VERSION,
-    MAX_EXTRACTION_SOURCE_BYTES,
+    CodeFactsLanguage, ExtractedBlobFacts, EXTRACTION_VERSION, MAX_EXTRACTION_SOURCE_BYTES,
 };
 
 #[derive(Debug, Deserialize)]
@@ -220,15 +219,14 @@ pub fn index_blobs_to_sqlite(req: IndexBlobsRequest) -> Result<IndexBlobsResult,
                         ));
                     }
                     let expected_stamp = format!("oversize:{}", item.byte_length);
-                    let expected_sha = sha256_hex_bytes(expected_stamp.as_bytes());
-                    if item.blob_sha256 != expected_sha {
+                    if item.blob_sha256 != expected_stamp {
                         return Err(format!(
-                            "oversize blob digest mismatch for {}: expected {}, got {}",
-                            item.language, expected_sha, item.blob_sha256
+                            "oversize blob stamp mismatch for {}: expected {}, got {}",
+                            item.language, expected_stamp, item.blob_sha256
                         ));
                     }
                     return Ok(ExtractedBlobFacts {
-                        blob_sha256: expected_sha,
+                        blob_sha256: expected_stamp,
                         language: item.language.clone(),
                         extractor_version: EXTRACTION_VERSION,
                         byte_length: item.byte_length,

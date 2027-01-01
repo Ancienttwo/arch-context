@@ -222,7 +222,7 @@ try {
   if (bundledNativeKernel) {
     assert(defaultParity.extractor.engine === "native-rust", `expected default native-rust on bundled host, got ${defaultParity.extractor.engine}`);
     assert(defaultParity.extractor.status === "loaded", `expected loaded native status, got ${defaultParity.extractor.status}`);
-    assert(defaultParity.extractor.abiVersion === "archctx-kernel-v1", `unexpected ABI version: ${defaultParity.extractor.abiVersion}`);
+    assert(defaultParity.extractor.abiVersion === "archctx-kernel-v2", `unexpected ABI version: ${defaultParity.extractor.abiVersion}`);
 
     // Explicit native mode in a fresh state root must match default native.
     const explicitNativeState = harness.mkdtempTracked("archctx-parity-native-state-");
