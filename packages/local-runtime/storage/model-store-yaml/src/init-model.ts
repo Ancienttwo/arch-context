@@ -11,136 +11,25 @@ import { discoverCandidateDirs } from "./workspace-inference";
 
 export interface InitializeArchContextOptions {
   infer?: boolean;
-  modelOnly?: boolean;
-  noHooks?: boolean;
-  noSkills?: boolean;
-  noInstructions?: boolean;
 }
 
-export function createDefaultManifest(productId: string, productName: string, options: InitializeArchContextOptions = {}): Json {
-  const disableInstructions = options.modelOnly === true || options.noInstructions === true;
+export function createDefaultManifest(productId: string, productName: string): Json {
   return {
     schemaVersion: "archcontext.manifest/v1",
     codeFacts: { provider: "builtin", mode: "embedded", required: true },
     content: {
       decisions: "docs/adr",
-      generated: ".archcontext/generated",
       policies: ".archcontext/policies",
-      practices: ".archcontext/practices",
-      projections: ".archcontext/projections"
+      practices: ".archcontext/practices"
     },
-    generated: { commitToGit: true, formats: ["markdown", "mermaid"] },
     model: { layout: "split", root: ".archcontext/model" },
     privacy: {
       cloudContentUpload: "deny",
       localTunnel: { includeSourceByDefault: false, maxResultBytes: 8192 }
     },
     product: { governanceLevel: "auto", id: productId, name: productName },
-    ...(disableInstructions ? { projection: { instructions: false } } : {}),
+    projection: { instructions: false },
     runtime: { checkpoint: { changedFileThreshold: 20, requiredBeforeComplete: true }, contextBudgetBytes: 12288 }
-  };
-}
-
-export function createDefaultProjectionTargetManifest(): Json {
-  return {
-    schemaVersion: "archcontext.projection-target-manifest/v1",
-    rendererVersion: "archcontext.docs-renderer/v1",
-    ownership: {
-      humanAuthoredRegions: "preserve",
-      generatedRegions: "replace-by-marker",
-      ambiguousOwnership: "reject"
-    },
-    placementRules: [
-      {
-        id: "projection_rule.architecture.index",
-        targetType: "architecture-index",
-        scope: { kind: "repository" },
-        pathTemplate: "docs/architecture/index.md",
-        ownership: "mixed",
-        format: "markdown"
-      },
-      {
-        id: "projection_rule.entity.summary",
-        targetType: "entity-summary",
-        scope: { kind: "entity", entityKind: "*" },
-        pathTemplate: "docs/architecture/modules/{stableId}.md",
-        ownership: "mixed",
-        format: "markdown"
-      },
-      {
-        id: "projection_rule.relation.summary",
-        targetType: "relation-summary",
-        scope: { kind: "relation" },
-        pathTemplate: "docs/architecture/relations/{stableId}.md",
-        ownership: "mixed",
-        format: "markdown"
-      },
-      {
-        id: "projection_rule.decision.index",
-        targetType: "decision-index",
-        scope: { kind: "decision" },
-        pathTemplate: "docs/architecture/decisions/index.md",
-        ownership: "mixed",
-        format: "markdown"
-      },
-      {
-        id: "projection_rule.diagram.mermaid",
-        targetType: "diagram-mermaid",
-        scope: { kind: "diagram", id: "architecture" },
-        pathTemplate: "docs/architecture/diagrams/architecture.mmd",
-        ownership: "generated",
-        format: "mermaid"
-      },
-      {
-        id: "projection_rule.diagram.structurizr",
-        targetType: "diagram-structurizr",
-        scope: { kind: "diagram", id: "architecture" },
-        pathTemplate: "docs/architecture/diagrams/architecture.structurizr.json",
-        ownership: "generated",
-        format: "structurizr-json"
-      },
-      {
-        id: "projection_rule.diagram.likec4",
-        targetType: "diagram-likec4",
-        scope: { kind: "diagram", id: "architecture" },
-        pathTemplate: "docs/architecture/diagrams/architecture.likec4",
-        ownership: "generated",
-        format: "likec4"
-      },
-      // The runtime topology targets exist only while the model has process, namespace or mount nodes (ADR-0049).
-      {
-        id: "projection_rule.diagram.runtime-topology",
-        targetType: "diagram-runtime-topology",
-        scope: { kind: "diagram", id: "runtime-topology" },
-        pathTemplate: "docs/architecture/diagrams/runtime-topology.mmd",
-        ownership: "generated",
-        format: "mermaid"
-      },
-      {
-        id: "projection_rule.runtime-topology.summary",
-        targetType: "runtime-topology-summary",
-        scope: { kind: "diagram", id: "runtime-topology" },
-        pathTemplate: "docs/architecture/runtime-topology.md",
-        ownership: "generated",
-        format: "markdown"
-      },
-      {
-        id: "projection_rule.agent-context.claude",
-        targetType: "agent-context",
-        scope: { kind: "entity", entityKind: "capability" },
-        pathTemplate: "{primarySourceDir}/CLAUDE.md",
-        ownership: "mixed",
-        format: "markdown"
-      },
-      {
-        id: "projection_rule.agent-context.agents",
-        targetType: "agent-context",
-        scope: { kind: "entity", entityKind: "capability" },
-        pathTemplate: "{primarySourceDir}/AGENTS.md",
-        ownership: "mixed",
-        format: "markdown"
-      }
-    ]
   };
 }
 
@@ -164,14 +53,13 @@ export function initializeArchContextModel(
   options: InitializeArchContextOptions = {}
 ): { inferredNodeIds: string[]; instructionsProjection: boolean; warnings?: string[] } {
   const productId = `product.${productName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "app"}`;
-  const instructionsProjection = !(options.modelOnly === true || options.noInstructions === true);
   const files: Array<{ path: string; body: string }> = [];
   const addYaml = (path: string, value: Json) => files.push({ path, body: stableYaml(value) });
   const dirs = options.infer === true ? discoverCandidateDirs(root) : [];
   const inferred = inferInitialCapabilities(dirs);
   const processes = options.infer === true ? inferInitialProcesses(root, dirs) : [];
   const capabilitySlugs = inferred.length > 0 ? inferred.map((entry) => entry.slug) : ["architecture-context"];
-  addYaml(".archcontext/manifest.yaml", createDefaultManifest(productId, productName, options));
+  addYaml(".archcontext/manifest.yaml", createDefaultManifest(productId, productName));
   addYaml(".archcontext/product.yaml", {
     schemaVersion: "archcontext.product/v1",
     id: productId,
@@ -209,8 +97,9 @@ export function initializeArchContextModel(
       name: "Architecture Context",
       status: "active",
       summary: "Keeps product and architecture intent available to coding agents.",
-      // With instruction projection on, archctx would try to write these root files.
-      ...(instructionsProjection ? {} : { extensions: { contractFiles: { agents: "AGENTS.md", claude: "CLAUDE.md" } } })
+      // Select the existing root authority pair, never phantom contract paths.
+      ...(lstatIfExists(resolve(root, "AGENTS.md"))?.isFile() && lstatIfExists(resolve(root, "CLAUDE.md"))?.isFile()
+        ? { extensions: { contractFiles: { agents: "AGENTS.md", claude: "CLAUDE.md" } } } : {})
     });
   }
   for (const { nodeId, name, manifestPath } of processes) {
@@ -229,7 +118,6 @@ export function initializeArchContextModel(
     id: "policy.review",
     failOn: [...REVIEW_FAIL_ON_CATEGORIES]
   });
-  files.push({ path: ".archcontext/projections/targets.json", body: `${JSON.stringify(createDefaultProjectionTargetManifest(), null, 2)}\n` });
 
   // The repository root is the trusted containment boundary (it may itself be reached through a
   // symlink); only paths below it are checked. Creating it keeps init usable on a fresh directory.
@@ -251,7 +139,7 @@ export function initializeArchContextModel(
       ...(options.infer && inferred.length === 0
         ? { warnings: ["Inference found no candidate directories. Wrote the placeholder capability.architecture.context."] }
         : {}),
-      instructionsProjection
+      instructionsProjection: false
     };
   } catch (error) {
     for (const path of created.reverse()) rmSync(resolve(root, path), { force: true });

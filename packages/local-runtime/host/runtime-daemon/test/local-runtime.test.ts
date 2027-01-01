@@ -310,7 +310,7 @@ describe("local runtime foundation", () => {
     try {
       mkdirSync(join(root, "packages", "ignored"), { recursive: true });
       writeFileSync(join(root, "Cargo.toml"), '[workspace]\nmembers = ["packages/*"]\nexclude = ["packages/ignored"]\n');
-      const init = await daemon.init(root, "Empty", { infer: true, modelOnly: true });
+      const init = await daemon.init(root, "Empty", { infer: true });
       expect(init).toMatchObject({ ok: true, data: { inferredNodeIds: [], warnings: [expect.stringContaining("capability.architecture.context")] } });
       expect(existsSync(join(root, ".archcontext/model/nodes/capability.architecture.context.yaml"))).toBe(true);
     } finally {
@@ -323,7 +323,7 @@ describe("local runtime foundation", () => {
     const root = tempRepo();
     const daemon = await createStartedTestDaemon();
     try {
-      expect((await daemon.init(root, "Model only", { modelOnly: true })).ok).toBe(true);
+      expect((await daemon.init(root, "Model only")).ok).toBe(true);
       const directory = join(root, ".archcontext/generated");
       expect(existsSync(directory)).toBe(false);
       mkdirSync(directory, { recursive: true });
@@ -340,6 +340,54 @@ describe("local runtime foundation", () => {
       removeTempRepo(root);
     }
   });
+
+  test("#764 configured legacy projection stays byte-identical after machine-only sync", async () => {
+    const root = createInitializedGitRepo();
+    const daemon = await createStartedTestDaemon({ codeFacts: new BuiltinCodeFactsAdapter() });
+    try {
+      const manifestPath = join(root, ".archcontext/manifest.yaml");
+      // A legacy fixture explicitly opted into instruction rendering.
+      writeFileSync(manifestPath, readFileSync(manifestPath, "utf8").replace("instructions: false", "instructions: true"));
+      mkdirSync(join(root, "src"), { recursive: true });
+      writeFileSync(join(root, "src/example.ts"), "export const answer = 1;\n");
+      for (const file of ["AGENTS.md", "CLAUDE.md"]) writeFileSync(join(root, "src", file), "# User authored note\n\nKeep these bytes.\n");
+      const node = loadNativeModelFromArchContext(root).nodes.find(node => node.kind === "capability")!;
+      const nodePath = join(root, ".archcontext/model/nodes", node.id + ".yaml");
+      writeFileSync(nodePath, JSON.stringify({ ...node, source: { include: ["src/**"] }, extensions: {
+        contractFiles: { agents: "src/AGENTS.md", claude: "src/CLAUDE.md" }
+      }}));
+      gitCommitAll(root, "legacy model and source");
+      syncCodeFactsFixture(root);
+      const adopted = await runArchitectureDocsProjectionCommand({ action: "apply", profile: "repo-harness/v1", approved: true }, root, daemon);
+      expect(adopted.ok, JSON.stringify(adopted)).toBe(true);
+      gitCommitAll(root, "existing explicitly projected files");
+      const archived = Object.fromEntries(listGitVisibleFiles(root).filter(path =>
+        path.startsWith("docs/architecture/") || path === "src/AGENTS.md" || path === "src/CLAUDE.md"
+      ).map(path => [path, readFileSync(join(root, path), "utf8")]));
+      expect(Object.keys(archived).length).toBeGreaterThan(3);
+      expect(archived["src/AGENTS.md"]).toContain("Keep these bytes.");
+      expect(archived["src/AGENTS.md"]).toContain("<!-- BEGIN ARCHCONTEXT");
+
+      writeFileSync(nodePath, JSON.stringify({ ...JSON.parse(readFileSync(nodePath, "utf8")), summary: "Changed authoritative model summary." }));
+      writeFileSync(join(root, "src/example.ts"), "export const answer = 2;\n");
+      const sourceDigest = computeWorktreeDigest(root, listGitVisibleFiles(root));
+      const render = spyOn(projectionEngine, "renderArchitectureDocumentationProjection");
+      try {
+        const sync = await daemon.sync(root);
+        expect(sync.ok, JSON.stringify(sync)).toBe(true);
+        expect(sync.data).toMatchObject({ schemaVersion: "archcontext.sync/v3", worktreeDigest: sourceDigest, codeFacts: { workspaceDigest: expect.stringMatching(/^sha256:/) } });
+        expect(sync.data).not.toHaveProperty("projection");
+        expect((await daemon.sync(root)).ok).toBe(true);
+        expect(render.mock.calls.length).toBe(0);
+      } finally { render.mockRestore(); }
+      for (const [path, bytes] of Object.entries(archived)) expect(readFileSync(join(root, path), "utf8")).toBe(bytes);
+      expect(existsSync(join(root, ".archcontext/projections/targets.json"))).toBe(false);
+      expect(runSyncCheckCommand(root)).toMatchObject({ ok: true, data: { fresh: false } });
+    } finally {
+      await daemon.stop();
+      removeTempRepo(root);
+    }
+  }, 60_000);
 
   test("init, validate, sync, context, and status share one runtime session", async () => {
     const root = tempRepo();
@@ -365,7 +413,7 @@ describe("local runtime foundation", () => {
       const sync = await daemon.sync(root);
       expect(sync.ok).toBe(true);
       expect(sync.data).toMatchObject({
-        schemaVersion: "archcontext.sync/v2",
+        schemaVersion: "archcontext.sync/v3",
         worktreeDigest: expect.stringMatching(/^sha256:/),
         modelDigest: expect.stringMatching(/^sha256:/)
       });
@@ -1218,6 +1266,8 @@ describe("local runtime foundation", () => {
     try {
       daemon = await createStartedTestDaemon();
       await daemon.init(root, "Root Contract App");
+      const legacyManifest = join(root, ".archcontext/manifest.yaml");
+      writeFileSync(legacyManifest, readFileSync(legacyManifest, "utf8").replace("instructions: false", "instructions: true"));
       const nodePath = join(root, ".archcontext/model/nodes/capability.architecture.context.yaml");
       writeFileSync(nodePath, `${readText(nodePath)}extensions:\n  contractFiles:\n    agents: "AGENTS.md"\n    claude: "CLAUDE.md"\n`);
       const human = "# Human routing\n\nKeep these trailing spaces.  \n\n\n";
@@ -1243,6 +1293,8 @@ describe("local runtime foundation", () => {
     const root = createInitializedGitRepo();
     let daemon: Awaited<ReturnType<typeof createStartedTestDaemon>> | undefined;
     try {
+      const modelManifestPath = join(root, ".archcontext/manifest.yaml");
+      writeFileSync(modelManifestPath, readFileSync(modelManifestPath, "utf8").replace("instructions: false", "instructions: true"));
       const nodePath = join(root, ".archcontext/model/nodes/capability.architecture.context.yaml");
       const baseNode = readText(nodePath);
       const designate = (agents: string, claude: string) => writeFileSync(nodePath, `${baseNode}extensions:\n  contractFiles:\n    agents: "${agents}"\n    claude: "${claude}"\n`);
@@ -1344,6 +1396,8 @@ describe("local runtime foundation", () => {
     try {
       daemon = await createStartedTestDaemon({ clock: () => "2026-08-08T10:50:00.000Z" });
       await daemon.init(root, "Root Contract CRLF App");
+      const legacyManifest = join(root, ".archcontext/manifest.yaml");
+      writeFileSync(legacyManifest, readFileSync(legacyManifest, "utf8").replace("instructions: false", "instructions: true"));
       execFileSync("git", ["config", "core.autocrlf", "false"], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
       const nodePath = join(root, ".archcontext/model/nodes/capability.architecture.context.yaml");
       writeFileSync(nodePath, `${readText(nodePath)}extensions:\n  contractFiles:\n    agents: "AGENTS.md"\n    claude: "CLAUDE.md"\n`);
@@ -1381,6 +1435,8 @@ describe("local runtime foundation", () => {
     try {
       daemon = await createStartedTestDaemon({ clock: () => "2026-08-08T10:40:00.000Z" });
       await daemon.init(root, "Agent Context App");
+      const legacyManifest = join(root, ".archcontext/manifest.yaml");
+      writeFileSync(legacyManifest, readFileSync(legacyManifest, "utf8").replace("instructions: false", "instructions: true"));
       writeFileSync(
         join(root, ".archcontext/model/nodes/capability.architecture.context.yaml"),
         `${readText(join(root, ".archcontext/model/nodes/capability.architecture.context.yaml")).trimEnd()}\nsource:\n  include:\n    - "src/**"\n`,

@@ -110,15 +110,6 @@ export const ResolvePathsBatchResultSchema = SchemaDocument({
 });
 export type ResolvePathsBatchResultV1 = Static<typeof ResolvePathsBatchResultSchema>;
 
-/** #642: Non-intrusive host-ownership isolation controls for `archctx init` and `archctx sync`. */
-export const HostOwnershipIsolationOptionsSchema = StrictObject({
-  modelOnly: Type.Optional(Type.Boolean()),
-  noHooks: Type.Optional(Type.Boolean()),
-  noSkills: Type.Optional(Type.Boolean()),
-  noInstructions: Type.Optional(Type.Boolean())
-});
-export type HostOwnershipIsolationOptions = Static<typeof HostOwnershipIsolationOptionsSchema>;
-
 /** #640 & #642: Unified gate output for `archctx check --changed` and `archctx check --base <ref> [--slice]`. */
 export const CliCheckChangedOutputSchema = StrictObject({
   schemaVersion: Const(CLI_CHECK_SCHEMA_VERSION),

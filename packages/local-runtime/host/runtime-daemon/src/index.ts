@@ -386,20 +386,12 @@ export class ArchctxDaemon implements LocalRuntimeClient {
   async init(root: string, productName?: string, options: RuntimeInitOptions = {}): Promise<JsonEnvelope> {
     try {
       this.assertRunning();
-      const modelOnly = options.modelOnly === true;
-      const noHooks = modelOnly || options.noHooks === true;
-      const noSkills = modelOnly || options.noSkills === true;
-      const noInstructions = modelOnly || options.noInstructions === true;
       return await this.withWriter(async () => {
         refuseInterruptedChangeSet(root);
         let initResult: ReturnType<typeof initializeArchContextModel>;
         try {
           initResult = initializeArchContextModel(root, productName, {
-            infer: options.infer === true,
-            modelOnly,
-            noHooks,
-            noSkills,
-            noInstructions
+            infer: options.infer === true
           });
         }
         catch (error) {
@@ -413,7 +405,7 @@ export class ArchctxDaemon implements LocalRuntimeClient {
           worktreeDigest: session.snapshot.worktreeDigest,
           modelDigest: session.modelDigest,
           hostOwnership: {
-            modelOnly,
+            modelOnly: true,
             hooksInstalled: false,
             skillsInstalled: false,
             instructionsProjection: initResult.instructionsProjection
@@ -425,10 +417,7 @@ export class ArchctxDaemon implements LocalRuntimeClient {
     } catch (error) { throw publicOperationFailure(error); }
   }
 
-  /**
-   * Idempotent, atomic architecture documentation projection (#641, #642): separated from
-   * CodeGraph shared-base seeding (`archctx index seed`). Does not create or mutate `.codegraph/`.
-   */
+  /** Refresh the local machine facts and validate the model; never publish human projections. */
   async sync(root: string, options: RuntimeSyncOptions = {}): Promise<JsonEnvelope> {
     try {
       this.assertRunning();
@@ -442,44 +431,27 @@ export class ArchctxDaemon implements LocalRuntimeClient {
 
   private async syncUnchecked(root: string, options: RuntimeSyncOptions = {}): Promise<JsonEnvelope> {
     this.assertRunning();
-    const prepared = await this.withWriter(async () => {
+    return this.withWriter(async () => {
       refuseInterruptedChangeSet(root);
       const session = await this.openSession(root);
       const validation = await this.modelStore.validateModel(session.workspace);
       session.modelDigest = validation.modelDigest;
-      if (!validation.valid) return { status: "invalid" as const, envelope: modelValidationEnvelope(validation) };
-      return { status: "ready" as const, session, validation };
+      if (!validation.valid) return modelValidationEnvelope(validation);
+
+      this.codeFacts.prepareSync?.(session.workspace.root);
+      const codeFacts = await this.codeFacts.sync({
+        workspace: session.workspace,
+        ...(options.changedPaths === undefined ? {} : { changedPaths: options.changedPaths })
+      });
+      return okEnvelope("sync", {
+        schemaVersion: "archcontext.sync/v3",
+        repositoryId: session.workspace.repositoryId,
+        headSha: session.workspace.headSha,
+        worktreeDigest: computeWorktreeDigest(session.workspace.root, listGitVisibleFiles(session.workspace.root)),
+        modelDigest: validation.modelDigest,
+        codeFacts
+      } as unknown as Json);
     });
-    if (prepared.status === "invalid") return prepared.envelope;
-    const { session, validation } = prepared;
-    const profile = committedArchitectureDocsProfile(session.workspace.root);
-    const includeInstructions = options.noInstructions === true
-      ? false
-      : loadArchitectureProjectionInstructionsEnabled(session.workspace.root);
-    let projectionData: Json | undefined;
-    if (profile === REPO_HARNESS_PROJECTION_PROFILE) {
-      // Delegate to docsProjection outside withWriter so applyUpdate can acquire the writer lock cleanly.
-      const applied = await this.docsProjection(session.workspace.root, {
-        action: "apply",
-        profile,
-        approved: true,
-        includeInstructions,
-        expectedWorktreeDigest: computeWorktreeDigest(session.workspace.root, listGitVisibleFiles(session.workspace.root)),
-        indexSynced: true
-      } as RuntimeDocsProjectionCommandOptions);
-      if (!applied.ok) return applied;
-      projectionData = applied.data;
-    }
-    return okEnvelope("sync", {
-      schemaVersion: "archcontext.sync/v2",
-      profile,
-      includeInstructions,
-      repositoryId: session.workspace.repositoryId,
-      headSha: session.workspace.headSha,
-      worktreeDigest: computeWorktreeDigest(session.workspace.root, listGitVisibleFiles(session.workspace.root)),
-      modelDigest: validation.modelDigest,
-      ...(projectionData ? { projection: projectionData } : {})
-    } as unknown as Json);
   }
 
   async indexSeed(root: string, options: BuiltinIndexSeedOptions = {}): Promise<JsonEnvelope> {

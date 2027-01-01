@@ -103,13 +103,14 @@ describe("validateModel applies the committed projection profile (#726)", () => 
     }
   });
 
-  test("a model-only init satisfies repo-harness/v1; with instruction projection the placeholder claims no root file", async () => {
-    for (const modelOnly of [true, false]) {
+  test("fresh init selects an existing root authority pair but never invents missing contracts", async () => {
+    for (const hasRootContracts of [true, false]) {
       const root = mkdtempSync(join(tmpdir(), "archctx-validate-"));
       try {
-        initializeArchContextModel(root, "Profile Test", { infer: true, modelOnly });
+        if (hasRootContracts) for (const file of ["AGENTS.md", "CLAUDE.md"]) writeFileSync(join(root, file), "# Existing human authority\n");
+        initializeArchContextModel(root, "Profile Test", { infer: true });
         commitProfile(root, '{"profile":"repo-harness/v1"}');
-        expect((await validate(root)).valid).toBe(modelOnly);
+        expect((await validate(root)).valid).toBe(hasRootContracts);
       } finally {
         rmSync(root, { recursive: true, force: true });
       }

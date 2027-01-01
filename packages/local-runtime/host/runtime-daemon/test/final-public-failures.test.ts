@@ -178,12 +178,12 @@ test("public init preserves a racing canonical model preimage with typed refusal
   const root = createGitRepo();
   const { daemon, store } = fixture();
   await daemon.start();
-  const relative = ".archcontext/projections/targets.json";
+  const relative = ".archcontext/policies/review.yaml";
   const external = "racing canonical destination; preserve these bytes\n";
   const before = publicWriterFiles(root);
   let reached = 0;
   setDescriptorRelativeWriteTestHook(() => {
-    if (!existsSync(join(root, ".archcontext/projections"))) return;
+    if (!existsSync(join(root, ".archcontext/policies"))) return;
     reached++;
     setDescriptorRelativeWriteTestHook(undefined);
     writeFileSync(join(root, relative), external, "utf8");

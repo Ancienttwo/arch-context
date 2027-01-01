@@ -8,8 +8,7 @@ const INIT_FILES = [
   ".archcontext/manifest.yaml",
   ".archcontext/product.yaml",
   ".archcontext/model/nodes/capability.architecture.context.yaml",
-  ".archcontext/policies/review.yaml",
-  ".archcontext/projections/targets.json"
+  ".archcontext/policies/review.yaml"
 ];
 
 function tempRoots(): { base: string; root: string; outside: string } {
@@ -66,7 +65,7 @@ describe("workspace inference", () => {
       }
       symlinkSync(outside, join(root, "crates", "linked"), "junction");
       symlinkSync(outside, join(root, ".plugins", "linked"), "junction");
-      const result = initializeArchContextModel(root, "Mixed", { infer: true, modelOnly: true });
+      const result = initializeArchContextModel(root, "Mixed", { infer: true });
       expect(result.inferredNodeIds).toEqual([
         "capability.plugins.foo", "capability.crates.one", "capability.crates.two", "capability.go.build", "capability.go.cli",
         "capability.go.data-service", "capability.js.web", "capability.workspace.mod-1", "capability.python.api-client",
@@ -105,7 +104,7 @@ describe("workspace inference", () => {
         mkdirSync(join(root, path, ".."), { recursive: true });
         writeFileSync(join(root, path), body);
       }
-      const { inferredNodeIds } = initializeArchContextModel(root, "Processes", { infer: true, modelOnly: true });
+      const { inferredNodeIds } = initializeArchContextModel(root, "Processes", { infer: true });
       expect(inferredNodeIds.filter((id) => id.startsWith("process."))).toEqual([
         "process.compose.api", "process.compose.db", "process.compose.inline",
         "process.workspace.tool",
@@ -177,6 +176,8 @@ describe("initializeArchContextModel is create-only (#167)", () => {
         }
       }
       expect(existsSync(join(root, ".archcontext/generated/ARCHITECTURE.md"))).toBe(false);
+      expect(existsSync(join(root, ".archcontext/projections/targets.json"))).toBe(false);
+      expect(Bun.YAML.parse(readFileSync(join(root, INIT_FILES[0]!), "utf8"))).toMatchObject({ projection: { instructions: false } });
     } finally {
       rmSync(base, { recursive: true, force: true });
     }
@@ -298,16 +299,29 @@ describe("initializeArchContextModel is create-only (#167)", () => {
     } finally { rmSync(base, { recursive: true, force: true }); }
   });
 
+  test("initialization preserves an obsolete projection target manifest without reading it", () => {
+    const { base, root } = tempRoots();
+    try {
+      const directory = join(root, ".archcontext/projections");
+      mkdirSync(directory, { recursive: true });
+      const old = join(directory, "targets.json");
+      writeFileSync(old, "historical edited bytes\n");
+      initializeArchContextModel(root, "Fresh Model");
+      expect(readFileSync(old, "utf8")).toBe("historical edited bytes\n");
+      expect(existsSync(join(root, "docs/architecture"))).toBe(false);
+    } finally { rmSync(base, { recursive: true, force: true }); }
+  });
+
   test("a failure part-way removes the files that init created", () => {
     const { base, root } = tempRoots();
     try {
       // The last file's parent is a regular file, so its write fails after the others were created.
       mkdirSync(join(root, ".archcontext"), { recursive: true });
-      writeFileSync(join(root, ".archcontext/projections"), "not a directory", "utf8");
+      writeFileSync(join(root, ".archcontext/policies"), "not a directory", "utf8");
 
       expect(() => initializeArchContextModel(root, "Rollback App")).toThrow();
       for (const path of INIT_FILES.slice(0, -1)) expect(existsSync(join(root, path))).toBe(false);
-      expect(lstatSync(join(root, ".archcontext/projections")).isFile()).toBe(true);
+      expect(lstatSync(join(root, ".archcontext/policies")).isFile()).toBe(true);
     } finally {
       rmSync(base, { recursive: true, force: true });
     }

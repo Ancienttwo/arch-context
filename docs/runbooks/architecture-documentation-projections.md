@@ -2,9 +2,9 @@
 
 ## Ownership
 
-- The canonical model is written independently of documentation. Model initialization, ChangeSets, and model-only sync no longer create the old `.archcontext/generated/ARCHITECTURE.md` placeholder or sweep its directory. Existing files there are retained; retiring a known historical file is an explicit, separately reviewed operation. Actual configured documentation projections still use the declared target writer and its ownership checks.
+- The canonical model is written independently of documentation. Model initialization writes canonical model data only; ordinary sync validates the model and refreshes actual machine code facts, without rendering documentation or modifying existing projection bytes. Neither initialization, ChangeSets, nor sync creates the old `.archcontext/generated/ARCHITECTURE.md` placeholder or sweeps its directory. Existing files there are retained; retiring a known historical file is an explicit, separately reviewed operation. Actual configured documentation projections still use the declared target writer and its ownership checks.
 
-- `.archcontext/projections/targets.json` declares placement rules.
+- The obsolete `.archcontext/projections/targets.json` is no longer generated; existing bytes are left untouched. The committed docs projection manifest remains the explicit writer authority until scoped retirement.
 - `docs/architecture/.projection-manifest.json` records the renderer, profile, layout and code-facts provider and version in a header, the one Git-visible model anchor `semanticBaseline.modelDigest`, the semantic baseline of each capability, and one row per projection target. It records only machine-independent content digests. The model-global source digest, the provenance block, the global projection, receipt and source tree digests and the target and file counts are not committed: a reader computes the projection digest (renderer, profile and every row's `outputDigest`) from the rows when it needs them. Rows record no source digest: freshness compares rendered output, not source (ADR-0056). The code-facts digest, index state and status, HEAD and worktree digest are per-run facts returned as `runtimeSnapshot` and never committed, so two machines projecting the same commit write the same manifest (ADR-0047).
 - The manifest's shape is published in archctx-contracts: the `ArchitectureDocsProjectionManifestV5` type, the `architectureDocsProjectionManifestIssues` check, and `schemas/runtime/projection-manifest.schema.json`. The `schemaVersion` is `archcontext.architecture-docs-projection-manifest/v5`, and consumers detect it through the `projection-manifest-contract-v5` capability. The renderer validates every manifest it writes against that contract and reads a committed manifest back only through it: a manifest that fails the contract is refused with `projection-manifest-invalid` (restore it from Git), and a v1, v2, v3 or v4 manifest with `projection-manifest-upgrade-required` (see "Upgrading to manifest v5").
 - The byte layout keeps independent changes on separate lines, so two branches that change different capabilities merge without a conflict. The header lines change only on a protocol upgrade. Each capability entry (`capabilityId`, `memberNodeIds`, `semanticFingerprint`, `flowProofFingerprint`, `proofStatus`, `facets`, `selectorEvidenceDigest`) is its own block, sorted by id. `targets` is keyed by targetId: the key is on one line and the row is one JSON line under it, with keys in the order `type`, `scope`, `path`, `ownership`, `format`, `outputDigest`. Two branches that change the model still conflict on the `modelDigest` line, on purpose: the merged model needs its own projection.
@@ -15,9 +15,9 @@
 - Text outside generated markers is human-owned and must be preserved.
 - Agent-authored rationale or ADR prose is advisory draft material until deterministic validation and explicit approval.
 
-## Normal Flow
+## Explicit existing projection flow
 
-archctx requires a Git worktree. Outside one, projection commands fail with `AC_REPO_NOT_FOUND` (`reasonCode: "git-worktree-required"`).
+Ordinary initialization and sync do not use this writer; the flow below applies only to explicitly managed existing projections during retirement. archctx requires a Git worktree. Outside one, projection commands fail with `AC_REPO_NOT_FOUND` (`reasonCode: "git-worktree-required"`).
 
 1. Run `archctx docs drift`.
 2. If drift exists, run `archctx docs plan --id <changeset-id>`.

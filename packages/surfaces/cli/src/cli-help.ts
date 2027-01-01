@@ -132,7 +132,7 @@ export const CLI_HELP_EXAMPLES = [
   "archctx impact --batch-file paths.json --json",
   "archctx impact --base HEAD~1 --head HEAD --json",
   "archctx init --name MyApp",
-  "archctx init --infer --model-only --json",
+  "archctx init --infer --json",
   "archctx index seed --json",
   "archctx sync --json",
   "archctx sync --check --no-instructions --json",
@@ -208,15 +208,11 @@ export function cliHelpEnvelope(command: string, args: string[]): JsonEnvelope {
   case "init":
     return okEnvelope("help", {
       command: "archctx init",
-      usage: "archctx init [--name <product-name>] [--infer] [--model-only] [--no-hooks] [--no-skills] [--no-instructions]",
-      description: "Initialize the repository architecture model under .archcontext/.",
+      usage: "archctx init [--name <product-name>] [--infer]",
+      description: "Initialize only the repository architecture model under .archcontext/. No human projection targets or instruction files are generated.",
       options: {
         "--name <product-name>": "Product name (default: ArchContext Project).",
         "--infer": "Deterministically infer initial capability boundaries from workspace directories.",
-        "--model-only": "Shorthand for --no-hooks --no-skills --no-instructions; persists projection.instructions: false in manifest.yaml.",
-        "--no-hooks": "Do not install or configure host hooks.",
-        "--no-skills": "Do not install or modify skill files.",
-        "--no-instructions": "Disable AGENTS.md/CLAUDE.md instruction-block projection in manifest.yaml.",
         "--help, -h": "Show help without initializing the repository."
       }
     });
@@ -224,10 +220,10 @@ export function cliHelpEnvelope(command: string, args: string[]): JsonEnvelope {
     return okEnvelope("help", {
       command: "archctx sync",
       usage: "archctx sync [--check] [--no-instructions] [--changed <path>...] [--json]",
-      description: "Compile or check generated architecture documentation projections in-process.",
+      description: "Validate the model and refresh local machine code facts, without writing human projections. --check remains a read-only diagnostic of existing explicitly configured projections.",
       options: {
         "--check": "Read-only freshness check; exits 0 when fresh, 2 when drifted/pending, 1 on error.",
-        "--no-instructions": "Skip AGENTS.md/CLAUDE.md agent-context targets (surface existing regions as human-review orphans instead of overwriting).",
+        "--no-instructions": "Only for --check: exclude instruction targets from the explicit projection diagnostic. Sync never writes instruction files.",
         "--changed <path>": "Optional changed path hint.",
         "--json": "Accepted for symmetry; output is always JSON."
       }

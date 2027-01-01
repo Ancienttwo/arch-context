@@ -80,7 +80,7 @@ function createFixtureRepo(baseDir: string, name: string): {
   writeSource(primary, "src/core/math.ts", `export function add_${name}(a: number, b: number): number {\n  return a + b;\n}\n`);
   writeSource(primary, "src/app/main.ts", `import { add_${name} } from "../core/math";\nexport function run_${name}(): number {\n  return add_${name}(1, 2);\n}\n`);
   writeSource(primary, "scripts/check.py", `def check_${name}(value: str) -> str:\n    return value.strip()\n`);
-  initializeArchContextModel(primary, `Host Fixture ${name}`, { noHooks: true, noSkills: true, noInstructions: true });
+  initializeArchContextModel(primary, `Host Fixture ${name}`);
   git(primary, "add", "-A");
   git(primary, "commit", "-qm", `initial ${name}`);
 
