@@ -83,6 +83,8 @@ async function projectedOrigin(daemon: Awaited<ReturnType<typeof startDaemon>>) 
   writeFileSync(join(dev, "README.md"), "# writer CLI fixture\n", "utf8");
   writeFileSync(join(dev, "app/src/index.ts"), "export const app = 1;\n", "utf8");
   initializeArchContextModel(dev, "Writer CLI Fixture");
+  const config = join(dev, ".archcontext/manifest.yaml");
+  writeFileSync(config, readFileSync(config, "utf8").replace("instructions: false", "instructions: true"));
   declareOptionalCodeFacts(dev);
   rmSync(join(dev, ".archcontext/model/nodes/capability.architecture.context.yaml"), { force: true });
   writeFileSync(join(dev, ".archcontext/model/nodes/capability.app.service.yaml"), stableYaml({
