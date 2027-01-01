@@ -152,14 +152,13 @@ describe("stateless native context sources", () => {
       expect(fixed.inputs.every(input => input.contentDigest === null || input.contentDigest.startsWith("sha256:"))).toBe(true);
     } finally { fixture.cleanup(); }
   });
-  test.each(["manifest", "node", "contract", "document"])("dirty %s changes only the explicit worktree source", kind => {
+  test.each(["manifest", "node", "contract"])("dirty %s changes only the explicit worktree source", kind => {
     const fixture = createNativeFixture();
     try {
       const fixed = exportNativeContext(fixture.root, { source: "ref", ref: "HEAD" });
       if (kind === "manifest") writeFixtureFile(fixture.root, ".archcontext/manifest.yaml", stableYaml({ schemaVersion: "archcontext.manifest/v1", model: { layout: "split", root: ".archcontext/model" }, runtime: { contextBudgetBytes: 1 } }));
       if (kind === "node") rewriteCapability(fixture.root, value => { value.name = "Dirty name"; });
       if (kind === "contract") appendFileSync(join(fixture.root, "AGENTS.md"), "Dirty contract\n");
-      if (kind === "document") appendFileSync(join(fixture.root, MODULE_DOCUMENT), "Dirty human text\n");
       expect(exportNativeContext(fixture.root, { source: "ref", ref: "HEAD" })).toEqual(fixed);
       expect(exportNativeContext(fixture.root, { source: "worktree" }).inputDigest).not.toBe(fixed.inputDigest);
     } finally { fixture.cleanup(); }
@@ -217,7 +216,8 @@ describe("stateless native context sources", () => {
       expect(missing.contracts).toHaveLength(2);
       for (const contract of missing.contracts) expect(contract).toMatchObject({ presence: "missing", text: null, byteLength: null, byteDigest: null });
       expect(missing.inputs.filter(input => input.role === "contract")).toHaveLength(2);
-      expect(missing.documents.find(document => document.path === MODULE_DOCUMENT)!.section3.state).toBe("missing");
+      expect(missing.inputs.some(input => input.path === MODULE_DOCUMENT)).toBe(false);
+      expect(missing).not.toHaveProperty("documents");
       writeFixtureFile(fixture.root, "CLAUDE.md", "");
       const present = exportNativeContext(fixture.root, { source: "worktree" });
       expect(present.contracts.find(contract => contract.path === "CLAUDE.md")).toMatchObject({ presence: "present", text: "", byteLength: 0 });
@@ -268,7 +268,7 @@ describe("stateless native context sources", () => {
       expect(reason(() => exportNativeContext(fixture.root, { source: "worktree" })).reasonCode).toBe(expected as NativeContextReasonCode);
     } finally { fixture.cleanup(); }
   });
-  test.each(["add-model", "delete-model", "rename-model", "edit-contract", "delete-contract", "edit-document", "delete-document", "move-head"])("observed %s during the read yields retryable drift", kind => {
+  test.each(["add-model", "delete-model", "rename-model", "edit-contract", "delete-contract", "move-head"])("observed %s during the read yields retryable drift", kind => {
     const fixture = createNativeFixture(); let edited = false;
     try {
       const error = reason(() => exportNativeContext(fixture.root, { source: "worktree" }, { onBoundary: stage => {
@@ -278,14 +278,12 @@ describe("stateless native context sources", () => {
         if (kind === "rename-model") renameSync(join(fixture.root, CAP_PATH), join(fixture.root, CAP_PATH.replace(".yaml", ".yml")));
         if (kind === "edit-contract") appendFileSync(join(fixture.root, "AGENTS.md"), "changed");
         if (kind === "delete-contract") unlinkSync(join(fixture.root, "CLAUDE.md"));
-        if (kind === "edit-document") appendFileSync(join(fixture.root, MODULE_DOCUMENT), "changed");
-        if (kind === "delete-document") unlinkSync(join(fixture.root, MODULE_DOCUMENT));
         if (kind === "move-head") fixtureGit(fixture.root, ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "--quiet", "-m", "new head"]);
       } }));
       expect(error.reasonCode).toBe("native-context-input-changed");
     } finally { fixture.cleanup(); }
   });
-  test.each(["AGENTS.md", "CLAUDE.md", MODULE_DOCUMENT])("missing-to-empty-present %s is re-observed", path => {
+  test.each(["AGENTS.md", "CLAUDE.md"])("missing-to-empty-present %s is re-observed", path => {
     const fixture = createNativeFixture({ missingContracts: true, document: null });
     try { expect(reason(() => exportNativeContext(fixture.root, { source: "worktree" }, { onBoundary: stage => { if (stage === "after-first-observation") writeFixtureFile(fixture.root, path, ""); } })).reasonCode).toBe("native-context-input-changed"); }
     finally { fixture.cleanup(); }
@@ -298,6 +296,27 @@ describe("stateless native context sources", () => {
         const path = join(fixture.root, "AGENTS.md"); const bytes = readFileSync(path); unlinkSync(path); writeFileSync(path, bytes);
       } }));
       expect(error.reasonCode).toBe("native-context-input-changed");
+    } finally { fixture.cleanup(); }
+  });
+  test("human projection inputs are not read, even when dirty, missing, invalid or moved during capture", () => {
+    const fixture = createNativeFixture();
+    try {
+      const fixed = exportNativeContext(fixture.root, { source: "ref", ref: fixture.commit });
+      const before = exportNativeContext(fixture.root, { source: "worktree" });
+      expect(before.inputDigest).toBe(fixed.inputDigest);
+      expect(before).not.toHaveProperty("documents");
+      expect(before.capabilityProfiles[0]).not.toHaveProperty("modulePath");
+      expect(before.inputs.some(input => input.path.startsWith("docs/architecture/"))).toBe(false);
+      writeFixtureFile(fixture.root, MODULE_DOCUMENT, "Malformed generated marker and retained human prose.");
+      expect(exportNativeContext(fixture.root, { source: "worktree" })).toEqual(before);
+      const captured = exportNativeContext(fixture.root, { source: "worktree" }, { onBoundary: stage => {
+        if (stage === "after-first-observation") unlinkSync(join(fixture.root, MODULE_DOCUMENT));
+      } });
+      expect(captured).toEqual(before);
+      expect(exportNativeContext(fixture.root, { source: "ref", ref: fixture.commit })).toEqual(fixed);
+      writeFixtureFile(fixture.root, MODULE_DOCUMENT, "New human-only file, not selected.");
+      expect(exportNativeContext(fixture.root, { source: "worktree" })).toEqual(before);
+      expect(readFileSync(join(fixture.root, MODULE_DOCUMENT), "utf8")).toBe("New human-only file, not selected.");
     } finally { fixture.cleanup(); }
   });
   test("unrelated source/doc edits do not move the selected input digest", () => {

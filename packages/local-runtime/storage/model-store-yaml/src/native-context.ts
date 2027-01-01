@@ -5,11 +5,11 @@ import {
   ARCHCONTEXT_PRODUCT_VERSION, ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH, MODEL_SNAPSHOT_SCHEMA_VERSION, modelSnapshotInputDigest, isModelSnapshotOwnerQuery, type ModelSnapshotV1, type ModelSnapshotInput, FailureError, toEnvelope, NATIVE_CONTEXT_LIMITS, NATIVE_CONTEXT_PROFILE, NATIVE_CONTEXT_SCHEMA_VERSION, NativeContextError, assertNativeContextLimit,
   assertNativeContextPath, canonicalize, nativeContextInputDigest, nativeAllowedNodeKinds, nativeByteCompare,
   nativeContextModelIssues, okEnvelope, type Json, type NativeCapabilityProfile, type NativeContextContract,
-  type NativeContextDocument, type NativeContextExportV1, type NativeContextInput, type NativeContextModel,
+  type NativeContextExportV2, type NativeContextInput, type NativeContextModel,
   type NativeContextSchemas, type NativeContextSnapshot, type NativeModelRecord
 } from "@archcontext/contracts";
-import { ADR_FILE_PATH, DuplicateModelKeyError, parseArchitectureDecisionRecord, readAdrAppliesTo, parseJsonOrStableYaml, resolveArchitectureOwnersForPaths, resolveResultData, type NativeNode } from "@archcontext/core/architecture-domain";
-import { analyzeNativeDocument, absentNativeSection, parseRepoHarnessNodeProfile, parseArchitectureDocumentationProfile, repoHarnessIncludeAnchors, resolveArchitectureDocumentationLayout, type ProjectionLayoutNode } from "@archcontext/core/projection-engine";
+import { ADR_FILE_PATH, DuplicateModelKeyError, parseArchitectureDecisionRecord, readAdrAppliesTo, parseJsonOrStableYaml, resolveArchitectureOwnersForPaths, resolveResultData, parseRepoHarnessCapabilityProfile, sourceIncludeAnchors, type NativeNode } from "@archcontext/core/architecture-domain";
+import { parseArchitectureDocumentationProfile } from "@archcontext/core/projection-engine";
 import { assertNativeGitRevision, decodeUtf8, readGitBlobTree, readGitBlobs, readNativeGitRoot, readOnlyGit, resolveNativeGitSnapshot, type GitBlobTreeEntry } from "../../git-adapter/src/blob-reader";
 import { MODEL_VALIDATION_ENTRIES, isCollectableModelFile, modelFileFromBody, validateModelFiles, type ModelFile } from "./index";
 import nodeSchema from "../../../../../schemas/repo/architecture-node.schema.json";
@@ -20,8 +20,13 @@ const SCHEMAS = { node: nodeSchema, relation: relationSchema, flow: flowSchema }
 const MANIFEST = ".archcontext/manifest.yaml";
 const MODEL_KINDS = ["nodes", "relations", "flows"] as const;
 type ModelKind = (typeof MODEL_KINDS)[number];
-type InputSpec = Pick<NativeContextInput, "path" | "role" | "requirement">;
-interface CapturedInput { input: NativeContextInput; bytes: Buffer | null; identity: string }
+// The independent complete model validation uses private descriptors, never native wire roles.
+type CaptureDescriptor = Omit<NativeContextInput, "role" | "requirement"> & {
+  role: NativeContextInput["role"] | "validation-input";
+  requirement: NativeContextInput["requirement"] | "optional";
+};
+type InputSpec = Pick<CaptureDescriptor, "path" | "role" | "requirement">;
+interface CapturedInput { input: CaptureDescriptor; bytes: Buffer | null; identity: string }
 export type NativeContextSelector = { source: "ref"; ref: string } | { source: "worktree" };
 /** Deterministic test/read observers. No CLI flag or retry loop exposes them. */
 export interface NativeContextReadHooks { onBoundary?: (boundary: string, details: { path?: string; observation?: number }) => void }
@@ -374,8 +379,8 @@ function profiles(model: NativeContextModel): NativeCapabilityProfile[] {
     const files = extensions?.contractFiles === undefined ? undefined : record(extensions.contractFiles);
     if (typeof files?.agents !== "string" || typeof files?.claude !== "string" || !files.agents || !files.claude) throw new NativeContextError("native-context-profile-incomplete", { nodeId: node.id, field: "extensions.contractFiles" });
     assertNativeContextPath(files.agents); assertNativeContextPath(files.claude);
-    let profile: ReturnType<typeof parseRepoHarnessNodeProfile>;
-    try { profile = parseRepoHarnessNodeProfile(node as unknown as ProjectionLayoutNode); }
+    let profile: ReturnType<typeof parseRepoHarnessCapabilityProfile>;
+    try { profile = parseRepoHarnessCapabilityProfile({ id: node.id as string, kind: node.kind as string, extensions: node.extensions }); }
     catch { throw new NativeContextError("native-context-profile-incomplete", { nodeId: node.id, field: "identity-or-contractFiles" }); }
     const lspProfile = extensions?.lspProfile;
     const verification = extensions?.verification;
@@ -384,7 +389,7 @@ function profiles(model: NativeContextModel): NativeCapabilityProfile[] {
     const directChildNodeIds = (children.get(node.id as string) ?? []).sort(nativeByteCompare);
     const componentNodeIds = (components.get(node.id as string) ?? []).sort(nativeByteCompare);
     const include = (node.source as { include?: string[] } | undefined)?.include ?? [];
-    return { nodeId: node.id as string, status: node.status as string, domain: profile.domain, name: profile.name, modulePath: profile.modulePath, contractFiles: profile.contractFiles, includeAnchors: repoHarnessIncludeAnchors(include), lspProfile: lspProfile as string | undefined ?? null, verification: verification as string[] | undefined ?? null, directChildNodeIds, componentNodeIds };
+    return { nodeId: node.id as string, status: node.status as string, domain: profile.domain, name: profile.name, contractFiles: profile.contractFiles, includeAnchors: sourceIncludeAnchors(include), lspProfile: lspProfile as string | undefined ?? null, verification: verification as string[] | undefined ?? null, directChildNodeIds, componentNodeIds };
   }).sort((a, b) => nativeByteCompare(a.nodeId, b.nodeId));
 }
 
@@ -406,7 +411,7 @@ function parseCapturedGraph(source: CapturedSource, specs: InputSpec[], manifest
   return model;
 }
 
-function capture(source: CapturedSource, snapshot: NativeContextSnapshot): NativeContextExportV1 {
+function capture(source: CapturedSource, snapshot: NativeContextSnapshot): NativeContextExportV2 {
   const specs = modelSpecs(source);
   source.read(specs);
   source.hooks.onBoundary?.("after-model-batch", { observation: source.observation });
@@ -435,30 +440,22 @@ function capture(source: CapturedSource, snapshot: NativeContextSnapshot): Nativ
     if (!current.roles.includes(role)) current.roles.push(role);
     current.capabilityNodeIds.push(profile.nodeId); declared.set(path, current);
   }
-  let layout: ReturnType<typeof resolveArchitectureDocumentationLayout>;
-  try { layout = resolveArchitectureDocumentationLayout({ nodes: model.nodes as unknown as ProjectionLayoutNode[], relations: model.relations as unknown as Array<{ id: string } & Record<string, Json>>, profile: NATIVE_CONTEXT_PROFILE }); }
-  catch { throw new NativeContextError("native-context-profile-incomplete", { field: "layout-target-identity" }); }
-  // Contract files are read once, as declared contracts; their agent-context rows are not documents.
-  const targets = layout.targets.filter(target => target.ownership === "mixed" && target.format === "markdown" && target.type !== "agent-context");
-  source.read([...declared.keys()].map(path => ({ path, role: "contract", requirement: "declared" })).concat(targets.map(target => ({ path: target.path, role: "document", requirement: "optional" }))) as InputSpec[]);
-  source.hooks.onBoundary?.("after-document-batch", { observation: source.observation });
+  source.read([...declared.keys()].map(path => ({ path, role: "contract", requirement: "declared" })));
+  source.hooks.onBoundary?.("after-contract-batch", { observation: source.observation });
   const contracts: NativeContextContract[] = [...declared.entries()].map(([path, declaration]) => {
     const input = source.input(path).input;
     return { path, roles: declaration.roles.sort(nativeByteCompare), capabilityNodeIds: [...new Set(declaration.capabilityNodeIds)].sort(nativeByteCompare), presence: input.presence, text: source.text(path), byteLength: input.byteLength, byteDigest: input.contentDigest };
   }).sort((a, b) => nativeByteCompare(a.path, b.path));
-  const documents: NativeContextDocument[] = targets.map((target): NativeContextDocument => {
-    const body = source.text(target.path);
-    const capabilityNodeIds = target.scope.kind === "entity" ? [target.scope.id!] : capabilityProfiles.map(profile => profile.nodeId);
-    return body === null ? { path: target.path, targetId: target.targetId, capabilityNodeIds, presence: "missing", markerState: "missing", humanRegions: [], section3: absentNativeSection("missing"), backlog: absentNativeSection("missing") }
-      : { path: target.path, targetId: target.targetId, capabilityNodeIds, presence: "present", ...analyzeNativeDocument(body, target.path, target.targetId) };
+  const inputs: NativeContextInput[] = [...source.captured.values()].map(({ input }) => {
+    if (input.role === "validation-input" || input.requirement === "optional") throw new Error("native-context-capture-role");
+    return { ...input, role: input.role, requirement: input.requirement };
   }).sort((a, b) => nativeByteCompare(a.path, b.path));
-  const inputs = [...source.captured.values()].map(value => value.input).sort((a, b) => nativeByteCompare(a.path, b.path));
   const inputDigest = nativeContextInputDigest(inputs);
-  return { schemaVersion: NATIVE_CONTEXT_SCHEMA_VERSION, profile: NATIVE_CONTEXT_PROFILE, snapshot, inputDigest, inputs, allowedNodeKinds: nativeAllowedNodeKinds(SCHEMAS), contextBudgetBytes: budget, model, capabilityProfiles, contracts, documents, decisions };
+  return { schemaVersion: NATIVE_CONTEXT_SCHEMA_VERSION, profile: NATIVE_CONTEXT_PROFILE, snapshot, inputDigest, inputs, allowedNodeKinds: nativeAllowedNodeKinds(SCHEMAS), contextBudgetBytes: budget, model, capabilityProfiles, contracts, decisions };
 }
 
 /** Stateless native read. The success payload contains no local paths, timestamps or daemon identity. */
-export function exportNativeContext(start: string, selector: NativeContextSelector, hooks: NativeContextReadHooks = {}): NativeContextExportV1 {
+export function exportNativeContext(start: string, selector: NativeContextSelector, hooks: NativeContextReadHooks = {}): NativeContextExportV2 {
   try { return readNativeContext(start, selector, hooks); }
   catch (error) {
     let typed: NativeContextError | undefined;
@@ -469,7 +466,7 @@ export function exportNativeContext(start: string, selector: NativeContextSelect
   }
 }
 
-function readNativeContext(start: string, selector: NativeContextSelector, hooks: NativeContextReadHooks): NativeContextExportV1 {
+function readNativeContext(start: string, selector: NativeContextSelector, hooks: NativeContextReadHooks): NativeContextExportV2 {
   return readCapturedSnapshot(start, selector, hooks, capture, "export.native");
 }
 
@@ -519,8 +516,8 @@ export function readModelSnapshot(start: string, selector: NativeContextSelector
   return readCapturedSnapshot(start, selector, hooks, (source, snapshot) => {
     const modelPaths = source.authorityEntries();
     const profilePath = ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH;
-    const specs = modelPaths.map(path => ({ path, role: "document" as const, requirement: "required" as const }));
-    source.read([...specs, { path: profilePath, role: "document", requirement: "optional" }]);
+    const specs = modelPaths.map(path => ({ path, role: "validation-input" as const, requirement: "required" as const }));
+    source.read([...specs, { path: profilePath, role: "validation-input", requirement: "optional" }]);
     const files: ModelFile[] = modelPaths.map(path => modelFileFromBody(path, source.text(path)!));
     const profileBody = source.text(profilePath);
     let validationProfile: ModelSnapshotV1["validationProfile"] = "default";

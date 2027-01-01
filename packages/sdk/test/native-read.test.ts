@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { resolve } from "node:path";
 import { errorEnvelope, stableYaml } from "@archcontext/contracts";
-import { createNativeFixture, fixtureModel, writeFixtureFile } from "../../local-runtime/storage/model-store-yaml/test/fixtures/native-context/fixture";
+import { createNativeFixture, fixtureModel, MODULE_DOCUMENT, writeFixtureFile } from "../../local-runtime/storage/model-store-yaml/test/fixtures/native-context/fixture";
 import { nativeCliTransport } from "../src/node";
-import { readNativeContext, sameNativeObservation, type NativeReadTransport } from "../src/index";
+import { readNativeContext, sameNativeObservation, type NativeReadTransport, type NativeReadResult } from "../src/index";
 
 test("existing CLI native export is a stateless SDK read; same-HEAD valid and invalid edits cannot reuse a previous observation", async () => {
   const fixture = createNativeFixture();
@@ -17,6 +17,16 @@ test("existing CLI native export is a stateless SDK read; same-HEAD valid and in
     const original = await readNativeContext(transport, { source: "worktree" });
     expect(original.status).toBe("available");
     expect(sameNativeObservation(original, await readNativeContext(transport, { source: "worktree" }))).toBe(true);
+    if (original.status !== "available") throw new Error("missing native model");
+    expect(original.value).not.toHaveProperty("documents");
+    expect(original.value.capabilityProfiles[0]).not.toHaveProperty("modulePath");
+    writeFixtureFile(fixture.root, MODULE_DOCUMENT, "Human prose is retained and not a native input.");
+    expect(sameNativeObservation(original, await readNativeContext(transport, { source: "worktree" }))).toBe(true);
+    const old = { ...original.value, schemaVersion: "archcontext.native-context-export/v1", documents: [] };
+    for (const data of [old, { ...original.value, documents: [] }]) {
+      const response = { exitCode: 0, stdout: JSON.stringify({ schemaVersion: "archcontext.envelope/v1", requestId: "export.native", ok: true, data }) };
+      expect(await readNativeContext({ async readNativeContext() { return response; } }, { source: "worktree" })).toEqual({status:"unavailable",reason:"invalid-response"});
+    }
     const ref = await readNativeContext(transport, { source: "ref", ref: fixture.commit });
     expect(ref.status).toBe("available");
     expect(sameNativeObservation(original, ref)).toBe(false);
@@ -26,7 +36,7 @@ test("existing CLI native export is a stateless SDK read; same-HEAD valid and in
       [".archcontext/model/relations/relation.demo.call.yaml", { ...model.relations[0], intent: "Changed relation" }],
       [".archcontext/model/nodes/component.demo.worker.yaml", { ...model.nodes[2], summary: "Changed node" }]
     ] as const;
-    let previous = original;
+    let previous: NativeReadResult = original;
     for (const [path, value] of edits) {
       writeFixtureFile(fixture.root, path, stableYaml(value));
       const observed = await readNativeContext(transport, { source: "worktree" });

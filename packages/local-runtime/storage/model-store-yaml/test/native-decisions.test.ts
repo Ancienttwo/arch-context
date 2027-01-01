@@ -42,7 +42,7 @@ test("ADR membership changes during capture fail closed", () => {
   const fixture = createNativeFixture();
   try {
     expect(() => exportNativeContext(fixture.root, { source: "worktree" }, { onBoundary(boundary) {
-      if (boundary === "after-document-batch") writeFixtureFile(fixture.root, path, adr("adr.0001.first", []));
+      if (boundary === "after-contract-batch") writeFixtureFile(fixture.root, path, adr("adr.0001.first", []));
     } })).toThrow();
   } finally { fixture.cleanup(); }
 });

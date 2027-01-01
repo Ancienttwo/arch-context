@@ -63,7 +63,7 @@ export const DRIFT_COMPARISON_SCOPES = [
 
 export const PROJECTION_WRITER_DEFAULT_BRANCH = "archctx/projection";
 
-export const NATIVE_CONTEXT_SCHEMA_VERSION = "archcontext.native-context-export/v1" as const;
+export const NATIVE_CONTEXT_SCHEMA_VERSION = "archcontext.native-context-export/v2" as const;
 
 export const NATIVE_CONTEXT_PROFILE = "repo-harness/v1" as const;
 
@@ -85,6 +85,6 @@ export const ARCHCTX_CAPABILITIES_SCHEMA_VERSION = "archcontext.capabilities/v1"
  */
 export const INDEX_SEED_SCHEMA_VERSION = "archcontext.index-seed/v1" as const;
 
-export type { NativeContextExportV1, NativeContextSnapshot, NativeContextInput } from "./native-context";
+export type { NativeContextExportV2, NativeContextSnapshot, NativeContextInput } from "./native-context";
 
 export type { Json, JsonEnvelope } from "./schema";

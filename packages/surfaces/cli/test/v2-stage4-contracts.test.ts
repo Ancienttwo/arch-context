@@ -322,7 +322,7 @@ describe("Stage 4 v2 CLI & contracts (#640, #642)", () => {
 
       const modelExport = runArchctx(root, ["model", "export", "native", "--worktree", "--json"], env);
       expect(modelExport.code).toBe(0);
-      expect(modelExport.json().data.schemaVersion).toBe("archcontext.native-context-export/v1");
+      expect(modelExport.json().data.schemaVersion).toBe("archcontext.native-context-export/v2");
 
       const modelHistory = runArchctx(root, ["model", "history", "--json"], env);
       expect(modelHistory.code).toBe(0);

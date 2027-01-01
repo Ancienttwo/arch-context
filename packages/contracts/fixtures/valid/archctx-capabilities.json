@@ -33,7 +33,7 @@
     "index-seed-v1",
     "intent-profile-v1",
     "module-statistics-v1",
-    "native-context-export-v1",
+    "native-context-export-v2",
     "projection-apply-receipt-v1",
     "projection-apply-replay-restore-v1",
     "projection-apply-replay-v1",

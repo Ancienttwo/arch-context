@@ -44,10 +44,11 @@ ArchContext 是嵌入 Agentic Coding Runtime 的本地优先软件架构控制�
 ### Native Context Export
 
 `archctx export native --worktree` and `archctx export native --ref <commit-ish>` return
-`archcontext.native-context-export/v1` under the default `repo-harness/v1` profile.
-The `native-context-export-v1` feature advertises complete canonical nodes, relations and
-flows, declared capability metadata, explicit contract presence and lossless human Markdown
-regions. Missing optional metadata stays null; a declared missing contract stays missing.
+`archcontext.native-context-export/v2` under the default `repo-harness/v1` profile.
+The `native-context-export-v2` feature advertises complete canonical nodes, relations and
+flows, declared capability metadata, explicit contract presence, ADR references and input digests.
+Human architecture projection files are not native inputs; neither their content nor derived module
+paths appear in the wire payload. Missing optional metadata stays null; a declared missing contract stays missing.
 
 The fixed-ref selector resolves once and reads only selected Git blobs from its immutable tree.
 The worktree selector reads the complete input closure twice and verifies membership, bytes,
@@ -55,8 +56,8 @@ identity and HEAD; observed drift fails with a retryable error. Lock-free transi
 remain outside that guarantee. Both paths bypass local SQLite cache, code-facts indexing, and
 network. There is no model adoption, document rewrite or fallback to another selector.
 
-Generated Markdown regions accept the current v6 marker and the one frozen four-attribute v5
-shape. Both require strict pairing, target identity and body checksum validation. Historical
+The existing projection ownership scanner (not the native reader) accepts the current v6
+marker and the one frozen four-attribute v5 shape. Both require strict pairing, target identity and body checksum validation. Historical
 v5 `sourceDigest` is syntax-checked metadata, never a freshness proof. BOM, CRLF, Unicode,
 comments, whitespace and fenced code outside generated regions retain their exact UTF-8 bytes.
 See [Native context export](runbooks/native-context-export.md) for limits and failure handling.

@@ -1747,7 +1747,7 @@ function fixtureNameFromSchemaVersion(schemaVersion: Json): string {
     "archcontext.retrieval-decision/v1": "retrieval-decision",
     "archcontext.architecture-debt-delta/v1": "architecture-debt-delta",
     "archcontext.hook-debt-checkpoint/v1": "hook-debt-checkpoint",
-    "archcontext.native-context-export/v1": "native-context-export"
+    "archcontext.native-context-export/v2": "native-context-export"
   };
   const fixtureName = byVersion[schemaVersion];
   if (!fixtureName) throw new Error(`Unknown schemaVersion: ${schemaVersion}`);

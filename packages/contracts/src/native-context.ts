@@ -37,8 +37,8 @@ export interface NativeContextModel {
 }
 export interface NativeContextInput {
   path: string;
-  role: "manifest" | "node" | "relation" | "flow" | "contract" | "document" | "decision";
-  requirement: "required" | "declared" | "optional";
+  role: "manifest" | "node" | "relation" | "flow" | "contract" | "decision";
+  requirement: "required" | "declared";
   presence: "present" | "missing";
   mode: "100644" | "100755" | null;
   byteLength: number | null;
@@ -48,35 +48,11 @@ export interface NativeContextInput {
 export function nativeContextInputDigest(inputs: NativeContextInput[]): string {
   return digestJson({ protocol: NATIVE_CONTEXT_SCHEMA_VERSION, profile: NATIVE_CONTEXT_PROFILE, inputs: inputs as unknown as Json });
 }
-export interface NativeTextRange {
-  startByte: number;
-  endByte: number;
-  startLine: number;
-  endLine: number;
-}
-export interface NativeHumanRegion extends NativeTextRange { text: string }
-export interface NativeDocumentSection {
-  state: "missing" | "absent" | "empty" | "present";
-  heading: { text: string; range: NativeTextRange } | null;
-  bodyRanges: NativeTextRange[];
-  body: string | null;
-}
-export interface NativeContextDocument {
-  path: string;
-  targetId: string;
-  capabilityNodeIds: string[];
-  presence: "present" | "missing";
-  markerState: "present" | "absent" | "missing";
-  humanRegions: NativeHumanRegion[];
-  section3: NativeDocumentSection;
-  backlog: NativeDocumentSection;
-}
 export interface NativeCapabilityProfile {
   nodeId: string;
   status: string;
   domain: string;
   name: string;
-  modulePath: string;
   contractFiles: { agents: string; claude: string };
   includeAnchors: string[];
   lspProfile: string | null;
@@ -100,7 +76,7 @@ export interface NativeContextDecision {
   id: string; title: string; status: string | null; decidedAt: string | null;
   appliesTo: string[]; supersedes: string[]; path: string;
 }
-export interface NativeContextExportV1 {
+export interface NativeContextExportV2 {
   schemaVersion: typeof NATIVE_CONTEXT_SCHEMA_VERSION;
   profile: typeof NATIVE_CONTEXT_PROFILE;
   snapshot: NativeContextSnapshot;
@@ -111,7 +87,6 @@ export interface NativeContextExportV1 {
   model: NativeContextModel;
   capabilityProfiles: NativeCapabilityProfile[];
   contracts: NativeContextContract[];
-  documents: NativeContextDocument[];
   decisions: NativeContextDecision[];
 }
 
