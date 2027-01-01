@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "archcontext.native-context-export/v1",
+  "schemaVersion": "archcontext.native-context-export/v2",
   "profile": "repo-harness/v1",
   "snapshot": {
     "source": "ref",
@@ -7,7 +7,7 @@
     "treeOid": "dd4bda463c96add6600e2c2d3aa46d2ad338f7b7",
     "validation": "immutable-tree"
   },
-  "inputDigest": "sha256:7509b3e0838bd10db9603d2122da55348fc12614b07e4dffc89fc5f26ed8132c",
+  "inputDigest": "sha256:63ea18262a560996db739f60756aaef205db42a348b3ab48914b3a047caab41b",
   "inputs": [
     {
       "path": ".archcontext/manifest.yaml",
@@ -134,42 +134,6 @@
       "mode": "100644",
       "byteLength": 0,
       "contentDigest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-    },
-    {
-      "path": "docs/architecture/changelog.md",
-      "role": "document",
-      "requirement": "optional",
-      "presence": "missing",
-      "mode": null,
-      "byteLength": null,
-      "contentDigest": null
-    },
-    {
-      "path": "docs/architecture/decisions/index.md",
-      "role": "document",
-      "requirement": "optional",
-      "presence": "missing",
-      "mode": null,
-      "byteLength": null,
-      "contentDigest": null
-    },
-    {
-      "path": "docs/architecture/index.md",
-      "role": "document",
-      "requirement": "optional",
-      "presence": "missing",
-      "mode": null,
-      "byteLength": null,
-      "contentDigest": null
-    },
-    {
-      "path": "docs/architecture/modules/demo/feature.md",
-      "role": "document",
-      "requirement": "optional",
-      "presence": "present",
-      "mode": "100644",
-      "byteLength": 576,
-      "contentDigest": "sha256:70e675d5c78ca5eebe2631aacf1e4543c68d591098803578464ed03d6887cf84"
     }
   ],
   "allowedNodeKinds": [
@@ -448,7 +412,6 @@
       "status": "active",
       "domain": "demo",
       "name": "feature",
-      "modulePath": "docs/architecture/modules/demo/feature.md",
       "contractFiles": {
         "agents": "AGENTS.md",
         "claude": "CLAUDE.md"
@@ -499,141 +462,6 @@
       "text": "",
       "byteLength": 0,
       "byteDigest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-    }
-  ],
-  "documents": [
-    {
-      "path": "docs/architecture/changelog.md",
-      "targetId": "projection_target.architecture.changelog",
-      "capabilityNodeIds": [
-        "capability.demo.feature"
-      ],
-      "presence": "missing",
-      "markerState": "missing",
-      "humanRegions": [],
-      "section3": {
-        "state": "missing",
-        "heading": null,
-        "bodyRanges": [],
-        "body": null
-      },
-      "backlog": {
-        "state": "missing",
-        "heading": null,
-        "bodyRanges": [],
-        "body": null
-      }
-    },
-    {
-      "path": "docs/architecture/decisions/index.md",
-      "targetId": "projection_target.decision.index",
-      "capabilityNodeIds": [
-        "capability.demo.feature"
-      ],
-      "presence": "missing",
-      "markerState": "missing",
-      "humanRegions": [],
-      "section3": {
-        "state": "missing",
-        "heading": null,
-        "bodyRanges": [],
-        "body": null
-      },
-      "backlog": {
-        "state": "missing",
-        "heading": null,
-        "bodyRanges": [],
-        "body": null
-      }
-    },
-    {
-      "path": "docs/architecture/index.md",
-      "targetId": "projection_target.architecture.index",
-      "capabilityNodeIds": [
-        "capability.demo.feature"
-      ],
-      "presence": "missing",
-      "markerState": "missing",
-      "humanRegions": [],
-      "section3": {
-        "state": "missing",
-        "heading": null,
-        "bodyRanges": [],
-        "body": null
-      },
-      "backlog": {
-        "state": "missing",
-        "heading": null,
-        "bodyRanges": [],
-        "body": null
-      }
-    },
-    {
-      "path": "docs/architecture/modules/demo/feature.md",
-      "targetId": "projection_target.entity.capability-demo-feature",
-      "capabilityNodeIds": [
-        "capability.demo.feature"
-      ],
-      "presence": "present",
-      "markerState": "present",
-      "humanRegions": [
-        {
-          "startByte": 0,
-          "endByte": 13,
-          "startLine": 1,
-          "endLine": 2,
-          "text": "﻿# Demo\r\n\r\n"
-        },
-        {
-          "startByte": 354,
-          "endByte": 576,
-          "startLine": 6,
-          "endLine": 18,
-          "text": "\r\n## 3. P3: Design Decisions and Invariants\r\n\r\nHuman café 🧭.\r\n<!-- keep this comment -->\r\n```md\r\n## Example heading\r\n<!-- BEGIN ARCHCONTEXT:generated literal -->\r\n```\r\n### Nested detail\r\n\r\n## Optimization Backlog\r\n \t\r\n"
-        }
-      ],
-      "section3": {
-        "state": "present",
-        "heading": {
-          "text": "## 3. P3: Design Decisions and Invariants\r\n",
-          "range": {
-            "startByte": 356,
-            "endByte": 399,
-            "startLine": 7,
-            "endLine": 7
-          }
-        },
-        "bodyRanges": [
-          {
-            "startByte": 399,
-            "endByte": 547,
-            "startLine": 8,
-            "endLine": 16
-          }
-        ],
-        "body": "\r\nHuman café 🧭.\r\n<!-- keep this comment -->\r\n```md\r\n## Example heading\r\n<!-- BEGIN ARCHCONTEXT:generated literal -->\r\n```\r\n### Nested detail\r\n\r\n"
-      },
-      "backlog": {
-        "state": "empty",
-        "heading": {
-          "text": "## Optimization Backlog\r\n",
-          "range": {
-            "startByte": 547,
-            "endByte": 572,
-            "startLine": 17,
-            "endLine": 17
-          }
-        },
-        "bodyRanges": [
-          {
-            "startByte": 572,
-            "endByte": 576,
-            "startLine": 18,
-            "endLine": 18
-          }
-        ],
-        "body": " \t\r\n"
-      }
     }
   ]
 }

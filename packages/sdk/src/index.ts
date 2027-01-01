@@ -10,7 +10,7 @@ import {
   nativeContextSchemaResolver,
   validateJsonSchema,
   type Json,
-  type NativeContextExportV1
+  type NativeContextExportV2
 } from "@archcontext/contracts";
 import nativeSchema from "@archcontext/contracts/schemas/runtime/native-context-export.schema.json";
 import nodeSchema from "@archcontext/contracts/schemas/repo/architecture-node.schema.json";
@@ -26,7 +26,7 @@ export interface NativeReadTransport {
 }
 
 export type NativeReadResult =
-  | { status: "available"; value: NativeContextExportV1 }
+  | { status: "available"; value: NativeContextExportV2 }
   | { status: "unavailable"; reason: "transport" | "backend" | "invalid-response" | "invalid-selector"; code?: string; reasonCode?: string };
 
 type Schema = Parameters<typeof validateJsonSchema>[0];
@@ -76,7 +76,7 @@ export function decodeNativeRead(
   if (response.exitCode !== 0 || envelope.ok !== true || envelope.error !== undefined || envelope.data === undefined) return invalid;
   const checked = validateJsonSchema(nativeSchema as unknown as Schema, envelope.data as Json, { resolveSchema: resolver });
   if (!checked.valid) return invalid;
-  const value = envelope.data as unknown as NativeContextExportV1;
+  const value = envelope.data as unknown as NativeContextExportV2;
   if (value.schemaVersion !== NATIVE_CONTEXT_SCHEMA_VERSION || value.profile !== NATIVE_CONTEXT_PROFILE || value.snapshot.source !== selector.source) return invalid;
   if (selector.source === "ref" && value.snapshot.source === "ref"
     && value.snapshot.commitSha.toLowerCase() !== selector.ref.toLowerCase()) return invalid;

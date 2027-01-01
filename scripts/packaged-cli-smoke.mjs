@@ -600,16 +600,18 @@ function runNativePackagedSmoke() {
     assert(fixed.data.snapshot.commitSha === head, "packaged ref must identify the exact commit");
     assert(fixed.data.capabilityProfiles[0].lspProfile === "typescript-lsp", "declared profile metadata must survive packaging");
     assert(fixed.data.capabilityProfiles[0].includeAnchors[0] === "src/a.ts", "literal filename anchors must survive packaging");
-    const document = fixed.data.documents.find(row => row.path.endsWith("smoke/native.md"));
-    assert(document.humanRegions.map(row => row.text).join("") === prose, "packaged human bytes must round trip exactly");
-    assert(document.backlog.state === "empty" && document.backlog.body === " \t\r\n", "packaged empty section must retain whitespace");
+    assert(!Object.hasOwn(fixed.data, "documents") && !Object.hasOwn(fixed.data.capabilityProfiles[0], "modulePath"), "packaged native contract has no human document projection fields");
+    assert(!fixed.data.inputs.some(row => row.path.startsWith("docs/architecture/")), "human projection files are not selected inputs");
+    write("docs/architecture/modules/smoke/native.md", "Dirty human prose");
+    assert(run(["--worktree"]).data.inputDigest === fixed.data.inputDigest, "human edits must not move the machine input digest");
+    assert(readFileSync(join(fixture, "docs/architecture/modules/smoke/native.md"), "utf8") === "Dirty human prose", "native read leaves human files intact");
     write("AGENTS.md", "Dirty contract\r\n");
     assert(run(["--ref", head]).data.inputDigest === fixed.data.inputDigest, "packaged fixed ref must ignore worktree edits");
     assert(run(["--worktree"]).data.inputDigest !== fixed.data.inputDigest, "packaged worktree must capture dirty bytes");
     assert(readFileSync(join(fixture, ".git/index")).equals(indexBefore), "native exports must not update the index");
     assert(readdirSync(state).length === 0, "native packaged smoke must not create runtime state");
     assert(!existsSync(join(fixture, ".codegraph")), "native packaged smoke must not create a CodeGraph index");
-    console.log("[packaged-native-context-smoke] OK (Node bundle; ref/worktree; exact human bytes; no CodeGraph, Bun, dev compiler or runtime state)");
+    console.log("[packaged-native-context-smoke] OK (Node bundle; ref/worktree; machine context independent of human docs; no CodeGraph, Bun, dev compiler or runtime state)");
   } finally { cleanupRoot(fixture); cleanupRoot(stage); cleanupRoot(state); }
 }
 

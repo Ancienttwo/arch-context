@@ -3,6 +3,7 @@ export * from "./native-model";
 export * from "./ownership";
 export * from "./semantic-proof";
 export * from "./source-footprints";
+export * from "./repo-harness-profile";
 
 export {
   ADR_FILE_PATH,

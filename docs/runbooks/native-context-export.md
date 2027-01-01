@@ -11,7 +11,7 @@ archctx export native --help
 
 Exactly one source selector is required. The only profile is `repo-harness/v1`; the default and
 only output format is JSON. Help and argument rejection do not read repository inputs. The
-feature flag is `native-context-export-v1`. Existing diagram export commands keep their behavior.
+feature flag is `native-context-export-v2`. Existing diagram export commands keep their behavior.
 
 ## Sources and input closure
 
@@ -20,30 +20,32 @@ blobs by their fixed object IDs. Worktree edits and moving symbolic refs do not 
 snapshot. Missing selected objects fail locally; the reader disables lazy fetch and prompts.
 
 `--worktree` includes tracked model paths (including tracked deletions) and nonignored untracked
-model files, plus explicitly selected contracts and documents. It captures the full closure
+model files, plus explicitly selected contracts and ADR records. It captures the selected closure
 twice, then checks membership, file identity and HEAD before returning. An observed change fails
 with `native-context-input-changed`; rerun from a quiet worktree. This is a lock-free stable read,
 not a transaction: an edit that returns to its original bytes and identity between observations
 can escape detection. The reader takes no lock and performs no hidden retry.
 
 Inputs are the manifest, direct `.yaml`/`.yml` files under the split model's `nodes`, `relations`
-and `flows` directories, explicitly declared capability contract files, and architecture documents
-selected by the existing documentation layout. `.gitkeep` is ignored. Nested model layouts,
+and `flows` directories, explicitly declared capability contract files, and ADR records under
+`docs/adr`. Human architecture projection files are not selected inputs. `.gitkeep` is ignored. Nested model layouts,
 symlinks, submodules, nested repositories and unsafe paths fail instead of producing partial data.
 No schema file in the target repository is opened; canonical schemas are bundled with the reader.
 
 Both selectors use local Git/filesystem reads. They do not create a daemon, task session, database,
 code facts store, model change, generated document or runtime receipt. Output goes to local stdout;
-avoid persisting private contract or document bodies into shared logs.
+avoid persisting private contract text into shared logs.
 
 ## Payload and missing values
 
 Success uses the existing envelope with `requestId: export.native` and data schema
-`archcontext.native-context-export/v1`. It returns every canonical node, relation and flow with
+`archcontext.native-context-export/v2`. It returns every canonical node, relation and flow with
 original fields and all statuses, source paths, allowed node kinds, declared context budget,
-capability profiles, deduplicated contracts, documents and sorted input records. `inputDigest`
+capability profiles, deduplicated authority contracts, ADR metadata and sorted input records. `inputDigest`
 binds the selected paths, roles, requirements, presence, modes and exact content digests.
-Unrelated source edits do not change it. It is not an architecture freshness or acceptance proof.
+Unrelated source edits and changes to human architecture projection files do not change it.
+The model contains declared proof selectors; use the existing `flows check` for measured flow evidence.
+This digest is not an architecture freshness or acceptance proof.
 
 Capability profiles expose the declared contracts, containment indexes and display-only literal
 include anchors. Missing LSP or verification metadata is `null`; no defaults are invented. A
@@ -51,28 +53,18 @@ consumer may apply its own policy to those nulls. Declared missing contracts hav
 missing` and null text/size/digest. A present empty file has `presence: present`, text `""` and
 zero bytes. Missing contracts stay in the input digest and do not block other consumers.
 
-## Lossless human documents
+## Human architecture projection boundary
 
-Human regions are exact complements of validated generated blocks. Their text and byte/line
-ranges retain BOM, CRLF, Unicode, fenced code, comments, blank lines and trailing whitespace.
-Section 3 and literal `Optimization Backlog` are selected only from human H2 headings; headings
-inside generated blocks, comments, fences or H3 subsections do not become section boundaries.
-Duplicate matching headings fail as ambiguous. Each section distinguishes a missing document,
-an absent heading, an empty body and a present body. Empty bodies retain their whitespace.
+The native context has no document, module-page, generated-region or human section fields.
+The reader does not resolve the human documentation layout. A missing, edited, or malformed
+projection cannot prevent reading a valid model. The existing projection scanner and writer
+remain responsible for the ownership and preservation of any existing human files until their
+separate retirement transaction. This native read performs no deletion or distillation of those
+files; migrate current unique decisions and constraints to canonical authority before retirement.
 
-The current v6 producer remains unchanged. The reader additionally accepts only the observed v5
-begin-marker shape with exactly `target`, `sourceDigest`, `rendererVersion` and `outputDigest`.
-The renderer must be `archcontext.docs-renderer/v5`; both digest values require `sha256:` followed
-by 64 lowercase hex characters. End markers contain only the matching target. Pairing, duplicate,
-nested-region, target and generated-body checksum checks apply to both versions. Unknown versions
-or attributes fail. Historical `sourceDigest` is read metadata; the reader does not compare it to
-current sources or claim freshness.
-
-The frozen public consumer corpus is `Ancienttwo/repo-harness` commit
-`902c4ed7866f2b7359b1553a8cd64934496ea3c7`. Its 454 manifest/model inputs preserve the original
-shared parser and consumer values. The additional 40 original v5 documents prove byte complement
-and section coverage. The original strict-v6 rejection artifact is retained as historical evidence.
-This reader does not change the consumer repository or establish that its old readers are removed.
+The SDK accepts only the current v2 native payload. Older native payloads are not a fallback.
+Consumers join the model by stable node IDs, the explicit contract references and ADR metadata,
+not by derived Markdown paths.
 
 ## Limits and errors
 
@@ -87,7 +79,7 @@ Failures use existing error codes with closed native reason codes and bounded di
 | --- | --- | --- |
 | No Git worktree | `git-worktree-required` | `AC_REPO_NOT_FOUND` |
 | No native model | `native-context-model-missing` | `AC_MODEL_ADOPTION_REQUIRED` |
-| Invalid model, profile, UTF-8, marker or section | `native-document-marker-invalid` | `AC_SCHEMA_INVALID` |
+| Invalid model, profile or UTF-8 | `native-context-model-invalid` | `AC_SCHEMA_INVALID` |
 | Unsafe path, revision or entry type | `native-context-path-unsafe` | `AC_PATH_DENIED` |
 | Missing/unreadable blob or required input | `native-context-blob-unavailable` | `AC_PRECONDITION_FAILED` |
 | Observed worktree drift | `native-context-input-changed` | `AC_PRECONDITION_FAILED` |

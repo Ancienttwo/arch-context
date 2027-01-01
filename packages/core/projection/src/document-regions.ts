@@ -1,4 +1,17 @@
-import { ARCHITECTURE_DOCS_RENDERER_VERSION, NativeContextError, digestJson, type Json, type NativeDocumentSection, type NativeHumanRegion, type NativeTextRange } from "@archcontext/contracts";
+import { ARCHITECTURE_DOCS_RENDERER_VERSION, NativeContextError, digestJson, type Json } from "@archcontext/contracts";
+export interface NativeTextRange {
+  startByte: number;
+  endByte: number;
+  startLine: number;
+  endLine: number;
+}
+export interface NativeHumanRegion extends NativeTextRange { text: string }
+export interface NativeDocumentSection {
+  state: "missing" | "absent" | "empty" | "present";
+  heading: { text: string; range: NativeTextRange } | null;
+  bodyRanges: NativeTextRange[];
+  body: string | null;
+}
 
 export const GENERATED_DOCUMENT_BEGIN = "<!-- BEGIN ARCHCONTEXT:generated";
 export const GENERATED_DOCUMENT_END = "<!-- END ARCHCONTEXT:generated";
