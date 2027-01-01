@@ -7,7 +7,7 @@ import {
   ARCHITECTURE_DOCS_LAYOUT_VERSION,
   ARCHITECTURE_DOCS_RENDERER_VERSION,
   architectureDocumentationProjectionProvenance,
-  architectureProjectionFootprintOwners,
+  documentationFootprintTargetScopes,
   exportDocumentationLikeC4Model,
   exportDocumentationStructurizrWorkspace,
   exportRuntimeTopologyMermaid,
@@ -301,7 +301,7 @@ describe("runtime topology view (ADR-0049)", () => {
       "process.shop.cron": { include: ["compose.yaml"] },
       "process.shop.worker": { parent: "capability.shop", include: ["compose.yaml"] }
     });
-    expect([...architectureProjectionFootprintOwners(declared).entries()]).toEqual([
+    expect([...documentationFootprintTargetScopes(declared).entries()]).toEqual([
       ["namespace.shop.pod", "runtime-topology"],
       ["process.shop.cron", "runtime-topology"],
       ["process.shop.worker", "runtime-topology"]

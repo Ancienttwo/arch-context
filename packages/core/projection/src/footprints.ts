@@ -11,7 +11,7 @@ import {
   type ArchitectureDocumentationProjectionProvenanceV4,
   type Json
 } from "@archcontext/contracts";
-import { assertRepoRelativePath, computeWorktreeDigest, matchesGlob, nativeNodeSource, type NativeModel, type NativeNode } from "@archcontext/core/architecture-domain";
+import { assertRepoRelativePath, computeWorktreeDigest, matchesGlob, nativeNodeSource, resolveDeclaredSourceFootprints, type DeclaredSourceFootprint, type NativeModel, type NativeNode } from "@archcontext/core/architecture-domain";
 import { assertPathHasNoSymlinkSegments } from "@archcontext/core/changeset-engine";
 import { agentContextProjectionTargetPaths } from "./agent-context";
 import {
@@ -25,7 +25,6 @@ import {
   ARCHITECTURE_DOCS_RENDERER_VERSION,
   type ArchitectureCapabilityScaleV1,
   type ArchitectureScaleBucketV1,
-  type CapabilitySourceFootprint,
   type CapabilitySourceFootprintDigest,
   type CapabilitySourceScaleSignal
 } from "./docs-types";
@@ -33,7 +32,7 @@ import { compareStrings } from "./exports-dsl";
 import { ProjectionFootprintUncoveredError } from "./freshness";
 
 /**
- * The scope id of the targets that document each declared source footprint under `profile`. Keys
+ * Renderer-only routing: the scope id of targets documenting each declared footprint under `profile`. Keys
  * are every node that declares `source.include`. A runtime topology node's footprint (its
  * configuration files, ADR-0049) belongs to both topology targets, `RUNTIME_TOPOLOGY_SCOPE_ID`,
  * which the layout adds whenever such a node exists. Any other footprint belongs to the nearest
@@ -41,7 +40,7 @@ import { ProjectionFootprintUncoveredError } from "./freshness";
  * footprint with no such node throws `ProjectionFootprintUncoveredError`, naming every uncovered
  * node.
  */
-export function architectureProjectionFootprintOwners(model: NativeModel, profile: ArchitectureProjectionProfile = "default"): Map<string, string> {
+export function documentationFootprintTargetScopes(model: NativeModel, profile: ArchitectureProjectionProfile = "default"): Map<string, string> {
   const targetNodeIds = new Set(entitySummaryTargetNodes(model.nodes, profile).map((node) => node.id));
   const nodesById = new Map(model.nodes.map((node) => [node.id, node]));
   const owners = new Map<string, string>();
@@ -66,16 +65,16 @@ export function architectureProjectionFootprintOwners(model: NativeModel, profil
 }
 
 export function architectureDocumentationSourceTreeDigest(root: string, model: NativeModel, sourceFiles: readonly string[]): string {
-  return digestArchitectureDocumentationSourceTree(root, model, loadCapabilitySourceFootprints(root, model, sourceFiles));
+  return digestArchitectureDocumentationSourceTree(root, model, resolveDeclaredSourceFootprints(model, sourceFiles));
 }
 
 /**
  * The declared source tree digest over footprints the caller already resolved for this run
- * (`loadCapabilitySourceFootprints`), so one build matches the globs once (#324). It is the digest
+ * (`resolveDeclaredSourceFootprints`), so one build matches the globs once (#324). It is the digest
  * of every node's footprint digest (`architectureSourceTreeDigest`). Runtime provenance only: it
  * binds the CodeGraph index and the expected snapshot to the measured tree and is never committed.
  */
-export function digestArchitectureDocumentationSourceTree(root: string, model: NativeModel, footprints: readonly CapabilitySourceFootprint[]): string {
+export function digestArchitectureDocumentationSourceTree(root: string, model: NativeModel, footprints: readonly DeclaredSourceFootprint[]): string {
   return architectureSourceTreeDigest(Object.fromEntries(
     digestCapabilitySourceFootprints(root, model, footprints).map((footprint) => [footprint.nodeId, footprint.digest])
   ));
@@ -155,11 +154,11 @@ export function assertArchitectureDocumentationProjectionProvenance(
  * reads like a measurement.
  */
 export function loadCapabilitySourceScaleSignals(root: string, model: NativeModel, sourceFiles: readonly string[]): CapabilitySourceScaleSignal[] {
-  return measureCapabilitySourceScaleSignals(root, model, loadCapabilitySourceFootprints(root, model, sourceFiles));
+  return measureCapabilitySourceScaleSignals(root, model, resolveDeclaredSourceFootprints(model, sourceFiles));
 }
 
 /** `loadCapabilitySourceScaleSignals` over footprints the caller already resolved for this run. */
-export function measureCapabilitySourceScaleSignals(root: string, model: NativeModel, footprints: readonly CapabilitySourceFootprint[]): CapabilitySourceScaleSignal[] {
+export function measureCapabilitySourceScaleSignals(root: string, model: NativeModel, footprints: readonly DeclaredSourceFootprint[]): CapabilitySourceScaleSignal[] {
   const ownedPathPatterns = projectionOwnedPaths(model);
   return footprints.map((footprint) => {
     const files = footprint.files.filter((path) => !ownedPathPatterns.some((pattern) => matchesGlob(path, pattern)));
@@ -173,42 +172,6 @@ export function measureCapabilitySourceScaleSignals(root: string, model: NativeM
   });
 }
 
-/** Never capability source, even when tracked: Git metadata and vendored dependency trees. */
-const FOOTPRINT_SKIPPED_SEGMENTS = new Set([".git", "node_modules"]);
-
-/**
- * Resolves every node's `source.include` minus `source.exclude` to the repo-relative files it
- * selects. Shared by the scale signal loader, the footprint digests, the source tree digest and the
- * code-index adapter that measures import edges, so all of them answer "which files belong to this
- * capability" the same way.
- *
- * `sourceFiles` is the universe the globs are matched against: the repository's Git-visible files
- * (tracked plus untracked, non-ignored), listed by the local runtime's Git adapter
- * (`listGitVisibleFiles`). Core never walks the filesystem for it, so a gitignored file under
- * a declared include — a build artifact, a cache, a local secret — can never enter a footprint, a
- * digest or a scale signal. Every listed path must be a readable regular file under `root`.
- */
-export function loadCapabilitySourceFootprints(root: string, model: NativeModel, sourceFiles: readonly string[]): CapabilitySourceFootprint[] {
-  const nodes = model.nodes.filter((node) => (nativeNodeSource(node)?.include ?? []).length > 0);
-  if (nodes.length === 0) return [];
-  const scanned = [...new Set(sourceFiles)]
-    .filter((path) => !path.split("/").some((segment) => FOOTPRINT_SKIPPED_SEGMENTS.has(segment)))
-    .sort((left, right) => left.localeCompare(right));
-  return nodes
-    .map((node) => {
-      const source = nativeNodeSource(node)!;
-      const includePatterns = [...(source.include ?? [])];
-      const excludePatterns = [...(source.exclude ?? [])];
-      const files = scanned
-        .filter((path) =>
-          !excludePatterns.some((pattern) => matchesGlob(path, pattern))
-          && includePatterns.some((pattern) => matchesGlob(path, pattern))
-        )
-        .sort((left, right) => left.localeCompare(right));
-      return { nodeId: node.id, files, includePatterns, excludePatterns };
-    })
-    .sort((left, right) => left.nodeId.localeCompare(right.nodeId));
-}
 
 function countFileLines(absolute: string): number {
   const content = readFileSync(absolute, "utf8");
@@ -291,17 +254,17 @@ export function projectionOwnedPaths(model: NativeModel): string[] {
 
 /**
  * Per-node footprint digests: for every node that declares `source.include`, the content digest of
- * the files it selects (the same include/exclude predicate `loadCapabilitySourceFootprints` feeds
+ * the files it selects (the same include/exclude predicate `resolveDeclaredSourceFootprints` feeds
  * the renderer) minus `projectionOwnedPaths`. Paths and bytes both enter the digest, so adding,
  * removing, renaming or editing a covered file moves it and nothing outside the footprint can.
  * Only Git-visible files count (`sourceFiles`); the digest reads file contents, never Git history.
  */
 export function loadCapabilitySourceFootprintDigests(root: string, model: NativeModel, sourceFiles: readonly string[]): CapabilitySourceFootprintDigest[] {
-  return digestCapabilitySourceFootprints(root, model, loadCapabilitySourceFootprints(root, model, sourceFiles));
+  return digestCapabilitySourceFootprints(root, model, resolveDeclaredSourceFootprints(model, sourceFiles));
 }
 
 /** `loadCapabilitySourceFootprintDigests` over footprints the caller already resolved for this run. */
-export function digestCapabilitySourceFootprints(root: string, model: NativeModel, footprints: readonly CapabilitySourceFootprint[]): CapabilitySourceFootprintDigest[] {
+export function digestCapabilitySourceFootprints(root: string, model: NativeModel, footprints: readonly DeclaredSourceFootprint[]): CapabilitySourceFootprintDigest[] {
   const ownedPathPatterns = projectionOwnedPaths(model);
   // Footprints nest (a capability's include covers its components'), so one file is read once per call.
   const fileDigests = new Map<string, string>();

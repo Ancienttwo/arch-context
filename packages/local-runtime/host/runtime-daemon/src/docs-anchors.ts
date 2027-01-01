@@ -1,3 +1,4 @@
+import { resolveDeclaredSourceFootprints } from "@archcontext/core/architecture-domain";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -6,7 +7,6 @@ import {
   checkProseAnchors,
   loadArchitectureFilesForLayout,
   loadArchitectureProjectionInstructionsEnabled,
-  loadCapabilitySourceFootprints,
   loadNativeModelFromArchContext,
   modelSelectorIds,
   resolveArchitectureDocumentationLayout,
@@ -47,7 +47,7 @@ export function runDocsAnchorsCommand(cwd: string, options: { profile?: Architec
     const layout = resolveArchitectureDocumentationLayout({ nodes: model.nodes, relations: model.relations, profile, includeInstructions });
     const documents = new Map(loadArchitectureFilesForLayout(root, layout).map((file) => [file.path, file.body]));
     const files = inputs?.files ?? listGitVisibleFiles(root);
-    const footprints = new Map(loadCapabilitySourceFootprints(root, model, files).map((footprint) => [footprint.nodeId, footprint.files]));
+    const footprints = new Map(resolveDeclaredSourceFootprints(model, files).map((footprint) => [footprint.nodeId, footprint.files]));
     const contents = fileContentReader(root);
     const tree = gitVisibleTree(root, files, contents);
     opened = inputs?.symbols ?? (
