@@ -16,7 +16,7 @@ async function fixture() {
   const path = join(root, MANIFEST_UPDATE_PATH);
   const before = readFileSync(path, "utf8").replace('decisions: "docs/adr"', 'decisions: ".archcontext/decisions"');
   writeFileSync(path, before);
-  const engine = new ChangeSetEngine({ modelStore: new YamlModelStore(), projection: { planGeneratedProjection() { throw new Error("manifest update must not rebuild projections"); } } });
+  const engine = new ChangeSetEngine({ modelStore: new YamlModelStore() });
   const operation = planManifestFieldsOperation(root, { "content.decisions": "docs/adr" });
   const plan = (operations = [operation]) => engine.plan({ id: "changeset.manifest", base: { headSha: "test", worktreeDigest: digestJson({}), modelDigest: digestJson({}) }, reason: { taskSessionId: "task.manifest" }, operations });
   return { root, path, before, engine, operation, plan };
@@ -24,7 +24,7 @@ async function fixture() {
 
 test("manifest ChangeSet preserves unrelated settings and projections", async () => {
   const { root, path, before, engine, plan } = await fixture();
-  const marker = join(root, ".archcontext/generated/keep.txt"); writeFileSync(marker, "untouched\n");
+  const marker = join(root, ".archcontext/generated/keep.txt"); mkdirSync(join(root, ".archcontext/generated"), { recursive: true }); writeFileSync(marker, "untouched\n");
   const draft = plan();
   expect(engine.preview(root, draft)).toMatchObject({ allowed: true, paths: [MANIFEST_UPDATE_PATH] });
   expect(readFileSync(path, "utf8")).toBe(before);

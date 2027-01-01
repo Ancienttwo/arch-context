@@ -170,7 +170,7 @@ test("approved public docs pin preserves a racing descriptor preimage and return
   }
 });
 
-test("public init rolls back its created model and preserves a racing generated preimage with typed refusal", async () => {
+test("public init preserves a racing canonical model preimage with typed refusal", async () => {
   const { createGitRepo, removeTempRepo } = await import("./runtime-test-fixtures");
   const { setDescriptorRelativeWriteTestHook } = await import("@archcontext/local-runtime/descriptor-write");
   const { existsSync, writeFileSync } = await import("node:fs");
@@ -178,12 +178,12 @@ test("public init rolls back its created model and preserves a racing generated 
   const root = createGitRepo();
   const { daemon, store } = fixture();
   await daemon.start();
-  const relative = ".archcontext/generated/ARCHITECTURE.md";
-  const external = "racing generated destination; preserve these bytes\n";
+  const relative = ".archcontext/projections/targets.json";
+  const external = "racing canonical destination; preserve these bytes\n";
   const before = publicWriterFiles(root);
   let reached = 0;
   setDescriptorRelativeWriteTestHook(() => {
-    if (!existsSync(join(root, ".archcontext/generated"))) return;
+    if (!existsSync(join(root, ".archcontext/projections"))) return;
     reached++;
     setDescriptorRelativeWriteTestHook(undefined);
     writeFileSync(join(root, relative), external, "utf8");

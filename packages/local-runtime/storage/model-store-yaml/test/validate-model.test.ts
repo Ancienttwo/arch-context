@@ -6,7 +6,7 @@ import { REVIEW_FAIL_ON_CATEGORIES, digestJson, stableYaml, type Json } from "@a
 import { ChangeSetEngine, changeSetBaseModelBlockingErrors, type ChangeSetDraft } from "@archcontext/core/changeset-engine";
 import { CONSTRAINT_RULE_TYPES, readDependencyConstraints, readReviewPolicy } from "@archcontext/core/architecture-domain";
 import { loadStateMachinesFromArchContext } from "@archcontext/core/state-machine-engine";
-import { initializeArchContextModel, listModelFiles, planGeneratedProjection, validateModelFiles, YamlModelStore } from "../src/index";
+import { initializeArchContextModel, listModelFiles, validateModelFiles, YamlModelStore } from "../src/index";
 
 const NODE_PATH = ".archcontext/model/nodes/module.api.yaml";
 const NODE_BODY = "schemaVersion: archcontext.node/v2\nid: module.api\nkind: module\nname: API\nstatus: active\nparent: capability.architecture.context\nsummary: Serves API requests.\n";
@@ -347,7 +347,7 @@ describe("YamlModelStore ADR appliesTo integrity (#163)", () => {
     try {
       writeAdr(root, ["module.api"]);
       expect((await validate(root)).valid).toBe(true);
-      const engine = new ChangeSetEngine({ modelStore: new YamlModelStore(), projection: { planGeneratedProjection } });
+      const engine = new ChangeSetEngine({ modelStore: new YamlModelStore() });
       const draft = engine.approve(engine.plan({
         id: "changeset.delete-referenced-node",
         base: { headSha: "abc", worktreeDigest: digest, modelDigest: digest },
@@ -374,7 +374,7 @@ describe("YamlModelStore ADR appliesTo integrity (#163)", () => {
       const dangling = `${ADR_PATH}: ADR appliesTo references unknown node module.api`;
       expect(broken).toMatchObject({ valid: false, errors: [dangling], referenceErrors: [dangling] });
 
-      const engine = new ChangeSetEngine({ modelStore: new YamlModelStore(), projection: { planGeneratedProjection } });
+      const engine = new ChangeSetEngine({ modelStore: new YamlModelStore() });
       const unrelated = engine.approve(engine.plan({
         id: "changeset.unrelated-write",
         base: { headSha: "abc", worktreeDigest: digest, modelDigest: digest },
@@ -410,7 +410,7 @@ describe("YamlModelStore ADR appliesTo integrity (#163)", () => {
       expect(result).toMatchObject({ valid: false, errors: [malformed] });
       expect(result.referenceErrors).toBeUndefined();
 
-      const engine = new ChangeSetEngine({ modelStore: new YamlModelStore(), projection: { planGeneratedProjection } });
+      const engine = new ChangeSetEngine({ modelStore: new YamlModelStore() });
       const draft = engine.approve(engine.plan({
         id: "changeset.on-malformed-adr",
         base: { headSha: "abc", worktreeDigest: digest, modelDigest: digest },
@@ -428,7 +428,7 @@ describe("YamlModelStore ADR appliesTo integrity (#163)", () => {
     const root = modelRoot();
     try {
       writeFileSync(join(root, ".archcontext/model/nodes/broken.yaml"), "id: broken\n", "utf8");
-      const engine = new ChangeSetEngine({ modelStore: new YamlModelStore(), projection: { planGeneratedProjection } });
+      const engine = new ChangeSetEngine({ modelStore: new YamlModelStore() });
       const draft = engine.approve(engine.plan({
         id: "changeset.on-broken-base",
         base: { headSha: "abc", worktreeDigest: digest, modelDigest: digest },

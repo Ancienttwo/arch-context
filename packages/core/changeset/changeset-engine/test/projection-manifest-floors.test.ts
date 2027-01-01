@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ARCHITECTURE_DOCS_PROJECTION_MANIFEST_PATH as MANIFEST, digestJson } from "@archcontext/contracts";
-import { initializeArchContextModel, planGeneratedProjection, YamlModelStore } from "../../../../local-runtime/storage/model-store-yaml/src/index";
+import { initializeArchContextModel, YamlModelStore } from "../../../../local-runtime/storage/model-store-yaml/src/index";
 import { ChangeSetEngine } from "../src/index";
 
 function fixture() {
@@ -18,27 +18,26 @@ function draft(engine: ChangeSetEngine, operations: Parameters<ChangeSetEngine["
   return engine.plan({ id: "changeset.floor", base: { headSha: "a".repeat(40), worktreeDigest: digest, modelDigest: digest }, reason: { taskSessionId: "task.floor" }, operations });
 }
 
-test("pre-rendered projection files and implicit rebuild refuse floors before business writes", async () => {
-  for (const implicit of [false, true]) {
-    const f = fixture();
-    let rebuilds = 0;
-    const engine = new ChangeSetEngine({ modelStore: new YamlModelStore(), projection: { planGeneratedProjection(root) { rebuilds++; return planGeneratedProjection(root); } } });
-    try {
-      f.writeManifest();
-      const output = implicit ? ".archcontext/waivers/floor.json" : "docs/architecture/floor.md";
-      const operations = implicit
-        ? [{ op: "write_waiver" as const, path: output, expectedHash: "missing", body: "{}\n" }]
-        : [{ op: "render_projection" as const, expectedHash: "missing", projectionFiles: [{ path: output, expectedHash: "missing", body: "future output\n" }] }];
-      const planned = draft(engine, operations);
-      f.writeManifest({ minimumRendererVersion: "archcontext.docs-renderer/v7" });
-      await expect(engine.apply(f.root, planned, { approved: true })).rejects.toThrow("Projection manifest incompatible.");
-      expect(existsSync(join(f.root, output))).toBe(false);
-      expect(rebuilds).toBe(0);
-    } finally { f.cleanup(); }
-  }
+test("explicit projection refuses a future floor, but a model-only change does not publish a projection", async () => {
+  const f = fixture();
+  try {
+    f.writeManifest();
+    const engine = new ChangeSetEngine({ modelStore: new YamlModelStore() });
+    const path = "docs/architecture/floor.md";
+    const planned = draft(engine, [{ op: "render_projection", expectedHash: "missing", projectionFiles: [{ path, expectedHash: "missing", body: "future output\n" }] }]);
+    f.writeManifest({ minimumRendererVersion: "archcontext.docs-renderer/v7" });
+    const manifest = readFileSync(join(f.root, MANIFEST), "utf8");
+    await expect(engine.apply(f.root, planned, { approved: true })).rejects.toThrow("Projection manifest incompatible.");
+    expect(existsSync(join(f.root, path))).toBe(false);
+    const policy = ".archcontext/policies/floor.yaml";
+    await engine.apply(f.root, draft(engine, [{ op: "write_policy", path: policy, expectedHash: "missing", body: "schemaVersion: archcontext.policy/v1\nid: policy.floor\n" }]), { approved: true });
+    expect(existsSync(join(f.root, policy))).toBe(true);
+    expect(readFileSync(join(f.root, MANIFEST), "utf8")).toBe(manifest);
+    expect(existsSync(join(f.root, ".archcontext/generated"))).toBe(false);
+  } finally { f.cleanup(); }
 });
 
-test("the actual write rechecks a floor raised after the apply started", async () => {
+test("the actual explicit write rechecks a floor raised after apply started", async () => {
   const f = fixture();
   const path = "docs/architecture/floor.md";
   const body = "original\n";
@@ -46,13 +45,15 @@ test("the actual write rechecks a floor raised after the apply started", async (
   try {
     f.writeManifest();
     writeFileSync(join(f.root, path), body);
-    // The projection planner runs between the first compatibility check and the write it returns.
-    const engine = new ChangeSetEngine({ modelStore: new YamlModelStore(), projection: { planGeneratedProjection() {
+    const engine = new ChangeSetEngine({ modelStore: new YamlModelStore() });
+    const file = { path, expectedHash: digestJson({ body }), body: "new\n" };
+    const planned = draft(engine, [{ op: "render_projection", expectedHash: "missing", projectionFiles: [file] }]);
+    Object.defineProperty(file, "body", { get() {
       raised++;
       f.writeManifest({ minimumProtocolVersion: "archcontext.projection-request/v2" });
-      return [{ path, expectedHash: digestJson({ body }), body: "new\n", operation: "render_projection" as const }];
-    } } });
-    await expect(engine.apply(f.root, draft(engine, []), { approved: true })).rejects.toThrow("Projection manifest incompatible.");
+      return "new\n";
+    } });
+    await expect(engine.apply(f.root, planned, { approved: true })).rejects.toThrow("Projection manifest incompatible.");
     expect(raised).toBe(1);
     expect(readFileSync(join(f.root, path), "utf8")).toBe(body);
     expect(existsSync(join(f.root, path) + ".archctx-backup")).toBe(false);
@@ -65,7 +66,7 @@ test("a supplied manifest cannot erase compatible floors or publish a future for
     try {
       f.writeManifest({ minimumRendererVersion: "archcontext.docs-renderer/v6" });
       const before = readFileSync(join(f.root, MANIFEST), "utf8");
-      const engine = new ChangeSetEngine({ modelStore: new YamlModelStore(), projection: { planGeneratedProjection } });
+      const engine = new ChangeSetEngine({ modelStore: new YamlModelStore() });
       const body = JSON.stringify({ schemaVersion: future ? "archcontext.architecture-docs-projection-manifest/v6" : "archcontext.architecture-docs-projection-manifest/v5" });
       const planned = draft(engine, [{ op: "render_projection", expectedHash: "missing", projectionFiles: [{ path, expectedHash: digestJson({ body: before }), body }] }]);
       await expect(engine.apply(f.root, planned, { approved: true })).rejects.toThrow("Projection manifest incompatible.");
@@ -75,21 +76,8 @@ test("a supplied manifest cannot erase compatible floors or publish a future for
 });
 
 
-test("implicit generated manifests use the same normalized destination guard", async () => {
-  for (const path of ["docs/architecture/./.projection-manifest.json", "docs/architecture//.projection-manifest.json"]) {
-    const f = fixture();
-    try {
-      f.writeManifest({ minimumRendererVersion: "archcontext.docs-renderer/v6" });
-      const before = readFileSync(join(f.root, MANIFEST), "utf8");
-      const engine = new ChangeSetEngine({ modelStore: new YamlModelStore(), projection: { planGeneratedProjection() { return [{ path, expectedHash: digestJson({ body: before }), body: JSON.stringify({ schemaVersion: "archcontext.architecture-docs-projection-manifest/v5" }), operation: "render_projection" as const }]; } } });
-      await expect(engine.apply(f.root, draft(engine, []), { approved: true })).rejects.toThrow("Projection manifest incompatible.");
-      expect(readFileSync(join(f.root, MANIFEST), "utf8")).toBe(before);
-    } finally { f.cleanup(); }
-  }
-});
-
 test("a floor raised after another file write survives refusal with manifest-first input", async () => {
-  for (const layout of ["implicit", "ordinary"]) {
+  for (const layout of ["explicit", "ordinary"]) {
     const f = fixture();
     let raised = "", firstDocWritten = false;
     const raise = () => {
@@ -103,18 +91,15 @@ test("a floor raised after another file write survives refusal with manifest-fir
       const before = readFileSync(join(f.root, MANIFEST), "utf8");
       const manifest = { path: MANIFEST, expectedHash: digestJson({ body: before }), body: JSON.stringify({ ...JSON.parse(before), rendererVersion: "archcontext.docs-renderer/v6" }) };
       const docs = ["one", "two"].map(name => ({ path: `docs/architecture/${name}.md`, expectedHash: "missing", body: name + "\n" }));
-      const planned = [manifest, ...docs].map(file => ({ ...file, operation: "render_projection" as const }));
-      const second = planned[2]!;
+      const engine = new ChangeSetEngine({ modelStore: new YamlModelStore() });
+      const operations = layout === "explicit"
+        ? [{ op: "render_projection" as const, expectedHash: "missing", projectionFiles: [manifest, ...docs] }]
+        : [{ op: "write_policy" as const, ...manifest }, { op: "render_projection" as const, expectedHash: "missing", projectionFiles: docs }];
+      const planned = draft(engine, operations);
+      const second = docs[1]!;
       const body = second.body;
       Object.defineProperty(second, "body", { get() { raise(); return body; } });
-      const engine = new ChangeSetEngine({ modelStore: new YamlModelStore(), projection: { planGeneratedProjection() {
-        if (layout === "implicit") return planned;
-        raise();
-        return [];
-      } } });
-      const operations = layout === "implicit" ? []
-        : [{ op: "write_policy" as const, ...manifest }, { op: "render_projection" as const, expectedHash: "missing", projectionFiles: docs }];
-      await expect(engine.apply(f.root, draft(engine, operations), { approved: true })).rejects.toThrow("Projection manifest incompatible.");
+      await expect(engine.apply(f.root, planned, { approved: true })).rejects.toThrow("Projection manifest incompatible.");
       expect(firstDocWritten).toBe(true);
       expect(readFileSync(join(f.root, MANIFEST), "utf8")).toBe(raised);
       for (const doc of docs) expect(existsSync(join(f.root, doc.path))).toBe(false);
@@ -130,7 +115,7 @@ test("manifest deferral writes every file and retains fault operation counting",
       const before = readFileSync(join(f.root, MANIFEST), "utf8");
       const manifest = { path: MANIFEST, expectedHash: digestJson({ body: before }), body: JSON.stringify({ ...JSON.parse(before), rendererVersion: "archcontext.docs-renderer/v6" }) };
       const docs = ["one", "two"].map(name => ({ path: `docs/architecture/${name}.md`, expectedHash: "missing", body: name + "\n" }));
-      const engine = new ChangeSetEngine({ modelStore: new YamlModelStore(), projection: { planGeneratedProjection } });
+      const engine = new ChangeSetEngine({ modelStore: new YamlModelStore() });
       const planned = draft(engine, [{ op: "render_projection", expectedHash: "missing", projectionFiles: [manifest] }, { op: "render_projection", expectedHash: "missing", projectionFiles: docs }]);
       if (faultAfterOperations) {
         await expect(engine.apply(f.root, planned, { approved: true, faultAfterOperations })).rejects.toThrow("fault-injection");
@@ -165,7 +150,7 @@ test("post-manifest awaits preserve external floors and report incomplete rollba
           return { valid: false, errors: ["invalid after apply"], warnings: [] };
         }
         return model.validateModel(input);
-      } } as any, projection: { planGeneratedProjection } });
+      } } as any });
       const file = "docs/architecture/later.md";
       const planned = draft(engine, [{ op: "render_projection", expectedHash: "missing", projectionFiles: [
         { path: MANIFEST, expectedHash: digestJson({ body: before }), body: JSON.stringify({ ...JSON.parse(before), rendererVersion: "archcontext.docs-renderer/v6" }) },
@@ -199,7 +184,7 @@ test("post-manifest ordinary validation and commit failures still roll back comp
           return { valid: false, errors: ["invalid after apply"], warnings: [] };
         }
         return model.validateModel(input);
-      } } as any, projection: { planGeneratedProjection } });
+      } } as any });
       const planned = draft(engine, [{ op: "render_projection", expectedHash: "missing", projectionFiles: [
         { path: MANIFEST, expectedHash: digestJson({ body: before }), body: JSON.stringify({ ...JSON.parse(before), rendererVersion: "archcontext.docs-renderer/v6" }) },
         { path: "docs/architecture/later.md", expectedHash: "missing", body: "new doc\n" }
@@ -220,7 +205,7 @@ test("a failed manifest publication still restores its complete original backup"
  try {
   f.writeManifest({minimumRendererVersion:"archcontext.docs-renderer/v6"});
   const before=readFileSync(join(f.root,MANIFEST),"utf8");
-  const engine=new ChangeSetEngine({modelStore:new YamlModelStore(),projection:{planGeneratedProjection}});
+  const engine=new ChangeSetEngine({modelStore:new YamlModelStore()});
   // A directory at the temp name makes the write fail after the original moved to its backup.
   mkdirSync(join(f.root,MANIFEST)+`.archctx-tmp-${process.pid}-1`);
   await expect(engine.apply(f.root,draft(engine,[{op:"render_projection",expectedHash:"missing",projectionFiles:[{path:MANIFEST,expectedHash:digestJson({body:before}),body:JSON.stringify({...JSON.parse(before),rendererVersion:"archcontext.docs-renderer/v6"})}]}]),{approved:true})).rejects.toThrow();

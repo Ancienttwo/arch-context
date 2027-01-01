@@ -3,11 +3,11 @@ import { resolve } from "node:path";
 import { REVIEW_FAIL_ON_CATEGORIES, stableYaml, type Json } from "@archcontext/contracts";
 import { assertPathHasNoSymlinkSegments } from "@archcontext/core/changeset-engine";
 import { writeFileWithoutFollowingSymlinks } from "@archcontext/local-runtime/descriptor-write";
-import { rebuildGeneratedProjection, withTrailingNewline } from "./generated-projection";
+
 import { discoverDeclaredProcesses } from "./process-inference";
 import { discoverCandidateDirs } from "./workspace-inference";
 
-export { planGeneratedProjection, rebuildGeneratedProjection, type GeneratedProjectionOperation } from "./generated-projection";
+
 
 export interface InitializeArchContextOptions {
   infer?: boolean;
@@ -246,9 +246,6 @@ export function initializeArchContextModel(
       writeFileWithoutFollowingSymlinks({ root, path: file.path, body: withTrailingNewline(file.body), expectedHash: "missing" });
       created.push(file.path);
     }
-    // Part of the same all-or-nothing step: a failed rebuild must not leave an initialized model
-    // behind that would refuse every retry.
-    rebuildGeneratedProjection(root);
     return {
       inferredNodeIds: [...inferred, ...processes].map((entry) => entry.nodeId),
       ...(options.infer && inferred.length === 0
@@ -308,4 +305,8 @@ function lstatIfExists(path: string) {
   } catch {
     return undefined;
   }
+}
+
+function withTrailingNewline(body: string): string {
+  return body.endsWith("\n") ? body : `${body}\n`;
 }

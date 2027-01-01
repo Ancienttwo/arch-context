@@ -21,7 +21,7 @@ async function fixture() {
     derive: () => new Set(agentContextProjectionTargetPaths(loadNativeModelFromArchContext(root)).map(target => target.path)),
     validateRootWrite: (_root, file) => { if (canonical().files.find(candidate => candidate.path === file.path)?.body !== file.body) throw new Error("canonical mismatch"); }
   };
-  const engine = new ChangeSetEngine({ modelStore: new YamlModelStore(), projection: { planGeneratedProjection: () => [] }, agentContextScope: scope });
+  const engine = new ChangeSetEngine({ modelStore: new YamlModelStore(), agentContextScope: scope });
   const operation: ChangeOperation = { op: "render_agent_context", expectedHash: "missing", projectionFiles: canonical().files.map(file => ({ path: file.path, body: file.body, expectedHash: digestJson({ body: human }) })) };
   const plan = (ops = [operation]) => engine.plan({ id: "changeset.root", base: { headSha: "test", worktreeDigest: digestJson({}), modelDigest: digestJson({}) }, reason: { taskSessionId: "task.root" }, operations: ops });
   return { root, human, scope, engine, operation, plan, nodePath };
