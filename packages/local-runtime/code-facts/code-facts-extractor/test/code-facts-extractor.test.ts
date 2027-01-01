@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   ARCHCONTEXT_EXTRACTOR_ENGINE_ENV,
+  ARCHCONTEXT_NATIVE_KERNEL_PATH_ENV,
   CODE_FACTS_DECLARATION_KINDS,
   CODE_FACTS_LANGUAGES,
   CODE_FACTS_OCCURRENCE_KINDS,
@@ -15,9 +16,11 @@ import {
   activeCodeFactsExtractorEngine,
   extractDeclarationsInSource,
   extractFactsFromSource,
+  inspectNativeKernelStatus,
   isNativeKernelAvailable,
   languageForPath,
   measureSourceBlob,
+  nativeIndexBlobsToSqlite,
   oversizeSourceStamp,
   supportsPath
 } from "../src/index";
@@ -492,6 +495,77 @@ describe("ADR-0059 Slice S2 web-tree-sitter multi-language extractor", () => {
 
       process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] = "native";
       await expect(extractFactsFromSource("bad.ts", new Uint8Array([0xff, 0xfe]))).rejects.toThrow(TypeError);
+
+      // BOM parity: Uint8Array strips leading UTF-8 BOM while preserving raw byteLength; string preserves U+FEFF.
+      const bomString = "\uFEFFexport function greet(x: string): string { return x; }\n";
+      const bomBytes = Buffer.from(bomString, "utf8");
+      for (const input of [bomBytes, bomString] as const) {
+        process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] = "native";
+        const nativeBom = await extractFactsFromSource("src/bom.ts", input);
+        process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] = "wasm";
+        const wasmBom = await extractFactsFromSource("src/bom.ts", input);
+        expect(JSON.stringify(nativeBom)).toBe(JSON.stringify(wasmBom));
+      }
+
+      // Canonical identity verification in native batch indexing must fail closed on digest/oversize mismatch.
+      const { mkdtempSync, writeFileSync } = await import("node:fs");
+      const { tmpdir } = await import("node:os");
+      const scratch = mkdtempSync(join(tmpdir(), "archctx-native-id-check-"));
+      try {
+        process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] = "native";
+        const bogusDb = join(scratch, "nonexistent.sqlite");
+        expect(() =>
+          nativeIndexBlobsToSqlite({
+            databasePath: bogusDb,
+            nowMs: Date.now(),
+            items: [
+              {
+                language: "typescript",
+                blobSha256: "0".repeat(64),
+                byteLength: bomBytes.byteLength,
+                oversize: false,
+                bytesBase64: bomBytes.toString("base64")
+              }
+            ]
+          })
+        ).toThrow(/blob identity mismatch/);
+        expect(() =>
+          nativeIndexBlobsToSqlite({
+            databasePath: bogusDb,
+            nowMs: Date.now(),
+            items: [
+              {
+                language: "typescript",
+                blobSha256: "0".repeat(64),
+                byteLength: 10,
+                oversize: true
+              }
+            ]
+          })
+        ).toThrow(/oversize blob identity mismatch/);
+
+        // Broken explicit native kernel artifact must report load-failed and fail closed in native mode.
+        const corruptLib = join(scratch, "corrupt.dylib");
+        writeFileSync(corruptLib, Buffer.from("not-a-valid-binary"));
+        const prevPath = process.env[ARCHCONTEXT_NATIVE_KERNEL_PATH_ENV];
+        try {
+          process.env[ARCHCONTEXT_NATIVE_KERNEL_PATH_ENV] = corruptLib;
+          process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] = "auto";
+          const status = inspectNativeKernelStatus();
+          expect(status.engine).toBe("wasm");
+          expect(status.source).toBe("env");
+          expect(status.status).toBe("load-failed");
+          expect(status.error).toBeTruthy();
+
+          process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] = "native";
+          expect(() => activeCodeFactsExtractorEngine()).toThrow(/native kernel failed/);
+        } finally {
+          if (prevPath === undefined) delete process.env[ARCHCONTEXT_NATIVE_KERNEL_PATH_ENV];
+          else process.env[ARCHCONTEXT_NATIVE_KERNEL_PATH_ENV] = prevPath;
+        }
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
     } finally {
       if (prevEngine === undefined) delete process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV];
       else process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] = prevEngine;

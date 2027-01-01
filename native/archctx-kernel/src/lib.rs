@@ -69,6 +69,7 @@ pub unsafe extern "C" fn archctx_kernel_extract_blob(
     language_ptr: *const c_char,
     source_ptr: *const u8,
     source_len: usize,
+    strip_bom: u8,
 ) -> *mut c_char {
     let language_str = match read_c_str(language_ptr) {
         Ok(s) => s,
@@ -84,7 +85,7 @@ pub unsafe extern "C" fn archctx_kernel_extract_blob(
     } else {
         std::slice::from_raw_parts(source_ptr, source_len)
     };
-    serialize_result(extract_blob_facts_bytes(language, bytes))
+    serialize_result(extract_blob_facts_bytes(language, bytes, strip_bom != 0))
 }
 
 #[no_mangle]

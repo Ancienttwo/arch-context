@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { withNpmPublishCredentials } from "./npm-publish-credentials-lib.mjs";
+import { verifyTarballNativeKernelArtifact } from "./native-kernel-stage.mjs";
 
 const root = resolve(fileURLToPath(new URL("../", import.meta.url)));
 const rootManifestPath = resolve(root, "package.json");
@@ -14,6 +15,7 @@ const DEFAULT_ARTIFACT_DIR = "_ops/npm/fg6-release-dry-run";
 const registry = readFlag("--registry") ?? "https://registry.npmjs.org/";
 const json = process.argv.includes("--json");
 const confirmPublish = process.argv.includes("--confirm-publish");
+const allowWasmOnly = process.argv.includes("--allow-wasm-only");
 const envFileFlag = readFlag("--npm-env-file") ?? readFlag("--env-file") ?? process.env.ARCHCTX_NPM_ENV_FILE ?? DEFAULT_ENV_FILE;
 
 const result = await main();
@@ -39,6 +41,13 @@ function runChecksAndMaybePublish({ version, tarballPath, env }) {
 
   const tarballExists = existsSync(tarballPath);
   if (!tarballExists) blockers.push(`tarball not found: ${displayPath(tarballPath)}`);
+
+  const nativeKernel = tarballExists
+    ? verifyTarballNativeKernelArtifact(tarballPath, { allowWasmOnly })
+    : { ok: false, error: "tarball missing", nativeEntries: [], expectedEntry: null, sha256: null, byteLength: 0 };
+  if (tarballExists && !nativeKernel.ok) {
+    blockers.push(`native kernel preflight failed: ${nativeKernel.error}`);
+  }
 
   const registryReadback = readRegistryPackage(PACKAGE_NAME, version, env);
   if (registryReadback.published === true) {
@@ -82,7 +91,7 @@ function runChecksAndMaybePublish({ version, tarballPath, env }) {
     package: { name: PACKAGE_NAME, version },
     registry,
     tarball: displayPath(tarballPath),
-    checks: { tarballExists, registryReadback, npmIdentity },
+    checks: { tarballExists, nativeKernel, registryReadback, npmIdentity },
     publish,
     blockers,
     nextCommand: blockers.length === 0 && !confirmPublish
@@ -151,6 +160,7 @@ function renderHuman(result) {
     `package: ${result.package.name}@${result.package.version}`,
     `registry: ${result.registry}`,
     `tarball: ${result.tarball} (${result.checks.tarballExists ? "found" : "missing"})`,
+    `native kernel: ${result.checks.nativeKernel?.ok ? (result.checks.nativeKernel.wasmOnly ? "wasm-only (explicit override)" : `${result.checks.nativeKernel.expectedEntry} (${result.checks.nativeKernel.sha256})`) : result.checks.nativeKernel?.error ?? "missing"}`,
     `registry readback: ${result.checks.registryReadback.published ? "already published" : result.checks.registryReadback.notFound ? "not-published" : result.checks.registryReadback.error}`,
     `npm identity: ${result.checks.npmIdentity.ok ? result.checks.npmIdentity.account : result.checks.npmIdentity.error}`,
     `publish: ${result.publish.skipped ? result.publish.reason : result.publish.reason || `exit ${result.publish.exitCode}`}`

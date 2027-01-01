@@ -7,6 +7,11 @@ import { FailureError, type WorkspaceRef } from "@archcontext/contracts";
 import { exportNativeContext, readRefImpact } from "../../../storage/model-store-yaml/src/index";
 import { commitFixture, createNativeFixture, writeFixtureFile } from "../../../storage/model-store-yaml/test/fixtures/native-context/fixture";
 import { createStartedProductionDaemon } from "../../../host/runtime-daemon/src/index";
+import { CodeFactsBlobStore } from "../../code-facts-store/src/index";
+import {
+  ARCHCONTEXT_EXTRACTOR_ENGINE_ENV,
+  isNativeKernelAvailable
+} from "../../code-facts-extractor/src/index";
 import {
   ARCHCONTEXT_CODE_FACTS_PROVIDER_ENV,
   BUILTIN_CODE_FACTS_VERSION,
@@ -795,6 +800,193 @@ describe("ADR-0059 Slice S3 builtin code-facts overlay, L2 graph & CodeFactsPort
         expect(ev.ambiguous, `${ev.sourcePath}#${ev.sourceSymbol}`).toBe(false);
       }
     } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("native Rust kernel matches WASM on BOM, shared Git OID backfill, Unicode FTS, # filenames, and non-BMP UTF-16 order", async () => {
+    const prevEngine = process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV];
+    const scratch = mkdtempSync(join(tmpdir(), "archctx-native-edge-parity-"));
+    try {
+      delete process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV];
+      if (!isNativeKernelAvailable()) return;
+
+      const repo = join(scratch, "repo");
+      const nativeDb = join(scratch, "native.sqlite");
+      const wasmDb = join(scratch, "wasm.sqlite");
+      mkdirSync(repo, { recursive: true });
+      git(repo, "init");
+
+      // Shared Git OID across .ts and .js, UTF-8 BOM, Unicode titlecase & non-Western combining marks,
+      // legal Git filename with `#`, and non-BMP (U+1F9ED) vs BMP (U+E000) paths/symbols.
+      const sharedBody = "export function sharedRun() { return 42; }\n";
+      const unicodeFile = [
+        "export function fooǅbar() { return 1; }",
+        "export function HTMLǅParser() { return fooǅbar(); }",
+        "export function café\u0303Value() { return 2; }",
+        "export function काम\u093EValue() { return 3; }",
+        ""
+      ].join("\n");
+      const hashDep = "export function depTarget() { return 7; }\n";
+      const hashEntry = [
+        'import { depTarget } from "./dep";',
+        "function localHelper() { return depTarget(); }",
+        "export function hashEntry() { return localHelper() + depTarget(); }",
+        ""
+      ].join("\n");
+      const nonBmpFile = [
+        "export function alpha\u{1F9ED}() { return alpha\uE000(); }",
+        "export function alpha\uE000() { return 1; }",
+        ""
+      ].join("\n");
+      const bmpFile = [
+        'import { alpha\u{1F9ED} } from "./order_\u{1F9ED}";',
+        "export function callBoth() { return alpha\u{1F9ED}(); }",
+        ""
+      ].join("\n");
+
+      writeFiles(repo, {
+        "src/shared.ts": sharedBody,
+        "src/shared.js": sharedBody,
+        "src/unicode.ts": unicodeFile,
+        "src/c#app/dep.ts": hashDep,
+        "src/c#app/index.ts": hashEntry,
+        "src/order_\u{1F9ED}.ts": nonBmpFile,
+        "src/order_\uE000.ts": bmpFile
+      });
+      // Write raw UTF-8 BOM file on disk.
+      writeFileSync(
+        join(repo, "src/bom.ts"),
+        Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("export function bomFn() { return 9; }\n", "utf8")])
+      );
+      git(repo, "add", ".");
+      git(repo, "commit", "-m", "edge parity fixture");
+
+      // Sync with WASM into wasmDb and with native into nativeDb.
+      process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] = "wasm";
+      await syncBuiltinTreeFacts(repo, { databasePath: wasmDb });
+
+      process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] = "native";
+      await syncBuiltinTreeFacts(repo, { databasePath: nativeDb });
+
+      // Simulate shared Git OID backfill: prune blob_facts while keeping git_oid_map, then re-sync native.
+      {
+        const store = CodeFactsBlobStore.openWritable(nativeDb);
+        try {
+          store.pruneExpiredBlobs({ activeExtractorVersion: 999, nowMs: Date.now() + 10_000 });
+        } finally {
+          store.close();
+        }
+      }
+      process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] = "native";
+      await syncBuiltinTreeFacts(repo, { databasePath: nativeDb });
+
+      // Compare every persisted SQLite table (blob_facts, blob_declarations, blob_imports, blob_occurrences, blob_decl_fts).
+      const { DatabaseSync } = await import("node:sqlite");
+      const dumpTables = (dbPath: string) => {
+        const db = new DatabaseSync(dbPath, { readOnly: true });
+        try {
+          return {
+            blob_facts: db
+              .prepare(
+                "SELECT blob_sha256, language, extractor_version, byte_length, line_count, oversize, parse_errors FROM blob_facts ORDER BY blob_sha256, language, extractor_version"
+              )
+              .all(),
+            blob_declarations: db
+              .prepare(
+                "SELECT blob_sha256, language, extractor_version, decl_ord, parent_decl_ord, name, qualified_name, kind, start_line, end_line, start_col, end_col, is_exported FROM blob_declarations ORDER BY blob_sha256, language, extractor_version, decl_ord"
+              )
+              .all(),
+            blob_imports: db
+              .prepare(
+                "SELECT blob_sha256, language, extractor_version, imp_ord, specifier, imported_name, local_name, is_reexport, is_namespace, is_type_only, line FROM blob_imports ORDER BY blob_sha256, language, extractor_version, imp_ord"
+              )
+              .all(),
+            blob_occurrences: db
+              .prepare(
+                "SELECT blob_sha256, language, extractor_version, occ_ord, enclosing_decl_ord, callee_name, receiver_name, kind, line, col FROM blob_occurrences ORDER BY blob_sha256, language, extractor_version, occ_ord"
+              )
+              .all(),
+            blob_decl_fts: db
+              .prepare(
+                "SELECT blob_sha256, language, extractor_version, decl_ord, name_tokens, qualified_tokens FROM blob_decl_fts ORDER BY blob_sha256, language, extractor_version, CAST(decl_ord AS INTEGER)"
+              )
+              .all()
+          };
+        } finally {
+          db.close();
+        }
+      };
+
+      const nativeDump = dumpTables(nativeDb);
+      const wasmDump = dumpTables(wasmDb);
+      expect(nativeDump.blob_facts.length).toBeGreaterThanOrEqual(8);
+      expect(nativeDump).toEqual(wasmDump);
+
+      // Verify FTS declaration search parity on titlecase and combining-mark identifiers.
+      const nativeStore = CodeFactsBlobStore.openReadOnly(nativeDb)!;
+      const wasmStore = CodeFactsBlobStore.openReadOnly(wasmDb)!;
+      try {
+        for (const query of ["foo", "parser", "value", "bomFn"]) {
+          expect(nativeStore.searchDeclarations(query, { extractorVersion: 5, limit: 20 })).toEqual(
+            wasmStore.searchDeclarations(query, { extractorVersion: 5, limit: 20 })
+          );
+        }
+      } finally {
+        nativeStore.close();
+        wasmStore.close();
+      }
+
+      // Verify L2 structural facts (UTF-16 ordering on non-BMP vs BMP paths/symbols) & callees on `#` filename.
+      const allPaths = [
+        "src/shared.ts",
+        "src/shared.js",
+        "src/unicode.ts",
+        "src/c#app/dep.ts",
+        "src/c#app/index.ts",
+        "src/order_\u{1F9ED}.ts",
+        "src/order_\uE000.ts",
+        "src/bom.ts"
+      ];
+      process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] = "native";
+      const nativeStructural = readBuiltinRepositoryStructuralFacts(repo, allPaths, { databasePath: nativeDb });
+      const nativeReaderRes = openBuiltinSymbolReader(repo, { databasePath: nativeDb });
+      expect(nativeReaderRes.availability).toBe("ready");
+      if (nativeReaderRes.availability !== "ready") throw new Error("native reader unavailable");
+      let hashEntryId = "";
+      let nativeCallees: ReturnType<typeof nativeReaderRes.reader.callees>;
+      try {
+        const hashEntryNode = nativeReaderRes.reader
+          .indexedDeclarations("src/c#app/index.ts", readFileSync(join(repo, "src/c#app/index.ts")))
+          ?.find((n) => n.name === "hashEntry")!;
+        expect(hashEntryNode).toBeTruthy();
+        hashEntryId = hashEntryNode.id;
+        nativeCallees = nativeReaderRes.reader.callees([hashEntryId]);
+      } finally {
+        nativeReaderRes.reader.close();
+      }
+
+      process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] = "wasm";
+      const wasmStructural = readBuiltinRepositoryStructuralFacts(repo, allPaths, { databasePath: wasmDb });
+      const wasmReaderRes = openBuiltinSymbolReader(repo, { databasePath: wasmDb });
+      expect(wasmReaderRes.availability).toBe("ready");
+      if (wasmReaderRes.availability !== "ready") throw new Error("wasm reader unavailable");
+      let wasmCallees: ReturnType<typeof wasmReaderRes.reader.callees>;
+      try {
+        wasmCallees = wasmReaderRes.reader.callees([hashEntryId]);
+      } finally {
+        wasmReaderRes.reader.close();
+      }
+
+      expect(nativeStructural).toEqual(wasmStructural);
+      expect(nativeCallees).toEqual(wasmCallees);
+      expect(nativeCallees.get(hashEntryId)?.map((c) => c.name).sort()).toEqual(["depTarget", "localHelper"]);
+      // Verify mixed-engine warm reuse (WASM querying native-indexed DB).
+      const crossStructural = readBuiltinRepositoryStructuralFacts(repo, allPaths, { databasePath: nativeDb });
+      expect(crossStructural).toEqual(nativeStructural);
+    } finally {
+      if (prevEngine === undefined) delete process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV];
+      else process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] = prevEngine;
       rmSync(scratch, { recursive: true, force: true });
     }
   });

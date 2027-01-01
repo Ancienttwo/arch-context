@@ -27,14 +27,20 @@ thread_local! {
 
 pub fn extract_blob_facts_bytes(
     language: CodeFactsLanguage,
-    bytes: &[u8],
+    raw_bytes: &[u8],
+    strip_utf8_bom: bool,
 ) -> Result<ExtractedBlobFacts, String> {
-    if bytes.len() > MAX_EXTRACTION_SOURCE_BYTES {
-        return Ok(oversize_blob_facts(language, bytes));
+    if raw_bytes.len() > MAX_EXTRACTION_SOURCE_BYTES {
+        return Ok(oversize_blob_facts(language, raw_bytes));
     }
-    let text = std::str::from_utf8(bytes).map_err(|_| "invalid_utf8".to_string())?;
-    let blob_sha256 = sha256_hex_bytes(bytes);
-    let line_count = count_source_lines_bytes(bytes);
+    let full_text = std::str::from_utf8(raw_bytes).map_err(|_| "invalid_utf8".to_string())?;
+    let text = if strip_utf8_bom {
+        full_text.strip_prefix('\u{FEFF}').unwrap_or(full_text)
+    } else {
+        full_text
+    };
+    let blob_sha256 = sha256_hex_bytes(text.as_bytes());
+    let line_count = count_source_lines_bytes(text.as_bytes());
 
     let (parse_errors, declarations, imports, occurrences) = THREAD_PARSER.with(|cell| {
         let mut guard = cell.borrow_mut();
@@ -71,7 +77,7 @@ pub fn extract_blob_facts_bytes(
         blob_sha256,
         language: language.as_str().to_string(),
         extractor_version: EXTRACTION_VERSION,
-        byte_length: bytes.len(),
+        byte_length: raw_bytes.len(),
         line_count,
         oversize: false,
         parse_errors,

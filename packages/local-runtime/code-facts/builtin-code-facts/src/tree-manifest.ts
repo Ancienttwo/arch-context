@@ -713,7 +713,9 @@ function indexWorktree(
         };
         for (const key of missingKeys) {
           const pending = built.pendingBlobs.get(`${key.blobSha256}|${key.language}`);
-          if (!pending) continue;
+          if (!pending) {
+            throw new Error(`Missing pending code-facts metadata for ${key.blobSha256} (${key.language}).`);
+          }
           if (pending.oversize) {
             chunkItems.push({
               language: pending.language,
@@ -723,7 +725,9 @@ function indexWorktree(
             });
           } else {
             const bytes = pending.bytes ?? (pending.gitOid ? backfilled.get(pending.gitOid)?.bytes ?? null : null);
-            if (!bytes) continue;
+            if (!bytes) {
+              throw new Error(`Missing source bytes for pending code-facts blob ${pending.blobSha256} (${pending.language}).`);
+            }
             chunkItems.push({
               language: pending.language,
               blobSha256: pending.blobSha256,
@@ -732,7 +736,6 @@ function indexWorktree(
               bytesBase64: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64")
             });
             pending.bytes = null;
-            if (pending.gitOid) backfilled.delete(pending.gitOid);
           }
           if (chunkItems.length >= NATIVE_INDEX_CHUNK_SIZE) flushChunk();
         }
@@ -742,7 +745,9 @@ function indexWorktree(
       const extractedBatch: ExtractedBlobFactsV1[] = [];
       for (const key of missingKeys) {
         const pending = built.pendingBlobs.get(`${key.blobSha256}|${key.language}`);
-        if (!pending) continue;
+        if (!pending) {
+          throw new Error(`Missing pending code-facts metadata for ${key.blobSha256} (${key.language}).`);
+        }
         if (pending.oversize) {
           extractedBatch.push({
             blobSha256: pending.blobSha256,
@@ -759,10 +764,17 @@ function indexWorktree(
           continue;
         }
         const bytes = pending.bytes ?? (pending.gitOid ? backfilled.get(pending.gitOid)?.bytes ?? null : null);
-        if (!bytes) continue;
+        if (!bytes) {
+          throw new Error(`Missing source bytes for pending code-facts blob ${pending.blobSha256} (${pending.language}).`);
+        }
         extractedBatch.push(extractBlobFactsForLanguageSync(pending.language, bytes));
       }
       upsertRes = store.upsertBlobFactsBatch(extractedBatch, nowMs);
+    }
+    const stillMissing = store.missingBlobKeys(allKeys);
+    if (stillMissing.length > 0) {
+      const sample = stillMissing.slice(0, 3).map((k) => `${k.blobSha256}:${k.language}`).join(", ");
+      throw new Error(`Code-facts index incomplete after sync: ${stillMissing.length} missing blob(s) (${sample}).`);
     }
     const presentKeys = allKeys.filter((k) => !missingSet.has(`${k.blobSha256}|${k.language}`));
     const touchedExisting = store.touchBlobs(presentKeys, nowMs);

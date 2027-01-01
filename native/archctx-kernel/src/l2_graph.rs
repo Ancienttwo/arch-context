@@ -1,7 +1,24 @@
 use rusqlite::{params, Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
+
+/// UTF-16 code-unit comparison matching JavaScript `<` / `>` ordering (`compareText` in `module-resolver.ts`).
+#[inline]
+fn cmp_utf16(a: &str, b: &str) -> Ordering {
+    if a.is_ascii() && b.is_ascii() {
+        a.cmp(b)
+    } else {
+        a.encode_utf16().cmp(b.encode_utf16())
+    }
+}
+
+enum OccurrenceFilter<'a> {
+    All,
+    Paths(&'a HashSet<String>),
+    DeclIds(&'a HashSet<String>),
+}
 
 use crate::types::{
     CodeFactsLanguage, ExtractedDeclarationFact, ExtractedImportFact, ExtractedOccurrenceFact,
@@ -823,7 +840,7 @@ fn build_l2_graph(
     module_index: &ModuleIndex,
     runtime_builtins: &HashSet<String>,
     collect_all_edges: bool,
-    occurrence_path_filter: Option<&HashSet<String>>,
+    occurrence_filter: OccurrenceFilter<'_>,
 ) -> Result<L2Graph, String> {
     let n = entries.len();
     let mut path_to_idx = HashMap::with_capacity(n);
@@ -890,7 +907,7 @@ fn build_l2_graph(
             file_nodes[a]
                 .start_line
                 .cmp(&file_nodes[b].start_line)
-                .then_with(|| file_nodes[a].root_symbol_key.cmp(&file_nodes[b].root_symbol_key))
+                .then_with(|| cmp_utf16(&file_nodes[a].root_symbol_key, &file_nodes[b].root_symbol_key))
         });
         decls_by_file.push(file_nodes);
         top_level_by_file.push(top_indices);
@@ -1081,15 +1098,31 @@ fn build_l2_graph(
     let mut cross_edges: Vec<CallEdgeFactOut> = Vec::new();
     let mut seen_cross_keys: HashSet<String> = HashSet::new();
 
+    let resolved_decl_file_indices: Option<HashSet<usize>> = match occurrence_filter {
+        OccurrenceFilter::DeclIds(ids) => {
+            let mut set = HashSet::new();
+            for id in ids {
+                if let Some(&(fi, _)) = decl_by_id.get(id) {
+                    set.insert(fi);
+                }
+            }
+            Some(set)
+        }
+        _ => None,
+    };
+
     for (file_idx, entry) in entries.iter().enumerate() {
         let Some(blob) = blobs[file_idx].as_ref() else {
             intra_edges_by_file.push(Vec::new());
             continue;
         };
         let file_decls = &decls_by_file[file_idx];
-        let want_occs = match occurrence_path_filter {
-            None => true,
-            Some(filter) => filter.contains(&entry.path),
+        let want_occs = match occurrence_filter {
+            OccurrenceFilter::All => true,
+            OccurrenceFilter::Paths(filter) => filter.contains(&entry.path),
+            OccurrenceFilter::DeclIds(_) => resolved_decl_file_indices
+                .as_ref()
+                .is_some_and(|set| set.contains(&file_idx)),
         };
         if !want_occs || blob.oversize || blob.parse_errors > 0 || file_decls.is_empty() {
             intra_edges_by_file.push(Vec::new());
@@ -1145,7 +1178,7 @@ fn build_l2_graph(
             }
         }
 
-        let mut intra_map: BTreeMap<(String, String), ()> = BTreeMap::new();
+        let mut intra_map: HashSet<(String, String)> = HashSet::new();
 
         for occ in &file_occurrences {
             let Some(enclosing_ord) = occ.enclosing_decl_ord else {
@@ -1440,7 +1473,10 @@ fn build_l2_graph(
 
             if tfi == file_idx {
                 if source_decl.root_symbol_key != target_decl.root_symbol_key {
-                    let (left, right) = if source_decl.root_symbol_key <= target_decl.root_symbol_key
+                    let (left, right) = if cmp_utf16(
+                        &source_decl.root_symbol_key,
+                        &target_decl.root_symbol_key,
+                    ) != Ordering::Greater
                     {
                         (
                             source_decl.root_symbol_key.clone(),
@@ -1452,7 +1488,7 @@ fn build_l2_graph(
                             source_decl.root_symbol_key.clone(),
                         )
                     };
-                    intra_map.insert((left, right), ());
+                    intra_map.insert((left, right));
                 }
             } else {
                 let has_explicit_import = direct_import_by_local.contains_key(occ.callee_name.as_str())
@@ -1488,9 +1524,11 @@ fn build_l2_graph(
             }
         }
 
+        let mut intra_sorted: Vec<(String, String)> = intra_map.into_iter().collect();
+        intra_sorted.sort_by(|a, b| cmp_utf16(&a.0, &b.0).then_with(|| cmp_utf16(&a.1, &b.1)));
         intra_edges_by_file.push(
-            intra_map
-                .into_keys()
+            intra_sorted
+                .into_iter()
                 .map(|(from, to)| IntraEdgeOut { from, to })
                 .collect(),
         );
@@ -1498,12 +1536,11 @@ fn build_l2_graph(
 
     if collect_all_edges {
         cross_edges.sort_by(|a, b| {
-            a.from_path
-                .cmp(&b.from_path)
-                .then_with(|| a.to_path.cmp(&b.to_path))
-                .then_with(|| a.from_symbol.cmp(&b.from_symbol))
-                .then_with(|| a.to_symbol.cmp(&b.to_symbol))
-                .then_with(|| a.kind.cmp(&b.kind))
+            cmp_utf16(&a.from_path, &b.from_path)
+                .then_with(|| cmp_utf16(&a.to_path, &b.to_path))
+                .then_with(|| cmp_utf16(&a.from_symbol, &b.from_symbol))
+                .then_with(|| cmp_utf16(&a.to_symbol, &b.to_symbol))
+                .then_with(|| cmp_utf16(&a.kind, &b.kind))
         });
     }
 
@@ -1558,7 +1595,7 @@ pub fn run_l2_query(req: L2QueryRequest) -> Result<serde_json::Value, String> {
             let (blobs, complete) = load_blob_headers_decls_imports(&conn, &entries)?;
             let mod_idx = ModuleIndex::from_input(module_index);
             let builtins: HashSet<String> = runtime_builtin_call_names.into_iter().collect();
-            let graph = build_l2_graph(&conn, &entries, &blobs, &mod_idx, &builtins, true, None)?;
+            let graph = build_l2_graph(&conn, &entries, &blobs, &mod_idx, &builtins, true, OccurrenceFilter::All)?;
 
             let mut indexed_files = Vec::new();
             let mut indexed_path_set = HashSet::new();
@@ -1581,7 +1618,7 @@ pub fn run_l2_query(req: L2QueryRequest) -> Result<serde_json::Value, String> {
                 .into_iter()
                 .filter(|p| indexed_path_set.contains(p))
                 .collect();
-            query_paths.sort();
+            query_paths.sort_by(|a, b| cmp_utf16(a, b));
             query_paths.dedup();
             let query_set: HashSet<String> = query_paths.iter().cloned().collect();
 
@@ -1672,7 +1709,7 @@ pub fn run_l2_query(req: L2QueryRequest) -> Result<serde_json::Value, String> {
                 &mod_idx,
                 &builtins,
                 false,
-                Some(&occ_filter),
+                OccurrenceFilter::Paths(&occ_filter),
             )?;
 
             let mut out = Vec::with_capacity(selectors.len());
@@ -1780,18 +1817,10 @@ pub fn run_l2_query(req: L2QueryRequest) -> Result<serde_json::Value, String> {
             runtime_builtin_call_names,
         } => {
             let conn = open_readonly_sqlite(&database_path)?;
-            // Extract source file paths from symbol IDs (`sym:<path>#<ord>:<qname>`) so we only scan those files' occurrences.
-            let mut occ_filter = HashSet::new();
-            for id in &ids {
-                if let Some(rest) = id.strip_prefix("sym:") {
-                    if let Some((path, _)) = rest.split_once('#') {
-                        occ_filter.insert(path.to_string());
-                    }
-                }
-            }
             let (blobs, _complete) = load_blob_headers_decls_imports(&conn, &entries)?;
             let mod_idx = ModuleIndex::from_input(module_index);
             let builtins: HashSet<String> = runtime_builtin_call_names.into_iter().collect();
+            let requested_ids: HashSet<String> = ids.iter().cloned().collect();
             let graph = build_l2_graph(
                 &conn,
                 &entries,
@@ -1799,7 +1828,7 @@ pub fn run_l2_query(req: L2QueryRequest) -> Result<serde_json::Value, String> {
                 &mod_idx,
                 &builtins,
                 false,
-                Some(&occ_filter),
+                OccurrenceFilter::DeclIds(&requested_ids),
             )?;
 
             let mut callees: HashMap<String, Vec<CalleeOut>> = HashMap::new();

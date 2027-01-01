@@ -5,10 +5,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
 use std::time::Duration;
+use unicode_general_category::{get_general_category, GeneralCategory};
 
 use crate::parser::extract_blob_facts_bytes;
 use crate::types::{
-    CodeFactsLanguage, ExtractedBlobFacts, EXTRACTION_VERSION, MAX_EXTRACTION_SOURCE_BYTES,
+    sha256_hex_bytes, CodeFactsLanguage, ExtractedBlobFacts, EXTRACTION_VERSION,
+    MAX_EXTRACTION_SOURCE_BYTES,
 };
 
 #[derive(Debug, Deserialize)]
@@ -37,19 +39,54 @@ pub struct IndexBlobsResult {
     pub touched: usize,
 }
 
-fn is_combining_mark(c: char) -> bool {
+#[inline]
+fn is_unicode_letter(c: char) -> bool {
     matches!(
-        c as u32,
-        0x0300..=0x036F
-            | 0x1AB0..=0x1AFF
-            | 0x1DC0..=0x1DFF
-            | 0x20D0..=0x20FF
-            | 0xFE20..=0xFE2F
+        get_general_category(c),
+        GeneralCategory::UppercaseLetter
+            | GeneralCategory::LowercaseLetter
+            | GeneralCategory::TitlecaseLetter
+            | GeneralCategory::ModifierLetter
+            | GeneralCategory::OtherLetter
     )
 }
 
+#[inline]
+fn is_unicode_mark(c: char) -> bool {
+    matches!(
+        get_general_category(c),
+        GeneralCategory::NonspacingMark
+            | GeneralCategory::SpacingMark
+            | GeneralCategory::EnclosingMark
+    )
+}
+
+#[inline]
+fn is_unicode_number(c: char) -> bool {
+    matches!(
+        get_general_category(c),
+        GeneralCategory::DecimalNumber
+            | GeneralCategory::LetterNumber
+            | GeneralCategory::OtherNumber
+    )
+}
+
+#[inline]
+fn is_unicode_lower(c: char) -> bool {
+    matches!(get_general_category(c), GeneralCategory::LowercaseLetter)
+}
+
+#[inline]
+fn is_unicode_upper_or_title(c: char) -> bool {
+    matches!(
+        get_general_category(c),
+        GeneralCategory::UppercaseLetter | GeneralCategory::TitlecaseLetter
+    )
+}
+
+#[inline]
 fn is_ident_char(c: char) -> bool {
-    c.is_alphabetic() || c.is_numeric() || is_combining_mark(c)
+    is_unicode_letter(c) || is_unicode_mark(c) || is_unicode_number(c)
 }
 
 fn identifier_segments(value: &str) -> Vec<String> {
@@ -69,39 +106,61 @@ fn identifier_segments(value: &str) -> Vec<String> {
     out
 }
 
+/// Mirrors TS `splitCamelAndSeparators`:
+/// 1. `.replace(/([\p{Ll}\p{N}]\p{M}*)(?=[\p{Lu}\p{Lt}])/gu, "$1 ")`
+/// 2. `.replace(/([\p{Lu}\p{Lt}]\p{M}*)(?=[\p{Lu}\p{Lt}]\p{M}*\p{Ll})/gu, "$1 ")`
 fn split_camel_and_separators(value: &str) -> Vec<String> {
-    let chars: Vec<char> = value.chars().collect();
-    let len = chars.len();
-    let mut out = String::with_capacity(value.len() + 8);
+    // Pass 1: ([\p{Ll}\p{N}]\p{M}*)(?=[\p{Lu}\p{Lt}])
+    let chars1: Vec<char> = value.chars().collect();
+    let mut pass1 = String::with_capacity(value.len() + 8);
     let mut i = 0;
-    while i < len {
-        let c = chars[i];
-        out.push(c);
-        // Attach following combining marks to this base char before checking split boundary.
-        let mut j = i + 1;
-        while j < len && is_combining_mark(chars[j]) {
-            out.push(chars[j]);
-            j += 1;
+    while i < chars1.len() {
+        let c = chars1[i];
+        pass1.push(c);
+        if is_unicode_lower(c) || is_unicode_number(c) {
+            let mut j = i + 1;
+            while j < chars1.len() && is_unicode_mark(chars1[j]) {
+                pass1.push(chars1[j]);
+                j += 1;
+            }
+            if j < chars1.len() && is_unicode_upper_or_title(chars1[j]) {
+                pass1.push(' ');
+            }
+            i = j;
+        } else {
+            i += 1;
         }
-        if j < len {
-            let next = chars[j];
-            let next_is_upper = next.is_uppercase();
-            if (c.is_lowercase() || c.is_numeric()) && next_is_upper {
-                out.push(' ');
-            } else if c.is_uppercase() && next_is_upper {
-                // Check if next upper is followed by optional marks then lowercase: ([Lu][Mn]*)(?=[Lu][Mn]*[Ll])
+    }
+
+    // Pass 2: ([\p{Lu}\p{Lt}]\p{M}*)(?=[\p{Lu}\p{Lt}]\p{M}*\p{Ll})
+    let chars2: Vec<char> = pass1.chars().collect();
+    let mut pass2 = String::with_capacity(pass1.len() + 8);
+    let mut i = 0;
+    while i < chars2.len() {
+        let c = chars2[i];
+        pass2.push(c);
+        if is_unicode_upper_or_title(c) {
+            let mut j = i + 1;
+            while j < chars2.len() && is_unicode_mark(chars2[j]) {
+                pass2.push(chars2[j]);
+                j += 1;
+            }
+            if j < chars2.len() && is_unicode_upper_or_title(chars2[j]) {
                 let mut k = j + 1;
-                while k < len && is_combining_mark(chars[k]) {
+                while k < chars2.len() && is_unicode_mark(chars2[k]) {
                     k += 1;
                 }
-                if k < len && chars[k].is_lowercase() {
-                    out.push(' ');
+                if k < chars2.len() && is_unicode_lower(chars2[k]) {
+                    pass2.push(' ');
                 }
             }
+            i = j;
+        } else {
+            i += 1;
         }
-        i = j;
     }
-    identifier_segments(&out)
+
+    identifier_segments(&pass2)
 }
 
 pub fn tokenize_identifier_for_fts(value: &str) -> String {
@@ -144,15 +203,32 @@ pub fn index_blobs_to_sqlite(req: IndexBlobsRequest) -> Result<IndexBlobsResult,
         .build()
         .map_err(|e| format!("failed to build rayon pool: {e}"))?;
 
-    let extracted: Result<Vec<Option<ExtractedBlobFacts>>, String> = pool.install(|| {
+    let extracted: Result<Vec<ExtractedBlobFacts>, String> = pool.install(|| {
         unique_items
             .par_iter()
             .map(|item| {
                 let lang = CodeFactsLanguage::from_str(&item.language)
                     .ok_or_else(|| format!("unsupported language: {}", item.language))?;
                 if item.oversize {
-                    return Ok(Some(ExtractedBlobFacts {
-                        blob_sha256: item.blob_sha256.clone(),
+                    if item.byte_length <= MAX_EXTRACTION_SOURCE_BYTES {
+                        return Err(format!(
+                            "oversize blob identity mismatch for {} ({}): byte_length {} <= {}",
+                            item.blob_sha256,
+                            item.language,
+                            item.byte_length,
+                            MAX_EXTRACTION_SOURCE_BYTES
+                        ));
+                    }
+                    let expected_stamp = format!("oversize:{}", item.byte_length);
+                    let expected_sha = sha256_hex_bytes(expected_stamp.as_bytes());
+                    if item.blob_sha256 != expected_sha {
+                        return Err(format!(
+                            "oversize blob digest mismatch for {}: expected {}, got {}",
+                            item.language, expected_sha, item.blob_sha256
+                        ));
+                    }
+                    return Ok(ExtractedBlobFacts {
+                        blob_sha256: expected_sha,
                         language: item.language.clone(),
                         extractor_version: EXTRACTION_VERSION,
                         byte_length: item.byte_length,
@@ -162,43 +238,52 @@ pub fn index_blobs_to_sqlite(req: IndexBlobsRequest) -> Result<IndexBlobsResult,
                         declarations: Vec::new(),
                         imports: Vec::new(),
                         occurrences: Vec::new(),
-                    }));
+                    });
                 }
                 let bytes: Vec<u8> = if let Some(ref b64) = item.bytes_base64 {
                     base64::engine::general_purpose::STANDARD
                         .decode(b64)
                         .map_err(|e| format!("invalid base64 blob: {e}"))?
                 } else if let Some(ref path) = item.disk_path {
-                    match fs::read(path) {
-                        Ok(b) => b,
-                        Err(_) => return Ok(None),
-                    }
+                    fs::read(path)
+                        .map_err(|e| format!("failed to read blob source {}: {e}", path))?
                 } else {
-                    return Ok(None);
+                    return Err(format!(
+                        "missing source bytes for blob {} ({})",
+                        item.blob_sha256, item.language
+                    ));
                 };
                 if bytes.len() > MAX_EXTRACTION_SOURCE_BYTES {
-                    return Ok(Some(ExtractedBlobFacts {
-                        blob_sha256: item.blob_sha256.clone(),
-                        language: item.language.clone(),
-                        extractor_version: EXTRACTION_VERSION,
-                        byte_length: bytes.len(),
-                        line_count: 0,
-                        oversize: true,
-                        parse_errors: 0,
-                        declarations: Vec::new(),
-                        imports: Vec::new(),
-                        occurrences: Vec::new(),
-                    }));
+                    return Err(format!(
+                        "non-oversize blob {} ({}) exceeded max bytes: {} > {}",
+                        item.blob_sha256,
+                        item.language,
+                        bytes.len(),
+                        MAX_EXTRACTION_SOURCE_BYTES
+                    ));
                 }
-                let mut facts = extract_blob_facts_bytes(lang, &bytes)?;
-                // Preserve caller-supplied expected hash if provided (matches disk/git bytes).
-                facts.blob_sha256 = item.blob_sha256.clone();
-                Ok(Some(facts))
+                let facts = extract_blob_facts_bytes(lang, &bytes, true)?;
+                if facts.blob_sha256 != item.blob_sha256
+                    || facts.byte_length != item.byte_length
+                    || facts.oversize != item.oversize
+                {
+                    return Err(format!(
+                        "blob identity mismatch for {}: expected (sha={}, len={}, oversize={}), extracted (sha={}, len={}, oversize={})",
+                        item.language,
+                        item.blob_sha256,
+                        item.byte_length,
+                        item.oversize,
+                        facts.blob_sha256,
+                        facts.byte_length,
+                        facts.oversize
+                    ));
+                }
+                Ok(facts)
             })
             .collect()
     });
 
-    let batch: Vec<ExtractedBlobFacts> = extracted?.into_iter().flatten().collect();
+    let batch: Vec<ExtractedBlobFacts> = extracted?;
     if batch.is_empty() {
         return Ok(IndexBlobsResult {
             inserted: 0,

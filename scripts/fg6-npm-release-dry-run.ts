@@ -26,7 +26,6 @@ import {
   readSingleNpmPackEntry
 } from "./contracts-release-stage.mjs";
 import {
-  isNativeKernelPilotHost,
   stageNativeKernelArtifact
 } from "./native-kernel-stage.mjs";
 
@@ -92,7 +91,7 @@ export async function runNpmReleaseDryRun(config: ReturnType<typeof buildNpmRele
   const contractsStage = preparePublicContractsReleaseStage({ root: config.root, sourceManifest: contractsManifest });
   try {
     const nativeKernel = stageNativeKernelArtifact(config.root, stageDir, {
-      buildIfMissing: !config.skipNativeKernel && isNativeKernelPilotHost(),
+      skip: config.skipNativeKernel,
       requireOnPilotHost: !config.skipNativeKernel
     });
     const packageJson = buildReleaseManifest(rootManifest, runtimeManifest, {
@@ -119,8 +118,15 @@ export async function runNpmReleaseDryRun(config: ReturnType<typeof buildNpmRele
       contracts,
       nativeKernel: {
         staged: nativeKernel.staged,
+        skipped: nativeKernel.skipped,
         platformTag: nativeKernel.platformTag,
-        packagePath: nativeKernel.packagePath
+        rustTarget: nativeKernel.rustTarget,
+        packagePath: nativeKernel.packagePath,
+        abiVersion: nativeKernel.abiVersion,
+        sha256: nativeKernel.sha256,
+        byteLength: nativeKernel.byteLength,
+        sourceCommitSha: nativeKernel.sourceCommitSha,
+        nativeTreeClean: nativeKernel.nativeTreeClean
       },
       generatedAt: config.generatedAt()
     });
@@ -211,8 +217,15 @@ export function buildNpmReleaseDryRunReadback(input: {
   contracts?: ReturnType<typeof buildPublicContractsReleaseDryRunReadback>;
   nativeKernel?: {
     staged: boolean;
+    skipped?: boolean;
     platformTag: string;
+    rustTarget?: string | null;
     packagePath: string;
+    abiVersion?: string | null;
+    sha256?: string | null;
+    byteLength?: number;
+    sourceCommitSha?: string | null;
+    nativeTreeClean?: boolean | null;
   };
   generatedAt: string;
 }) {
@@ -224,7 +237,7 @@ export function buildNpmReleaseDryRunReadback(input: {
   const tarballName = String(packEntry.filename ?? publish.filename ?? "");
   const releaseAssets = inspectReleaseAssetStage(input.stageDir, packageFiles);
   const contracts = input.contracts ?? missingPublicContractsReleaseDryRunReadback();
-  const assertions = {
+  const assertions: Record<string, boolean> = {
     packageNameResolved: input.packageJson.name === RELEASE_PACKAGE_NAME,
     packageVersionMatchesRoot: input.packageJson.version === input.rootManifest.version,
     packagePublishable: input.packageJson.private === false,
@@ -262,8 +275,17 @@ export function buildNpmReleaseDryRunReadback(input: {
       && packageFiles.includes("package.json")
       && !packageFiles.some((path) => path.includes("src/") || path.includes("packages/") || path.includes(".git") || path.includes("_ops")),
     ...(input.nativeKernel?.staged
-      ? { nativeKernelArtifactPackaged: packageFiles.includes(input.nativeKernel.packagePath) }
-      : {})
+      ? {
+          nativeKernelArtifactPackaged: packageFiles.includes(input.nativeKernel.packagePath),
+          nativeKernelOnlyPilotTargetPackaged: packageFiles
+            .filter((path) => path.startsWith("native/"))
+            .every((path) => path === input.nativeKernel!.packagePath)
+        }
+      : input.nativeKernel?.skipped
+        ? {
+            nativeKernelAbsentWhenSkipped: !packageFiles.some((path) => path.startsWith("native/"))
+          }
+        : {})
   };
   const failures = Object.entries(assertions)
     .filter(([, ok]) => ok !== true)
@@ -307,8 +329,15 @@ export function buildNpmReleaseDryRunReadback(input: {
       ? {
           nativeKernel: {
             staged: input.nativeKernel.staged,
+            skipped: input.nativeKernel.skipped === true,
             platformTag: input.nativeKernel.platformTag,
+            rustTarget: input.nativeKernel.rustTarget ?? null,
             packagePath: input.nativeKernel.packagePath,
+            abiVersion: input.nativeKernel.abiVersion ?? null,
+            sha256: input.nativeKernel.sha256 ?? null,
+            byteLength: input.nativeKernel.byteLength ?? 0,
+            sourceCommitSha: input.nativeKernel.sourceCommitSha ?? null,
+            nativeTreeClean: input.nativeKernel.nativeTreeClean ?? null,
             packaged: packageFiles.includes(input.nativeKernel.packagePath)
           }
         }

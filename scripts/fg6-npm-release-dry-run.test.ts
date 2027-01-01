@@ -495,8 +495,43 @@ describe("fg6 npm release dry-run", () => {
 
     expect(recording.ok).toBe(true);
     expect(recording.assertions.nativeKernelArtifactPackaged).toBe(true);
+    expect(recording.assertions.nativeKernelOnlyPilotTargetPackaged).toBe(true);
     expect(inspectNpmReleaseDryRun(recording)).toEqual({ ok: true, failures: [] });
     rmSync(stageDir, { recursive: true, force: true });
+  });
+
+  test("rejects WASM-only and wrongly-tagged tarballs in pilot preflight while enforcing strict skip", async () => {
+    const { spawnSync } = await import("node:child_process");
+    const { stageNativeKernelArtifact, verifyTarballNativeKernelArtifact } = await import("./native-kernel-stage.mjs");
+    const tmp = mkdtempSync(join(tmpdir(), "archctx-pilot-preflight-"));
+    try {
+      // Strict skip must never stage any binary even on the pilot host.
+      const skippedStage = join(tmp, "skipped");
+      mkdirSync(skippedStage, { recursive: true });
+      const skipped = stageNativeKernelArtifact(process.cwd(), skippedStage, { skip: true });
+      expect(skipped.staged).toBe(false);
+      expect(skipped.skipped).toBe(true);
+
+      // Build a WASM-only tarball and confirm default pilot preflight refuses it.
+      const wasmPkg = join(tmp, "wasm-only", "package");
+      mkdirSync(join(wasmPkg, "bin"), { recursive: true });
+      writeFileSync(join(wasmPkg, "bin", "archctx.mjs"), "#!/usr/bin/env node\n");
+      const wasmTgz = join(tmp, "wasm-only.tgz");
+      expect(spawnSync("tar", ["-czf", wasmTgz, "-C", join(tmp, "wasm-only"), "package"]).status).toBe(0);
+      expect(verifyTarballNativeKernelArtifact(wasmTgz).ok).toBe(false);
+      expect(verifyTarballNativeKernelArtifact(wasmTgz, { allowWasmOnly: true }).ok).toBe(true);
+
+      // Build a wrongly-tagged native tarball (linux-x64) and confirm pilot preflight refuses it.
+      const badPkg = join(tmp, "bad-tag", "package");
+      mkdirSync(join(badPkg, "native", "linux-x64"), { recursive: true });
+      writeFileSync(join(badPkg, "native", "linux-x64", "libarchctx_kernel.so"), "fake");
+      const badTgz = join(tmp, "bad-tag.tgz");
+      expect(spawnSync("tar", ["-czf", badTgz, "-C", join(tmp, "bad-tag"), "package"]).status).toBe(0);
+      expect(verifyTarballNativeKernelArtifact(badTgz).ok).toBe(false);
+      expect(verifyTarballNativeKernelArtifact(badTgz).error).toContain("unexpected native artifact path");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });
 

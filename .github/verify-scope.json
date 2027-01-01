@@ -66,6 +66,22 @@
       ]
     },
     {
+      "id": "native-pilot",
+      "jobs": [
+        "verify-native-pilot-build",
+        "verify-native-pilot-fallback"
+      ],
+      "owners": [
+        "native/archctx-kernel/**",
+        "scripts/native-kernel-stage.mjs",
+        "scripts/fg6-npm-release-dry-run.ts",
+        "scripts/local-product-tarball-helpers.mjs",
+        "scripts/local-product-tarball-smoke.mjs",
+        "scripts/publish-archctx.mjs",
+        "packages/local-runtime/code-facts/code-facts-extractor/src/native-kernel.ts"
+      ]
+    },
+    {
       "id": "full-matrix",
       "jobs": [
         "verify-split-pre",

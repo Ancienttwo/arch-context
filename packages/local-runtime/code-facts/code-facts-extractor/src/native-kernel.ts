@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -154,7 +154,7 @@ interface LoadedNativeKernel {
   readonly path: string;
   readonly decodeCString: (ptr: unknown) => string;
   readonly freeString: (ptr: unknown) => void;
-  readonly extractBlob: (lang: string, bytes: Uint8Array, len: number) => unknown;
+  readonly extractBlob: (lang: string, bytes: Uint8Array, len: number, stripBom: number) => unknown;
   readonly indexBlobsSqlite: (reqJson: string) => unknown;
   readonly queryL2: (reqJson: string) => unknown;
 }
@@ -189,79 +189,290 @@ export function nativeKernelPlatformTag(): string {
   return `${process.platform}-${process.arch}`;
 }
 
-function candidateKernelPaths(): string[] {
-  const candidates: string[] = [];
-  const explicit = process.env[ARCHCONTEXT_NATIVE_KERNEL_PATH_ENV]?.trim();
-  if (explicit) candidates.push(resolve(explicit));
-  const libName = nativeLibraryFilename();
-  const platformTag = nativeKernelPlatformTag();
+export type NativeKernelLoadSource = "env" | "package" | "workspace" | "none";
+export type NativeKernelHealthStatus =
+  | "loaded"
+  | "forced-wasm"
+  | "not-present"
+  | "unsupported-platform"
+  | "koffi-unavailable"
+  | "load-failed"
+  | "abi-mismatch";
+
+export interface NativeKernelStatus {
+  readonly engine: "native-rust" | "wasm";
+  readonly requestedMode: "auto" | "native" | "wasm";
+  readonly source: NativeKernelLoadSource;
+  readonly status: NativeKernelHealthStatus;
+  readonly platformTag: string;
+  readonly candidatePath: string | null;
+  readonly abiVersion: string | null;
+  readonly error: string | null;
+}
+
+interface CandidateDescriptor {
+  readonly source: "env" | "package" | "workspace";
+  readonly path: string;
+}
+
+interface RuntimeOrigin {
+  readonly installedPackageRoot: string | null;
+  readonly workspaceRoot: string | null;
+}
+
+function detectRuntimeOrigin(): RuntimeOrigin {
   let dir = dirname(fileURLToPath(import.meta.url));
-  for (let depth = 0; depth < 7; depth += 1) {
-    // Packaged npm layout scopes each native binary to `<platform>-<arch>` so mismatched architectures never dlopen.
-    candidates.push(resolve(dir, "native", platformTag, libName));
-    // Source checkout cargo build layout.
-    candidates.push(resolve(dir, "native/archctx-kernel/target/release", libName));
+  let installedPackageRoot: string | null = null;
+  let workspaceRoot: string | null = null;
+  for (let depth = 0; depth < 8; depth += 1) {
+    const cargoPath = resolve(dir, "native/archctx-kernel/Cargo.toml");
+    const pkgPath = resolve(dir, "package.json");
+    if (existsSync(cargoPath)) {
+      workspaceRoot = dir;
+      break;
+    }
+    if (installedPackageRoot === null && existsSync(pkgPath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(pkgPath, "utf8")) as { name?: unknown };
+        if (parsed.name === "archctx") {
+          installedPackageRoot = dir;
+          break;
+        }
+      } catch {
+        // Ignore unreadable package.json while walking up.
+      }
+    }
     const parent = dirname(dir);
     if (parent === dir) break;
     dir = parent;
   }
-  return candidates;
+  return { installedPackageRoot, workspaceRoot };
+}
+
+function rustTargetTripleForHost(): string | null {
+  if (process.platform === "darwin" && process.arch === "arm64") return "aarch64-apple-darwin";
+  return null;
+}
+
+function resolveCandidateDescriptors(): {
+  readonly candidates: readonly CandidateDescriptor[];
+  readonly installedPackage: boolean;
+} {
+  const explicit = process.env[ARCHCONTEXT_NATIVE_KERNEL_PATH_ENV]?.trim();
+  if (explicit) {
+    return {
+      candidates: [{ source: "env", path: resolve(explicit) }],
+      installedPackage: false
+    };
+  }
+
+  const libName = nativeLibraryFilename();
+  const platformTag = nativeKernelPlatformTag();
+  const origin = detectRuntimeOrigin();
+
+  if (origin.installedPackageRoot) {
+    // Installed npm package must load only its own platform-scoped artifact; never scan ancestor source trees.
+    return {
+      candidates: [{ source: "package", path: resolve(origin.installedPackageRoot, "native", platformTag, libName) }],
+      installedPackage: true
+    };
+  }
+
+  const candidates: CandidateDescriptor[] = [];
+  if (origin.workspaceRoot) {
+    candidates.push({
+      source: "workspace",
+      path: resolve(origin.workspaceRoot, "native", platformTag, libName)
+    });
+    const triple = rustTargetTripleForHost();
+    if (triple) {
+      candidates.push({
+        source: "workspace",
+        path: resolve(origin.workspaceRoot, "native/archctx-kernel/target", triple, "release", libName)
+      });
+    }
+    candidates.push({
+      source: "workspace",
+      path: resolve(origin.workspaceRoot, "native/archctx-kernel/target/release", libName)
+    });
+  } else {
+    // Standalone test bundle outside both package.json and workspace root: check only bundle-local staged path.
+    const moduleDir = dirname(fileURLToPath(import.meta.url));
+    candidates.push({
+      source: "package",
+      path: resolve(moduleDir, "native", platformTag, libName)
+    });
+    candidates.push({
+      source: "package",
+      path: resolve(moduleDir, "..", "native", platformTag, libName)
+    });
+  }
+  return { candidates, installedPackage: false };
 }
 
 let cachedKernel: LoadedNativeKernel | null | undefined;
+let cachedStatus: NativeKernelStatus | undefined;
 let cachedEnvKey: string | undefined;
 
 function currentEnvKey(): string {
   return `${process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] ?? ""}|${process.env[ARCHCONTEXT_NATIVE_KERNEL_PATH_ENV] ?? ""}`;
 }
 
-function loadNativeKernel(): LoadedNativeKernel | null {
+function parseRequestedMode(): "auto" | "native" | "wasm" {
+  const raw = (process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] ?? "auto").trim().toLowerCase();
+  if (raw === "wasm" || raw === "native") return raw;
+  return "auto";
+}
+
+function probeNativeKernel(): { kernel: LoadedNativeKernel | null; status: NativeKernelStatus } {
   const envKey = currentEnvKey();
-  if (cachedKernel !== undefined && cachedEnvKey === envKey) {
-    return cachedKernel;
+  if (cachedKernel !== undefined && cachedStatus !== undefined && cachedEnvKey === envKey) {
+    return { kernel: cachedKernel, status: cachedStatus };
   }
   cachedEnvKey = envKey;
 
-  const mode = (process.env[ARCHCONTEXT_EXTRACTOR_ENGINE_ENV] ?? "auto").trim().toLowerCase();
-  if (mode === "wasm") {
+  const requestedMode = parseRequestedMode();
+  const platformTag = nativeKernelPlatformTag();
+  if (requestedMode === "wasm") {
+    const status: NativeKernelStatus = {
+      engine: "wasm",
+      requestedMode,
+      source: "none",
+      status: "forced-wasm",
+      platformTag,
+      candidatePath: null,
+      abiVersion: null,
+      error: null
+    };
     cachedKernel = null;
-    return null;
+    cachedStatus = status;
+    return { kernel: null, status };
+  }
+
+  const { candidates, installedPackage } = resolveCandidateDescriptors();
+  const existing = candidates.filter((candidate) => existsSync(candidate.path));
+  if (existing.length === 0) {
+    const first = candidates[0] ?? null;
+    const isExplicitEnv = first?.source === "env";
+    const status: NativeKernelStatus = {
+      engine: "wasm",
+      requestedMode,
+      source: first ? first.source : "none",
+      status: installedPackage ? "unsupported-platform" : "not-present",
+      platformTag,
+      candidatePath: first?.path ?? null,
+      abiVersion: null,
+      error: isExplicitEnv
+        ? `${ARCHCONTEXT_NATIVE_KERNEL_PATH_ENV} does not exist: ${first.path}`
+        : null
+    };
+    cachedKernel = null;
+    cachedStatus = status;
+    return { kernel: null, status };
   }
 
   const koffi = loadKoffi();
-  if (koffi) {
-    for (const candidate of candidateKernelPaths()) {
-      if (!existsSync(candidate)) continue;
-      try {
-        const lib = koffi.load(candidate);
-        const versionFn = lib.func("const char *archctx_kernel_version()");
-        const version = String(versionFn());
-        if (version !== EXPECTED_NATIVE_KERNEL_ABI) {
-          continue;
-        }
-        const loaded: LoadedNativeKernel = {
-          path: candidate,
-          decodeCString: (ptr) => koffi.decode(ptr, "char", -1) as string,
-          freeString: lib.func("void archctx_kernel_free_string(void *ptr)"),
-          extractBlob: lib.func("void *archctx_kernel_extract_blob(const char *lang, const uint8_t *src, size_t len)"),
-          indexBlobsSqlite: lib.func("void *archctx_kernel_index_blobs_sqlite(const char *req_json)"),
-          queryL2: lib.func("void *archctx_kernel_query_l2(const char *req_json)")
+  if (!koffi) {
+    const first = existing[0]!;
+    const status: NativeKernelStatus = {
+      engine: "wasm",
+      requestedMode,
+      source: first.source,
+      status: "koffi-unavailable",
+      platformTag,
+      candidatePath: first.path,
+      abiVersion: null,
+      error: "koffi FFI module could not be loaded"
+    };
+    cachedKernel = null;
+    cachedStatus = status;
+    return { kernel: null, status };
+  }
+
+  let lastFailure: NativeKernelStatus | null = null;
+  for (const candidate of existing) {
+    try {
+      const lib = koffi.load(candidate.path);
+      const versionFn = lib.func("const char *archctx_kernel_version()");
+      const version = String(versionFn());
+      if (version !== EXPECTED_NATIVE_KERNEL_ABI) {
+        lastFailure = {
+          engine: "wasm",
+          requestedMode,
+          source: candidate.source,
+          status: "abi-mismatch",
+          platformTag,
+          candidatePath: candidate.path,
+          abiVersion: version,
+          error: `native kernel ABI mismatch at ${candidate.path}: expected ${EXPECTED_NATIVE_KERNEL_ABI}, got ${version}`
         };
-        cachedKernel = loaded;
-        return loaded;
-      } catch {
         continue;
       }
+      const loaded: LoadedNativeKernel = {
+        path: candidate.path,
+        decodeCString: (ptr) => koffi.decode(ptr, "char", -1) as string,
+        freeString: lib.func("void archctx_kernel_free_string(void *ptr)"),
+        extractBlob: lib.func("void *archctx_kernel_extract_blob(const char *lang, const uint8_t *src, size_t len, uint8_t strip_bom)"),
+        indexBlobsSqlite: lib.func("void *archctx_kernel_index_blobs_sqlite(const char *req_json)"),
+        queryL2: lib.func("void *archctx_kernel_query_l2(const char *req_json)")
+      };
+      const status: NativeKernelStatus = {
+        engine: "native-rust",
+        requestedMode,
+        source: candidate.source,
+        status: "loaded",
+        platformTag,
+        candidatePath: candidate.path,
+        abiVersion: version,
+        error: null
+      };
+      cachedKernel = loaded;
+      cachedStatus = status;
+      return { kernel: loaded, status };
+    } catch (err) {
+      lastFailure = {
+        engine: "wasm",
+        requestedMode,
+        source: candidate.source,
+        status: "load-failed",
+        platformTag,
+        candidatePath: candidate.path,
+        abiVersion: null,
+        error: err instanceof Error ? err.message : String(err)
+      };
+      continue;
     }
   }
 
-  if (mode === "native") {
+  const failureStatus: NativeKernelStatus = lastFailure ?? {
+    engine: "wasm",
+    requestedMode,
+    source: "none",
+    status: "load-failed",
+    platformTag,
+    candidatePath: existing[0]?.path ?? null,
+    abiVersion: null,
+    error: `failed to load ${nativeLibraryFilename()}`
+  };
+  cachedKernel = null;
+  cachedStatus = failureStatus;
+  return { kernel: null, status: failureStatus };
+}
+
+function loadNativeKernel(): LoadedNativeKernel | null {
+  const { kernel, status } = probeNativeKernel();
+  if (!kernel && status.requestedMode === "native") {
     throw new Error(
-      `ARCHCONTEXT_EXTRACTOR_ENGINE=native was requested, but ${nativeLibraryFilename()} could not be loaded.`
+      status.error
+        ? `ARCHCONTEXT_EXTRACTOR_ENGINE=native was requested, but native kernel failed (${status.status}): ${status.error}`
+        : `ARCHCONTEXT_EXTRACTOR_ENGINE=native was requested, but ${nativeLibraryFilename()} is unavailable (${status.status}) for ${status.platformTag}.`
     );
   }
-  cachedKernel = null;
-  return null;
+  return kernel;
+}
+
+export function inspectNativeKernelStatus(): NativeKernelStatus {
+  return probeNativeKernel().status;
 }
 
 function decodeKernelEnvelope<T>(kernel: LoadedNativeKernel, ptr: unknown): T {
@@ -294,8 +505,9 @@ export function nativeExtractBlobFacts(
 ): ExtractedBlobFactsV1 | null {
   const kernel = loadNativeKernel();
   if (!kernel) return null;
-  const bytes = typeof source === "string" ? Buffer.from(source, "utf8") : source;
-  const ptr = kernel.extractBlob(language, bytes, bytes.byteLength);
+  const isString = typeof source === "string";
+  const bytes = isString ? Buffer.from(source, "utf8") : source;
+  const ptr = kernel.extractBlob(language, bytes, bytes.byteLength, isString ? 0 : 1);
   return decodeKernelEnvelope<ExtractedBlobFactsV1>(kernel, ptr);
 }
 
