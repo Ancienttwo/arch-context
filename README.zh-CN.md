@@ -24,8 +24,7 @@ archctx doctor
 ```bash
 cd /path/to/my-repo
 archctx init --name "My App"     # 在 .archcontext/ 下写入模型
-archctx index seed               # 建立本地 code-facts 存储
-archctx sync                     # 渲染生成的架构文档
+archctx sync                     # 验证模型并刷新机器代码事实
 archctx prepare --task "Add CSV export"
 # ... 修改代码 ...
 archctx check --changed src/export.ts

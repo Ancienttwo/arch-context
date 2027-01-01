@@ -171,7 +171,7 @@ test("upgrading a committed 0.19.1 v4 downstream fixture re-baselines to v5, rea
 
   try {
     git("init", "--quiet");
-    initializeArchContextModel(root, "Downstream Upgrade App", { noHooks: true, noSkills: true });
+    initializeArchContextModel(root, "Downstream Upgrade App");
     rmSync(join(root, ".archcontext/model/nodes/capability.architecture.context.yaml"), { force: true });
     write("src/ledger/record.ts", [
       "export function recordCharge(amount: number): number {",

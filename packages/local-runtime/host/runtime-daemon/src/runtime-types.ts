@@ -106,10 +106,6 @@ export interface RuntimeDocsProjectionInput {
 
 export interface RuntimeInitOptions {
   infer?: boolean;
-  modelOnly?: boolean;
-  noHooks?: boolean;
-  noSkills?: boolean;
-  noInstructions?: boolean;
 }
 
 export interface RuntimeSyncOptions {

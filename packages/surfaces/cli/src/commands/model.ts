@@ -44,13 +44,8 @@ import type { CliRuntimeDeps } from "../cli-types";
 import { runNativeContextCommand } from "../native-context";
 
 export async function runInitCommand(args: string[], cwd: string, runtime: () => Promise<RuntimeDaemonClient>) {
-  const modelOnly = args.includes("--model-only");
   return (await runtime()).init(cwd, readFlag(args, "--name") ?? "ArchContext Project", {
-    infer: args.includes("--infer"),
-    modelOnly,
-    noHooks: modelOnly || args.includes("--no-hooks"),
-    noSkills: modelOnly || args.includes("--no-skills"),
-    noInstructions: modelOnly || args.includes("--no-instructions")
+    infer: args.includes("--infer")
   });
 }
 
@@ -59,9 +54,9 @@ export async function runSyncCommand(args: string[], cwd: string, runtime: () =>
   if (args.includes("--check")) {
     return runSyncCheckCommand(cwd, { noInstructions });
   }
+  if (noInstructions) return cliArgumentFailure("sync", "--no-instructions requires --check");
   return (await runtime()).sync(cwd, {
-    changedPaths: readRepeatedFlag(args, "--changed"),
-    noInstructions
+    changedPaths: readRepeatedFlag(args, "--changed")
   });
 }
 

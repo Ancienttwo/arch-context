@@ -251,7 +251,7 @@ async function runFirstExperience(
 
     const sync = await runArchctx(repo, "sync", "--changed", input.changedPath);
     expect(sync.ok).toBe(true);
-    expect(sync.data.schemaVersion).toBe("archcontext.sync/v2");
+    expect(sync.data.schemaVersion).toBe("archcontext.sync/v3");
     expect(sync.data.modelDigest).toMatch(/^sha256:/);
 
     const prepared = await runArchctx(repo, "prepare", "--task", input.task, "--max-items", "2");

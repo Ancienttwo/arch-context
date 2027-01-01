@@ -78,7 +78,7 @@ function createMultiCapabilityFixtureRepo(): { root: string; stateDir: string } 
   hostStateRoots.push(stateDir);
 
   git(root, "init", "--quiet");
-  initializeArchContextModel(root, "S4 Builtin Cutover App", { noHooks: true, noSkills: true });
+  initializeArchContextModel(root, "S4 Builtin Cutover App");
 
   // Remove scaffold capability node and declare two concrete capabilities: billing -> ledger
   rmSync(join(root, ".archcontext/model/nodes/capability.architecture.context.yaml"), { force: true });

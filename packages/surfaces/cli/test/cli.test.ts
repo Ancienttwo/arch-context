@@ -121,6 +121,18 @@ test("CLI init help never calls the runtime, including with a product name", asy
   }
 });
 
+test("retired init flags and sync-only diagnostic flags are rejected before calling the runtime", async () => {
+  for (const [command, flag] of [
+    ["init", "--model-only"], ["init", "--no-hooks"], ["init", "--no-skills"],
+    ["init", "--no-instructions"], ["sync", "--no-instructions"]
+  ]) {
+    const runtime = { init: () => { throw new Error("unexpected init"); }, sync: () => { throw new Error("unexpected sync"); } } as unknown as RuntimeDaemonClient;
+    const result = await runCli(command!, [flag!], "/path/that/does/not/exist", { runtimeClient: runtime });
+    expect(result.ok).toBe(false);
+    expect((result as any).error.code).toBe("AC_SCHEMA_INVALID");
+  }
+});
+
 /** One capability whose declared footprint is `README.md`, committed on a fresh Git repository. */
 function seedProjectionProtocolFixture(root: string): void {
   nodeRmSync(join(root, ".archcontext/model/nodes/capability.architecture.context.yaml"), { force: true });

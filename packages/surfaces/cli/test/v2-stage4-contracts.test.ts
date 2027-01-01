@@ -61,7 +61,7 @@ function initGitFixture(prefix: string): { root: string; home: string; stateDir:
 }
 
 describe("Stage 4 v2 CLI & contracts (#640, #642)", () => {
-  test("#642 init --infer --model-only leaves root AGENTS/CLAUDE and $HOME host config untouched", () => {
+  test("#642 init --infer leaves root AGENTS/CLAUDE and $HOME host config untouched", () => {
     const fixture = initGitFixture("archctx-s4-init-");
     try {
       const { root, home, stateDir } = fixture;
@@ -84,7 +84,7 @@ describe("Stage 4 v2 CLI & contracts (#640, #642)", () => {
       commitFixture(root, "initial workspace");
 
       const env = { HOME: home, USERPROFILE: home, ARCHCONTEXT_STATE_DIR: stateDir };
-      const initRun = runArchctx(root, ["init", "--infer", "--model-only", "--json"], env);
+      const initRun = runArchctx(root, ["init", "--infer", "--json"], env);
       expect(initRun.code, initRun.stderr || initRun.stdout).toBe(0);
       const initEnvelope = initRun.json();
       expect(initEnvelope.ok).toBe(true);
@@ -118,7 +118,9 @@ describe("Stage 4 v2 CLI & contracts (#640, #642)", () => {
 
       const syncRun = runArchctx(root, ["sync", "--json"], env);
       expect(syncRun.code).toBe(0);
-      expect(syncRun.json().data.includeInstructions).toBe(false);
+      expect(syncRun.json().data).toMatchObject({ schemaVersion: "archcontext.sync/v3", codeFacts: { workspaceDigest: expect.stringMatching(/^sha256:/) } });
+      expect(syncRun.json().data).not.toHaveProperty("projection");
+      expect(existsSync(join(root, ".archcontext/projections/targets.json"))).toBe(false);
 
       const checkFresh = runArchctx(root, ["sync", "--check", "--json"], env);
       expect(checkFresh.code).toBe(0);
@@ -136,13 +138,16 @@ describe("Stage 4 v2 CLI & contracts (#640, #642)", () => {
     }
   }, 60_000);
 
-  test("#642 sync respects root/HOME isolation, updates subdir mixed blocks cleanly, fails closed before marker removal, then retires them", () => {
+  test("#764 sync refreshes code facts without rewriting configured historical projections or mixed instruction blocks", () => {
     const fixture = initGitFixture("archctx-s4-sync-");
     try {
       const { root, home, stateDir } = fixture;
       const env = { HOME: home, USERPROFILE: home, ARCHCONTEXT_STATE_DIR: stateDir };
       const capId = "capability.demo.alpha";
       modelStore.initializeArchContextModel(root, "Sync Mode B");
+      // Simulate a legacy repository with explicitly configured instruction projections.
+      const manifestPath = join(root, ".archcontext/manifest.yaml");
+      writeFileSync(manifestPath, readFileSync(manifestPath, "utf8").replace("instructions: false", "instructions: true"));
       rmSync(join(root, ".archcontext/model/nodes/capability.architecture.context.yaml"), { force: true });
       const writeNode = (summary: string) => writeFixtureFile(root, `.archcontext/model/nodes/${capId}.yaml`, stableYaml({
         schemaVersion: "archcontext.node/v2",
@@ -175,54 +180,36 @@ describe("Stage 4 v2 CLI & contracts (#640, #642)", () => {
       for (const file of initial.files) writeFixtureFile(root, file.path, file.body);
       commitFixture(root, "adopt baseline projection");
 
-      // 1. Update capability summary -> sync updates subdir blocks & docs, leaves root + HOME intact, cross-process sync --check agrees.
+      const projectedBytes = new Map(initial.files.map(file => [file.path, readFileSync(join(root, file.path), "utf8")]));
+      // A model edit makes the historical projection stale. Sync no longer silently rewrites it.
       writeNode("Alpha capability v2.");
-      commitFixture(root, "update capability summary");
-      syncCodeFactsFixture(root);
-
+      writeFixtureFile(root, "packages/alpha/src/index.ts", "export const a = 2;\n");
+      commitFixture(root, "update capability and source");
       const syncNormal = runArchctx(root, ["sync", "--json"], env);
       expect(syncNormal.code, syncNormal.stderr || syncNormal.stdout).toBe(0);
-      expect(syncNormal.json().data.includeInstructions).toBe(true);
+      expect(syncNormal.json().data).toMatchObject({ schemaVersion: "archcontext.sync/v3", codeFacts: { workspaceDigest: expect.stringMatching(/^sha256:/) } });
+      expect(syncNormal.json().data).not.toHaveProperty("projection");
       expect(readFileSync(join(root, "AGENTS.md"), "utf8")).toBe(rootAgents);
       expect(readFileSync(join(root, "CLAUDE.md"), "utf8")).toBe(rootClaude);
       expect(readFileSync(join(home, ".claude/settings.json"), "utf8")).toBe(homeClaude);
       expect(readFileSync(join(home, ".codex/hooks.json"), "utf8")).toBe(homeCodex);
-      const updatedAgents = readFileSync(join(root, "packages/alpha/AGENTS.md"), "utf8");
-      expect(updatedAgents).toContain("# Human Subdir Header");
-      expect(updatedAgents).toContain("Keep this note.");
-      expect(updatedAgents).toContain("Alpha capability v2.");
+      for (const [path, before] of projectedBytes) expect(readFileSync(join(root, path), "utf8")).toBe(before);
+      const keptAgents = readFileSync(join(root, "packages/alpha/AGENTS.md"), "utf8");
+      expect(keptAgents).toContain("# Human Subdir Header");
+      expect(keptAgents).toContain("Keep this note.");
+      expect(keptAgents).toContain("Alpha capability v1.");
+      expect(keptAgents).not.toContain("Alpha capability v2.");
 
       const crossCheckNormal = runArchctx(root, ["sync", "--check", "--json"], env);
-      expect(crossCheckNormal.code, crossCheckNormal.stdout).toBe(0);
-      expect(crossCheckNormal.json().data.fresh).toBe(true);
+      expect(crossCheckNormal.code, crossCheckNormal.stdout).toBe(2);
+      expect(crossCheckNormal.json().data.fresh).toBe(false);
       expect(publishedSchemaIssues("runtime/sync-check.schema.json", crossCheckNormal.json().data)).toEqual([]);
+      const syncAgain = runArchctx(root, ["sync", "--json"], env);
+      expect(syncAgain.code, syncAgain.stderr || syncAgain.stdout).toBe(0);
+      for (const [path, before] of projectedBytes) expect(readFileSync(join(root, path), "utf8")).toBe(before);
+      expect(existsSync(join(root, ".archcontext/projections/targets.json"))).toBe(false);
 
-      // 2. sync --no-instructions while subdir generated blocks still exist fails closed (human review required).
-      const blockedNoInstr = runArchctx(root, ["sync", "--no-instructions", "--json"], env);
-      expect(blockedNoInstr.code).toBe(1);
-      expect(blockedNoInstr.json().error.reasonCode).toBe("projection-orphan-review-required");
-      expect(readFileSync(join(root, "packages/alpha/AGENTS.md"), "utf8")).toBe(updatedAgents);
-
-      // 3. Strip generated markers (preserving adjacent human text), then sync --no-instructions retires the rows cleanly.
-      const stripGenerated = (body: string) => `${body.slice(0, body.indexOf("<!-- BEGIN ARCHCONTEXT"))}`.trimEnd() + "\n";
-      writeFixtureFile(root, "packages/alpha/AGENTS.md", stripGenerated(updatedAgents));
-      writeFixtureFile(root, "packages/alpha/CLAUDE.md", stripGenerated(readFileSync(join(root, "packages/alpha/CLAUDE.md"), "utf8")));
-
-      const syncNoInstr = runArchctx(root, ["sync", "--no-instructions", "--json"], env);
-      expect(syncNoInstr.code, syncNoInstr.stderr || syncNoInstr.stdout).toBe(0);
-      expect(syncNoInstr.json().data.includeInstructions).toBe(false);
-      expect(readFileSync(join(root, "packages/alpha/AGENTS.md"), "utf8")).toBe("# Human Subdir Header\n\nKeep this note.\n");
-      expect(readFileSync(join(root, "packages/alpha/CLAUDE.md"), "utf8")).toBe("# Human Subdir Header\n\nKeep this note.\n");
-      expect(readFileSync(join(root, "AGENTS.md"), "utf8")).toBe(rootAgents);
-      expect(readFileSync(join(root, "CLAUDE.md"), "utf8")).toBe(rootClaude);
-
-      const crossCheckNoInstr = runArchctx(root, ["sync", "--check", "--no-instructions", "--json"], env);
-      expect(crossCheckNoInstr.code, crossCheckNoInstr.stdout).toBe(0);
-      expect(crossCheckNoInstr.json().data.fresh).toBe(true);
-      expect(crossCheckNoInstr.json().data.includeInstructions).toBe(false);
-      expect(publishedSchemaIssues("runtime/sync-check.schema.json", crossCheckNoInstr.json().data)).toEqual([]);
-
-      // 4. Stale .codegraph index on sync --check fails closed with a typed readiness error (never AC_UNCLASSIFIED_FAILURE).
+      // Stale code facts on the explicit projection check fail closed with a typed readiness error (never AC_UNCLASSIFIED_FAILURE).
       writeFixtureFile(root, "packages/alpha/src/index.ts", "export function alpha() { return 2; }\n");
       const checkStaleIndex = runArchctx(root, ["sync", "--check", "--no-instructions", "--json"], env);
       expect(checkStaleIndex.code).toBe(1);
@@ -246,7 +233,7 @@ describe("Stage 4 v2 CLI & contracts (#640, #642)", () => {
       writeFixtureFile(root, "package.json", JSON.stringify({ name: "demo", private: true, workspaces: ["packages/*"] }));
       writeFixtureFile(root, "packages/alpha/src/index.ts", "export function alpha() { return 1; }\n");
       writeFixtureFile(root, "packages/beta/src/index.ts", "export function beta() { return 2; }\n");
-      modelStore.initializeArchContextModel(root, "Contracts Demo", { infer: true, modelOnly: true });
+      modelStore.initializeArchContextModel(root, "Contracts Demo", { infer: true });
       writeFixtureFile(root, ".archcontext/model/relations/relation.alpha.beta.yaml", stableYaml({
         schemaVersion: "archcontext.relation/v1",
         id: "relation.alpha.beta",

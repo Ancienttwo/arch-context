@@ -53,7 +53,7 @@ export const CLI_COMMAND_FLAGS: Readonly<Record<string, CliFlagSpec & { subcomma
     }
   },
   "hooks": { value: ["--host"], boolean: ["--generated-projection"] },
-  "init": { value: ["--name"], boolean: ["--infer", "--model-only", "--no-hooks", "--no-skills", "--no-instructions"] },
+  "init": { value: ["--name"], boolean: ["--infer"] },
   "install": { value: ["--host"], boolean: [] },
   "landscape": { value: [], boolean: [] },
   "manifest": { value: ["--decisions", "--id", "--layers"], boolean: [] },

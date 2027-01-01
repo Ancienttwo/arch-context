@@ -289,7 +289,7 @@ try {
   }
 
   const sync = await runArchctx(archctxCmd, ["sync", "--changed", "src/index.ts"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);
-  assert(sync.ok === true && sync.data?.schemaVersion === "archcontext.sync/v2", "sync must return archcontext.sync/v2");
+  assert(sync.ok === true && sync.data?.schemaVersion === "archcontext.sync/v3", "sync must return archcontext.sync/v3");
   assert(/^sha256:/.test(String(sync.data?.modelDigest)), "sync must return a model digest");
 
   const practiceValidation = await runArchctx(archctxCmd, ["practices", "validate", "--strict"], { cwd: repo, env }, PROCESS_TIMEOUT_MS);

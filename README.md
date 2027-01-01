@@ -24,8 +24,7 @@ archctx doctor
 ```bash
 cd /path/to/my-repo
 archctx init --name "My App"     # write the model under .archcontext/
-archctx index seed               # build the local code-facts store
-archctx sync                     # render generated architecture docs
+archctx sync                     # validate model and refresh machine code facts
 archctx prepare --task "Add CSV export"
 # ... edit code ...
 archctx check --changed src/export.ts
@@ -54,9 +53,9 @@ Agents can follow the same loop through the skills in [`skills/`](skills/). `arc
 | Area | Commands |
 |---|---|
 | Model | `init`, `validate`, `model validate\|resolve\|export\|history\|show`, `resolve`, `hash`, `plan`, `apply`, `manifest` |
-| Code facts | `index seed`, `deps`, `flows check`, `state-machines check`, `constraints check` |
+| Code facts | `sync`, `index seed`, `deps`, `flows check`, `state-machines check`, `constraints check` |
 | Refactor radar | `scan`, `decide`, `refactor scan\|simulate\|verify`, `recommendations`, `debt`, `impact`, `history` |
-| Docs projection | `sync`, `docs drift\|plan\|apply\|anchors`, `projection freshness\|snapshot\|publish\|publish-status\|verify-pr` |
+| Explicit docs projection | `sync --check`, `docs drift\|plan\|apply\|anchors`, `projection freshness\|snapshot\|publish\|publish-status\|verify-pr` |
 | Practices | `practices list\|show\|validate\|sources\|waive\|waivers\|checkpoint` |
 | Agent hosts | `hooks install\|status\|remove\|doctor`, `hook checkpoint`, `export native` |
 | Runtime | `doctor`, `paths`, `status`, `daemon stop`, `update --check`, `explore start --foreground`, `capabilities` |

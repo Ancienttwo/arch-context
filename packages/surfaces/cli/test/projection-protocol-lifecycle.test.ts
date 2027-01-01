@@ -77,6 +77,9 @@ function flow(capabilityId: string, slug: string) {
 function seedTwoCapabilityFixture(root: string): void {
   writeFileSync(join(root, "README.md"), "# projection lifecycle fixture\n", "utf8");
   initializeArchContextModel(root, "Projection Lifecycle App");
+  // Historical writer lifecycle fixtures explicitly opt into instruction rendering.
+  const manifestPath = join(root, ".archcontext/manifest.yaml");
+  writeFileSync(manifestPath, readFileSync(manifestPath, "utf8").replace("instructions: false", "instructions: true"));
   rmSync(join(root, ".archcontext/model/nodes/capability.architecture.context.yaml"), { force: true });
   for (const [id, name, slug] of [[KEPT, "Hook Adapters", "hook-adapters"], [REMOVED, "Automation Budget", "automation-budget"], [REMOVED_GENERATED, "Legacy Queue", "legacy-queue"]] as const) {
     writeYaml(root, `.archcontext/model/nodes/${id}.yaml`, capability(id, name, slug));
